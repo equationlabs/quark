@@ -52,7 +52,7 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
         with:
-          shared-key: "linux-core"
+          shared-key: "macos-ui"
 
       - name: Run Clippy on UI & CLI
         run: cargo clippy -p quark-ui -p quark --all-targets -- -D warnings
