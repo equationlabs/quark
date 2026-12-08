@@ -2,7 +2,7 @@
 # Makefile — Quark IDE (Hybrid Docker Core + macOS Native UI)
 # ==============================================================================
 .DEFAULT_GOAL := help
-.PHONY: help build-docker fmt fmt-write lint test-core check-core clean dev build-mac check-mac test-ui
+.PHONY: help build-docker fmt fmt-write lint audit test-core check-core clean dev build-mac check-mac test-ui
 
 COMPOSE     := docker compose -f docker-compose.yml
 COMPOSE_DEV := docker compose -f docker-compose.yml -f docker-compose.dev.yml
@@ -32,12 +32,16 @@ fmt-write: ## Formats all Rust code inside Docker
 lint: ## Runs Clippy lints on core crates inside Docker
 	$(DOCKER_RUN) cargo clippy $(CORE_PKGS) --all-targets -- -D warnings
 
+audit: ## Runs cargo-deny security and license audit inside Docker
+	$(DOCKER_RUN) cargo deny check advisories licenses bans sources
+
 test-core: ## Runs unit and integration tests for core crates inside Docker
 	$(DOCKER_RUN) cargo test $(CORE_PKGS)
 
-check-core: ## Runs full core verification pipeline (fmt + lint + test-core)
+check-core: ## Runs full core verification pipeline (fmt + lint + audit + test-core)
 	$(MAKE) fmt
 	$(MAKE) lint
+	$(MAKE) audit
 	$(MAKE) test-core
 
 clean: ## Stops containers and removes orphaned resources and build caches

@@ -3,6 +3,7 @@ name = "quark-core"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+publish = false
 authors.workspace = true
 repository.workspace = true
 description = "Core settings, workspace state, file tree, and live watcher for Quark IDE."

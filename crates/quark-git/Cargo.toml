@@ -3,6 +3,7 @@ name = "quark-git"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+publish = false
 authors.workspace = true
 repository.workspace = true
 description = "Git status and branch inspection for Quark IDE (SHA-1 and SHA-256)."
