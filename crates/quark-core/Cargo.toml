@@ -16,6 +16,10 @@ thiserror.workspace = true
 notify.workspace = true
 ignore.workspace = true
 sha2.workspace = true
+nucleo-matcher.workspace = true
+grep-searcher.workspace = true
+grep-regex.workspace = true
+grep-matcher.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

@@ -5,6 +5,13 @@ All notable changes to **Quark IDE** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.0] - 2026-12-08
+
+### Added
+- `crates/quark-core`: Fast fuzzy file finder (`fuzzy_find_files` via `nucleo-matcher`) and `.gitignore`-aware project-wide full-text search (`search_project` via `grep-searcher` + `grep-regex` with case-sensitive, regex, and binary-skipping support).
+- `crates/quark-terminal`: Native PTY terminal backend (`TerminalSession` powered by `alacritty_terminal`) with ANSI 16/24-bit color snapshot rendering, resize, and live output dirty-tracking.
+- `crates/quark-ui`: Embedded **Terminal Drawer** (`Ctrl+\``), **Fuzzy Finder** (`Cmd+P` / `Ctrl+P`), **Project Search** (`Cmd+Shift+F` / `Ctrl+Shift+F`), `[profile.dev.package."*"] opt-level = 3` for snappy local `make dev` performance, and expanded native macOS menus.
+
 ## [0.3.0] - 2026-12-08
 
 ### Added

@@ -7,28 +7,35 @@ use std::time::Duration;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
-use gpui_kit::component::input::{Editor, EditorState, Textarea, TextareaState};
+use gpui_kit::component::input::{
+    Editor, EditorState, Input, InputEvent, InputState, Position, Textarea, TextareaState,
+};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
-    AppContext, ClipboardItem, Context, Entity, InteractiveElement, IntoElement, ParentElement,
-    Render, SharedString, StatefulInteractiveElement, Styled, Window, div, px,
+    AppContext, ClipboardItem, Context, Entity, FocusHandle, InteractiveElement, IntoElement,
+    KeyDownEvent, ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Window,
+    div, px,
 };
 use quark_core::{
-    FileNode, FileTree, HandoffContext, ReviewComment, ReviewStore, Settings, SettingsEvent,
-    SettingsWatcher, SidebarPosition, WorkspaceEvent, WorkspaceState, WorkspaceWatcher,
-    default_data_dir, format_comments_for_agent, workspace_state_dir,
+    FileNode, FileTree, FuzzyMatch, HandoffContext, ReviewComment, ReviewStore, SearchOptions,
+    SearchResults, Settings, SettingsEvent, SettingsWatcher, SidebarPosition, WorkspaceEvent,
+    WorkspaceState, WorkspaceWatcher, default_data_dir, format_comments_for_agent,
+    fuzzy_find_files, search_project, workspace_state_dir,
 };
 use quark_git::{
     DiffHunk, DiffLine, DiffLineKind, DiffTarget, FileDiff, FileGitStatus, RepoSnapshot,
     compute_diff, detect_base_branch, inspect_repo,
 };
+use quark_terminal::{TerminalConfig, TerminalSession};
 
 use crate::assets::{FileIcon, resolve_file_icon};
 use crate::diff_view::{DiffMode, build_split_rows, extract_hunk_context};
 use crate::language::{FileContent, detect_language, read_file_for_editor};
+use crate::terminal_view::{keystroke_to_pty_bytes, resolve_terminal_fg};
 use crate::theme::{QuarkPalette, color, rgba_color, sync_gpui_theme};
 use crate::{
-    CloseActiveTab, LaunchConfig, OpenSettings, SaveActiveFile, SidebarView, ToggleSidebar,
+    CloseActiveTab, DismissOverlay, LaunchConfig, OpenFuzzyFinder, OpenProjectSearch, OpenSettings,
+    SaveActiveFile, SidebarView, ToggleSidebar, ToggleTerminal,
 };
 
 /// An open file tab in the editor.
@@ -52,6 +59,13 @@ struct CommentDraft {
     end_line: u32,
     hunk_context: String,
     editing_id: Option<String>,
+}
+
+/// Active modal overlay in the workspace.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum OverlayKind {
+    FuzzyFinder,
+    ProjectSearch,
 }
 
 /// Root GPUI view for a single Quark IDE repository window.
@@ -79,6 +93,19 @@ pub struct WorkspaceView {
     tabs: Vec<OpenTab>,
     active_tab: Option<usize>,
     editor_state: Entity<EditorState>,
+    active_overlay: Option<OverlayKind>,
+    fuzzy_input: Entity<InputState>,
+    fuzzy_results: Vec<FuzzyMatch>,
+    fuzzy_selected: usize,
+    search_input: Entity<InputState>,
+    search_options: SearchOptions,
+    search_results: SearchResults,
+    search_selected: usize,
+    search_error: Option<String>,
+    terminal_visible: bool,
+    terminal_session: Option<TerminalSession>,
+    terminal_error: Option<String>,
+    terminal_focus: FocusHandle,
     status_message: Option<String>,
     _workspace_watcher: Option<WorkspaceWatcher>,
     _settings_watcher: Option<SettingsWatcher>,
@@ -136,6 +163,65 @@ impl WorkspaceView {
         let comment_input = cx.new(|cx| {
             TextareaState::new(window, cx).placeholder("Write review feedback for your AI agent...")
         });
+        let fuzzy_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Search files by name..."));
+        let search_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Search text across project..."));
+        let terminal_focus = cx.focus_handle();
+
+        cx.subscribe_in(
+            &fuzzy_input,
+            window,
+            |view, state, event: &InputEvent, window, cx| match event {
+                InputEvent::Change => {
+                    let query = state.read(cx).value().to_string();
+                    view.fuzzy_results = fuzzy_find_files(&view.file_tree.nodes, &query, 40);
+                    view.fuzzy_selected = 0;
+                    cx.notify();
+                }
+                InputEvent::PressEnter { .. } => {
+                    if let Some(hit) = view.fuzzy_results.get(view.fuzzy_selected).cloned() {
+                        view.active_overlay = None;
+                        view.active_view = SidebarView::Files;
+                        let abs = view.repo_root.join(&hit.rel_path);
+                        view.open_file_path(&abs, window, cx);
+                    }
+                }
+                _ => {}
+            },
+        )
+        .detach();
+
+        cx.subscribe_in(
+            &search_input,
+            window,
+            |view, state, event: &InputEvent, window, cx| match event {
+                InputEvent::Change => {
+                    let query = state.read(cx).value().to_string();
+                    view.run_project_search(&query);
+                    cx.notify();
+                }
+                InputEvent::PressEnter { .. } => {
+                    if let Some(hit) = view
+                        .search_results
+                        .matches
+                        .get(view.search_selected)
+                        .cloned()
+                    {
+                        view.active_overlay = None;
+                        view.open_file_at_line(
+                            &hit.rel_path,
+                            hit.line_number,
+                            hit.column,
+                            window,
+                            cx,
+                        );
+                    }
+                }
+                _ => {}
+            },
+        )
+        .detach();
 
         let mut view = Self {
             repo_root,
@@ -161,6 +247,19 @@ impl WorkspaceView {
             tabs: Vec::new(),
             active_tab: None,
             editor_state,
+            active_overlay: None,
+            fuzzy_input,
+            fuzzy_results: Vec::new(),
+            fuzzy_selected: 0,
+            search_input,
+            search_options: SearchOptions::default(),
+            search_results: SearchResults::default(),
+            search_selected: 0,
+            search_error: None,
+            terminal_visible: false,
+            terminal_session: None,
+            terminal_error: None,
+            terminal_focus,
             status_message: None,
             _workspace_watcher: workspace_watcher,
             _settings_watcher: settings_watcher,
@@ -187,7 +286,7 @@ impl WorkspaceView {
         cx.spawn_in(window, async move |this, cx| {
             loop {
                 cx.background_executor()
-                    .timer(Duration::from_millis(150))
+                    .timer(Duration::from_millis(50))
                     .await;
                 let keep_running = this.update_in(cx, |view, window, cx| {
                     view.poll_watchers(window, cx);
@@ -201,6 +300,14 @@ impl WorkspaceView {
     }
 
     fn poll_watchers(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self
+            .terminal_session
+            .as_ref()
+            .is_some_and(TerminalSession::take_dirty)
+        {
+            cx.notify();
+        }
+
         let mut changed_paths = Vec::new();
         if let Some(watcher) = &self._workspace_watcher {
             while let Ok(WorkspaceEvent::FilesChanged(paths)) = watcher.receiver().try_recv() {
@@ -1017,7 +1124,7 @@ impl WorkspaceView {
             )
     }
 
-    fn render_status_bar(&self) -> impl IntoElement {
+    fn render_status_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let p = self.palette;
         let branch = self
             .repo_snapshot
@@ -1043,7 +1150,35 @@ impl WorkspaceView {
             .border_color(color(p.border_subtle))
             .text_xs()
             .text_color(color(p.text_muted))
-            .child(format!("{branch}   {status_note}"))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .child(format!("{branch}   {status_note}"))
+                    .child(
+                        div()
+                            .id("status-toggle-terminal")
+                            .px_2()
+                            .py(px(1.))
+                            .rounded_sm()
+                            .cursor_pointer()
+                            .bg(if self.terminal_visible {
+                                color(p.bg_elevated)
+                            } else {
+                                color(p.bg_surface)
+                            })
+                            .text_color(if self.terminal_visible {
+                                color(p.accent_brand)
+                            } else {
+                                color(p.text_muted)
+                            })
+                            .on_click(cx.listener(|view, _, window, cx| {
+                                view.toggle_terminal(window, cx);
+                            }))
+                            .child("Terminal (Ctrl+`)"),
+                    ),
+            )
             .child(format!("{active_lang} · UTF-8"))
     }
 }
@@ -1052,11 +1187,24 @@ impl Render for WorkspaceView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let mut body = div().flex_1().w_full().flex().flex_row().overflow_hidden();
 
-        let center = if self.active_view == SidebarView::Changes {
+        let main_pane = if self.active_view == SidebarView::Changes {
             self.render_diff_viewer(cx).into_any_element()
         } else {
             self.render_editor_area(cx).into_any_element()
         };
+
+        let center = div()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .flex()
+            .flex_col()
+            .overflow_hidden()
+            .child(main_pane)
+            .when(self.terminal_visible, |el| {
+                el.child(self.render_terminal_drawer(cx))
+            })
+            .into_any_element();
 
         match self.settings.sidebar_position {
             SidebarPosition::Right => {
@@ -1076,6 +1224,7 @@ impl Render for WorkspaceView {
         }
 
         div()
+            .relative()
             .size_full()
             .flex()
             .flex_col()
@@ -1084,9 +1233,16 @@ impl Render for WorkspaceView {
             .on_action(cx.listener(Self::on_open_settings))
             .on_action(cx.listener(Self::on_save_active_file))
             .on_action(cx.listener(Self::on_close_active_tab))
+            .on_action(cx.listener(Self::on_open_fuzzy_finder))
+            .on_action(cx.listener(Self::on_open_project_search))
+            .on_action(cx.listener(Self::on_toggle_terminal))
+            .on_action(cx.listener(Self::on_dismiss_overlay))
             .child(self.render_titlebar(cx))
             .child(body)
-            .child(self.render_status_bar())
+            .child(self.render_status_bar(cx))
+            .when_some(self.active_overlay, |el, kind| {
+                el.child(self.render_overlay(kind, cx))
+            })
     }
 }
 
@@ -2002,5 +2158,622 @@ const fn status_color(p: QuarkPalette, status: FileGitStatus) -> u32 {
         FileGitStatus::Deleted => p.diff_del_fg,
         FileGitStatus::Modified | FileGitStatus::Renamed => p.accent_brand,
         FileGitStatus::Conflicted => p.pr_unresolved,
+    }
+}
+
+impl WorkspaceView {
+    fn on_open_fuzzy_finder(
+        &mut self,
+        _: &OpenFuzzyFinder,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.active_overlay = Some(OverlayKind::FuzzyFinder);
+        self.fuzzy_input
+            .update(cx, |state, cx| state.set_value("", window, cx));
+        self.fuzzy_results = fuzzy_find_files(&self.file_tree.nodes, "", 40);
+        self.fuzzy_selected = 0;
+        self.fuzzy_input
+            .update(cx, |state, cx| state.focus(window, cx));
+        cx.notify();
+    }
+
+    fn on_open_project_search(
+        &mut self,
+        _: &OpenProjectSearch,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.active_overlay = Some(OverlayKind::ProjectSearch);
+        self.search_input
+            .update(cx, |state, cx| state.focus(window, cx));
+        cx.notify();
+    }
+
+    fn on_toggle_terminal(
+        &mut self,
+        _: &ToggleTerminal,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.toggle_terminal(window, cx);
+    }
+
+    fn on_dismiss_overlay(
+        &mut self,
+        _: &DismissOverlay,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.active_overlay.is_some() {
+            self.active_overlay = None;
+            cx.notify();
+        }
+    }
+
+    fn toggle_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.terminal_visible = !self.terminal_visible;
+        if self.terminal_visible {
+            if self.terminal_session.is_none() {
+                match TerminalSession::spawn(TerminalConfig::new(self.repo_root.clone())) {
+                    Ok(session) => {
+                        self.terminal_session = Some(session);
+                        self.terminal_error = None;
+                    }
+                    Err(err) => {
+                        self.terminal_error = Some(err.to_string());
+                    }
+                }
+            }
+            self.terminal_focus.focus(window, cx);
+        }
+        cx.notify();
+    }
+
+    fn restart_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.terminal_session = None;
+        match TerminalSession::spawn(TerminalConfig::new(self.repo_root.clone())) {
+            Ok(session) => {
+                self.terminal_session = Some(session);
+                self.terminal_error = None;
+            }
+            Err(err) => {
+                self.terminal_error = Some(err.to_string());
+            }
+        }
+        self.terminal_focus.focus(window, cx);
+        cx.notify();
+    }
+
+    fn run_project_search(&mut self, query: &str) {
+        match search_project(&self.repo_root, query, &self.search_options) {
+            Ok(results) => {
+                self.search_results = results;
+                self.search_selected = 0;
+                self.search_error = None;
+            }
+            Err(err) => {
+                self.search_results = SearchResults::default();
+                self.search_error = Some(err.to_string());
+            }
+        }
+    }
+
+    fn open_file_at_line(
+        &mut self,
+        rel_path: &Path,
+        line: u32,
+        col: u32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.active_view = SidebarView::Files;
+        let abs = self.repo_root.join(rel_path);
+        self.open_file_path(&abs, window, cx);
+        let target = Position::new(line.saturating_sub(1), col.saturating_sub(1));
+        self.editor_state.update(cx, |state, cx| {
+            state.set_cursor_position(target, window, cx);
+        });
+    }
+
+    fn render_terminal_drawer(&self, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
+        let p = self.palette;
+        let shell_label = self
+            .terminal_session
+            .as_ref()
+            .map_or("shell", TerminalSession::shell_name)
+            .to_owned();
+        let exited = self
+            .terminal_session
+            .as_ref()
+            .is_some_and(TerminalSession::is_exited);
+
+        let header = div()
+            .h(px(28.))
+            .w_full()
+            .px_3()
+            .flex()
+            .items_center()
+            .justify_between()
+            .bg(color(p.bg_surface))
+            .border_b_1()
+            .border_color(color(p.border_subtle))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .text_xs()
+                    .text_color(color(p.text_primary))
+                    .child(format!("TERMINAL · {shell_label}"))
+                    .when(exited, |el| {
+                        el.child(div().text_color(color(0xEF4444)).child("(exited)"))
+                    }),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        div()
+                            .id("terminal-restart-btn")
+                            .px_2()
+                            .py(px(2.))
+                            .rounded_sm()
+                            .cursor_pointer()
+                            .text_xs()
+                            .bg(color(p.bg_elevated))
+                            .text_color(color(p.text_muted))
+                            .on_click(cx.listener(|view, _, window, cx| {
+                                view.restart_terminal(window, cx);
+                            }))
+                            .child("Restart"),
+                    )
+                    .child(
+                        div()
+                            .id("terminal-close-btn")
+                            .px_2()
+                            .py(px(2.))
+                            .rounded_sm()
+                            .cursor_pointer()
+                            .text_xs()
+                            .text_color(color(p.text_muted))
+                            .on_click(cx.listener(|view, _, window, cx| {
+                                view.toggle_terminal(window, cx);
+                            }))
+                            .child("×"),
+                    ),
+            );
+
+        let body = if let Some(err) = &self.terminal_error {
+            div()
+                .flex_1()
+                .p_3()
+                .text_xs()
+                .text_color(color(0xEF4444))
+                .child(format!("Failed to start terminal: {err}"))
+                .into_any_element()
+        } else if let Some(session) = &self.terminal_session {
+            let snap = session.snapshot();
+            let mut rows_col = div()
+                .id("terminal-output-scroll")
+                .flex_1()
+                .w_full()
+                .p_2()
+                .overflow_y_scroll()
+                .font_family(SharedString::from(self.settings.font_family.clone()))
+                .text_size(px(f32::from(
+                    self.settings.font_size.saturating_sub(1).max(11),
+                )));
+
+            for (row_idx, line) in snap.lines.iter().enumerate() {
+                let is_cursor_row = row_idx == snap.cursor_line && !snap.exited;
+                let mut row_div = div()
+                    .w_full()
+                    .min_h(px(16.))
+                    .flex()
+                    .flex_row()
+                    .items_center();
+
+                if line.spans.is_empty() {
+                    row_div = row_div.child(if is_cursor_row {
+                        div()
+                            .w(px(7.))
+                            .h(px(14.))
+                            .bg(color(p.accent_brand))
+                            .into_any_element()
+                    } else {
+                        div().child(" ").into_any_element()
+                    });
+                } else {
+                    for span in &line.spans {
+                        let fg_hex = resolve_terminal_fg(span.fg, &p);
+                        row_div =
+                            row_div.child(div().text_color(color(fg_hex)).child(span.text.clone()));
+                    }
+                    if is_cursor_row {
+                        row_div = row_div.child(
+                            div()
+                                .ml(px(1.))
+                                .w(px(7.))
+                                .h(px(14.))
+                                .bg(color(p.accent_brand)),
+                        );
+                    }
+                }
+                rows_col = rows_col.child(row_div);
+            }
+
+            rows_col.into_any_element()
+        } else {
+            div()
+                .flex_1()
+                .p_3()
+                .text_xs()
+                .text_color(color(p.text_muted))
+                .child("Starting shell...")
+                .into_any_element()
+        };
+
+        div()
+            .id("terminal-drawer")
+            .h(px(240.))
+            .w_full()
+            .flex_shrink_0()
+            .flex()
+            .flex_col()
+            .bg(color(p.bg_canvas))
+            .border_t_1()
+            .border_color(color(p.border_subtle))
+            .track_focus(&self.terminal_focus)
+            .on_click(cx.listener(|view, _, window, cx| {
+                view.terminal_focus.focus(window, cx);
+            }))
+            .on_key_down(cx.listener(|view, event: &KeyDownEvent, _window, cx| {
+                if event.keystroke.modifiers.platform && event.keystroke.key == "v" {
+                    if let Some(item) = cx.read_from_clipboard()
+                        && let Some(text) = item.text()
+                        && let Some(session) = &view.terminal_session
+                    {
+                        session.write_str(&text);
+                        cx.stop_propagation();
+                    }
+                    return;
+                }
+                if let Some(bytes) = keystroke_to_pty_bytes(&event.keystroke)
+                    && let Some(session) = &view.terminal_session
+                {
+                    session.write_bytes(&bytes);
+                    cx.stop_propagation();
+                }
+            }))
+            .child(header)
+            .child(body)
+            .into_any_element()
+    }
+
+    fn render_overlay(&self, kind: OverlayKind, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
+        let modal = match kind {
+            OverlayKind::FuzzyFinder => self.render_fuzzy_finder(cx),
+            OverlayKind::ProjectSearch => self.render_project_search(cx),
+        };
+
+        div()
+            .id("workspace-overlay-backdrop")
+            .absolute()
+            .inset_0()
+            .bg(rgba_color(0x00000088))
+            .flex()
+            .justify_center()
+            .pt(px(64.))
+            .on_click(cx.listener(|view, _, _, cx| {
+                view.active_overlay = None;
+                cx.notify();
+            }))
+            .child(modal)
+            .into_any_element()
+    }
+
+    fn render_fuzzy_finder(&self, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
+        let p = self.palette;
+        let mut list = div()
+            .id("fuzzy-results-list")
+            .max_h(px(360.))
+            .w_full()
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .p_1();
+
+        if self.fuzzy_results.is_empty() {
+            list = list.child(
+                div()
+                    .px_3()
+                    .py_3()
+                    .text_xs()
+                    .text_color(color(p.text_muted))
+                    .child("No matching files."),
+            );
+        } else {
+            for (idx, hit) in self.fuzzy_results.iter().enumerate() {
+                let selected = idx == self.fuzzy_selected;
+                let rel_str = hit.rel_path.to_string_lossy().to_string();
+                let rel_path = hit.rel_path.clone();
+
+                list = list.child(
+                    div()
+                        .id(("fuzzy-hit", idx))
+                        .w_full()
+                        .px_3()
+                        .py(px(6.))
+                        .rounded_sm()
+                        .cursor_pointer()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .bg(if selected {
+                            color(p.bg_elevated)
+                        } else {
+                            color(p.bg_surface)
+                        })
+                        .on_click(cx.listener(move |view, _, window, cx| {
+                            view.active_overlay = None;
+                            view.active_view = SidebarView::Files;
+                            let abs = view.repo_root.join(&rel_path);
+                            view.open_file_path(&abs, window, cx);
+                        }))
+                        .child(
+                            Icon::new(IconName::File)
+                                .size(px(14.))
+                                .text_color(color(p.text_muted)),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .text_xs()
+                                .text_color(if selected {
+                                    color(p.accent_brand)
+                                } else {
+                                    color(p.text_primary)
+                                })
+                                .child(rel_str),
+                        ),
+                );
+            }
+        }
+
+        div()
+            .id("fuzzy-finder-modal")
+            .w(px(580.))
+            .max_h(px(440.))
+            .bg(color(p.bg_surface))
+            .border_1()
+            .border_color(color(p.border_subtle))
+            .rounded_md()
+            .flex()
+            .flex_col()
+            .overflow_hidden()
+            .on_click(|_, _, cx| cx.stop_propagation())
+            .on_key_down(cx.listener(|view, event: &KeyDownEvent, _, cx| {
+                match event.keystroke.key.as_str() {
+                    "down" if !view.fuzzy_results.is_empty() => {
+                        view.fuzzy_selected = (view.fuzzy_selected + 1) % view.fuzzy_results.len();
+                        cx.notify();
+                        cx.stop_propagation();
+                    }
+                    "up" if !view.fuzzy_results.is_empty() => {
+                        view.fuzzy_selected = if view.fuzzy_selected == 0 {
+                            view.fuzzy_results.len() - 1
+                        } else {
+                            view.fuzzy_selected - 1
+                        };
+                        cx.notify();
+                        cx.stop_propagation();
+                    }
+                    _ => {}
+                }
+            }))
+            .child(
+                div()
+                    .p_2()
+                    .border_b_1()
+                    .border_color(color(p.border_subtle))
+                    .child(Input::new(&self.fuzzy_input)),
+            )
+            .child(list)
+            .into_any_element()
+    }
+
+    fn render_project_search(&self, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
+        let p = self.palette;
+        let case_on = self.search_options.case_sensitive;
+        let regex_on = self.search_options.use_regex;
+
+        let mut list = div()
+            .id("project-search-results")
+            .max_h(px(400.))
+            .w_full()
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .p_1();
+
+        if let Some(err) = &self.search_error {
+            list = list.child(
+                div()
+                    .px_3()
+                    .py_3()
+                    .text_xs()
+                    .text_color(color(0xEF4444))
+                    .child(err.clone()),
+            );
+        } else if self.search_results.matches.is_empty() {
+            list = list.child(
+                div()
+                    .px_3()
+                    .py_3()
+                    .text_xs()
+                    .text_color(color(p.text_muted))
+                    .child("Type to search across repository files."),
+            );
+        } else {
+            for (idx, hit) in self.search_results.matches.iter().enumerate() {
+                let selected = idx == self.search_selected;
+                let rel_path = hit.rel_path.clone();
+                let line = hit.line_number;
+                let col = hit.column;
+                let location = format!("{}:{}", hit.rel_path.display(), hit.line_number);
+                let preview = hit.line_text.trim().to_owned();
+
+                list = list.child(
+                    div()
+                        .id(("search-hit", idx))
+                        .w_full()
+                        .px_3()
+                        .py(px(6.))
+                        .rounded_sm()
+                        .cursor_pointer()
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .bg(if selected {
+                            color(p.bg_elevated)
+                        } else {
+                            color(p.bg_surface)
+                        })
+                        .on_click(cx.listener(move |view, _, window, cx| {
+                            view.active_overlay = None;
+                            view.open_file_at_line(&rel_path, line, col, window, cx);
+                        }))
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(if selected {
+                                    color(p.accent_brand)
+                                } else {
+                                    color(p.text_muted)
+                                })
+                                .child(location),
+                        )
+                        .child(
+                            div()
+                                .w_full()
+                                .truncate()
+                                .text_xs()
+                                .text_color(color(p.text_primary))
+                                .child(preview),
+                        ),
+                );
+            }
+        }
+
+        let summary = if self.search_results.matches.is_empty() {
+            String::new()
+        } else if self.search_results.truncated {
+            format!(
+                "{}+ matches across {} files (truncated)",
+                self.search_results.matches.len(),
+                self.search_results.files_matched
+            )
+        } else {
+            format!(
+                "{} matches across {} files",
+                self.search_results.matches.len(),
+                self.search_results.files_matched
+            )
+        };
+
+        div()
+            .id("project-search-modal")
+            .w(px(680.))
+            .max_h(px(520.))
+            .bg(color(p.bg_surface))
+            .border_1()
+            .border_color(color(p.border_subtle))
+            .rounded_md()
+            .flex()
+            .flex_col()
+            .overflow_hidden()
+            .on_click(|_, _, cx| cx.stop_propagation())
+            .child(
+                div()
+                    .p_2()
+                    .border_b_1()
+                    .border_color(color(p.border_subtle))
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(div().flex_1().child(Input::new(&self.search_input)))
+                    .child(
+                        div()
+                            .id("search-toggle-case")
+                            .px_2()
+                            .py(px(4.))
+                            .rounded_sm()
+                            .cursor_pointer()
+                            .text_xs()
+                            .bg(if case_on {
+                                color(p.accent_brand)
+                            } else {
+                                color(p.bg_elevated)
+                            })
+                            .text_color(if case_on {
+                                color(p.bg_canvas)
+                            } else {
+                                color(p.text_muted)
+                            })
+                            .on_click(cx.listener(|view, _, _, cx| {
+                                view.search_options.case_sensitive =
+                                    !view.search_options.case_sensitive;
+                                let q = view.search_input.read(cx).value().to_string();
+                                view.run_project_search(&q);
+                                cx.notify();
+                            }))
+                            .child("Aa"),
+                    )
+                    .child(
+                        div()
+                            .id("search-toggle-regex")
+                            .px_2()
+                            .py(px(4.))
+                            .rounded_sm()
+                            .cursor_pointer()
+                            .text_xs()
+                            .bg(if regex_on {
+                                color(p.accent_brand)
+                            } else {
+                                color(p.bg_elevated)
+                            })
+                            .text_color(if regex_on {
+                                color(p.bg_canvas)
+                            } else {
+                                color(p.text_muted)
+                            })
+                            .on_click(cx.listener(|view, _, _, cx| {
+                                view.search_options.use_regex = !view.search_options.use_regex;
+                                let q = view.search_input.read(cx).value().to_string();
+                                view.run_project_search(&q);
+                                cx.notify();
+                            }))
+                            .child(".*"),
+                    ),
+            )
+            .child(list)
+            .when(!summary.is_empty(), |el| {
+                el.child(
+                    div()
+                        .px_3()
+                        .py_1()
+                        .border_t_1()
+                        .border_color(color(p.border_subtle))
+                        .text_xs()
+                        .text_color(color(p.text_muted))
+                        .child(summary),
+                )
+            })
+            .into_any_element()
     }
 }

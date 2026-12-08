@@ -3,6 +3,7 @@
 pub mod assets;
 pub mod diff_view;
 pub mod language;
+pub mod terminal_view;
 pub mod theme;
 pub mod workspace;
 
@@ -20,7 +21,11 @@ gpui_kit::actions!(
         ToggleSidebar,
         OpenSettings,
         SaveActiveFile,
-        CloseActiveTab
+        CloseActiveTab,
+        OpenFuzzyFinder,
+        OpenProjectSearch,
+        ToggleTerminal,
+        DismissOverlay
     ]
 );
 
@@ -58,10 +63,16 @@ pub fn run(config: LaunchConfig) {
                     MenuItem::action("Quit Quark", Quit),
                 ]),
                 Menu::new("File").items([
+                    MenuItem::action("Quick Open...", OpenFuzzyFinder),
+                    MenuItem::separator(),
                     MenuItem::action("Save", SaveActiveFile),
                     MenuItem::action("Close Tab", CloseActiveTab),
                 ]),
-                Menu::new("View").items([MenuItem::action("Toggle Sidebar", ToggleSidebar)]),
+                Menu::new("Edit").items([MenuItem::action("Find in Project", OpenProjectSearch)]),
+                Menu::new("View").items([
+                    MenuItem::action("Toggle Sidebar", ToggleSidebar),
+                    MenuItem::action("Toggle Terminal", ToggleTerminal),
+                ]),
             ]);
             cx.on_action(|_: &Quit, cx| cx.quit());
             cx.bind_keys([
@@ -71,6 +82,12 @@ pub fn run(config: LaunchConfig) {
                 KeyBinding::new("cmd-,", OpenSettings, None),
                 KeyBinding::new("cmd-s", SaveActiveFile, None),
                 KeyBinding::new("cmd-w", CloseActiveTab, None),
+                KeyBinding::new("cmd-p", OpenFuzzyFinder, None),
+                KeyBinding::new("ctrl-p", OpenFuzzyFinder, None),
+                KeyBinding::new("cmd-shift-f", OpenProjectSearch, None),
+                KeyBinding::new("ctrl-shift-f", OpenProjectSearch, None),
+                KeyBinding::new("ctrl-`", ToggleTerminal, None),
+                KeyBinding::new("escape", DismissOverlay, None),
             ]);
 
             let window_options = WindowOptions {

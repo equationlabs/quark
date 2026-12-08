@@ -9,3 +9,5 @@ repository.workspace = true
 description = "Embedded PTY terminal backend for Quark IDE (Milestone 3)."
 
 [dependencies]
+alacritty_terminal.workspace = true
+thiserror.workspace = true
