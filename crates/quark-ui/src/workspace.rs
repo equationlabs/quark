@@ -23,6 +23,7 @@ use quark_git::{
     compute_diff, detect_base_branch, inspect_repo,
 };
 
+use crate::assets::{FileIcon, resolve_file_icon};
 use crate::diff_view::{DiffMode, build_split_rows, extract_hunk_context};
 use crate::language::{FileContent, detect_language, read_file_for_editor};
 use crate::theme::{QuarkPalette, color, rgba_color, sync_gpui_theme};
@@ -852,7 +853,19 @@ impl WorkspaceView {
                             .is_some_and(|t| t.abs_path == abs_path);
                         let badge = node.git_status.map(|s| (s.badge(), status_color(p, s)));
                         let is_collapsed = node.is_dir && self.collapsed_dirs.contains(&node.path);
-                        let icon_name = file_node_icon(&node, is_collapsed);
+                        let icon =
+                            resolve_file_icon(&node.name, &node.path, node.is_dir, is_collapsed);
+                        let icon_el = match icon {
+                            FileIcon::Custom(path) => gpui_kit::svg()
+                                .path(path)
+                                .size(px(14.))
+                                .text_color(color(p.text_muted))
+                                .into_any_element(),
+                            FileIcon::Lucide(icon_name) => Icon::new(icon_name)
+                                .size(px(14.))
+                                .text_color(color(p.text_muted))
+                                .into_any_element(),
+                        };
                         let label = node.name.clone();
 
                         div()
@@ -891,11 +904,7 @@ impl WorkspaceView {
                                     .items_center()
                                     .gap_2()
                                     .overflow_hidden()
-                                    .child(
-                                        Icon::new(icon_name)
-                                            .size(px(14.))
-                                            .text_color(color(p.text_muted)),
-                                    )
+                                    .child(icon_el)
                                     .child(div().truncate().child(label)),
                             )
                             .when_some(badge, |el, (text, fg)| {
@@ -1993,49 +2002,5 @@ const fn status_color(p: QuarkPalette, status: FileGitStatus) -> u32 {
         FileGitStatus::Deleted => p.diff_del_fg,
         FileGitStatus::Modified | FileGitStatus::Renamed => p.accent_brand,
         FileGitStatus::Conflicted => p.pr_unresolved,
-    }
-}
-
-fn file_node_icon(node: &FileNode, is_collapsed: bool) -> IconName {
-    if node.is_dir {
-        return if is_collapsed {
-            IconName::Folder
-        } else {
-            IconName::FolderOpen
-        };
-    }
-
-    let name = node.name.as_str();
-    if name.starts_with("Dockerfile") || name.starts_with("docker-compose") {
-        return IconName::Container;
-    }
-    if name == "Cargo.lock" || name.ends_with(".lock") {
-        return IconName::Lock;
-    }
-    if matches!(name, ".gitignore" | ".gitattributes" | ".gitmodules") {
-        return IconName::GitBranch;
-    }
-    if name == "Makefile" {
-        return IconName::FileTerminal;
-    }
-    if name == "LICENSE" {
-        return IconName::FileText;
-    }
-
-    let ext = node
-        .path
-        .extension()
-        .and_then(|e| e.to_str())
-        .map(str::to_ascii_lowercase);
-
-    match ext.as_deref() {
-        Some("rs" | "go" | "ts" | "tsx" | "js" | "jsx" | "py" | "php") => IconName::FileCode,
-        Some("json" | "jsonc" | "toml" | "yaml" | "yml") => IconName::FileBraces,
-        Some("md" | "markdown") => IconName::BookOpen,
-        Some("sql") => IconName::Database,
-        Some("sh" | "bash" | "zsh") => IconName::FileTerminal,
-        Some("svg" | "png" | "jpg" | "jpeg" | "gif" | "webp" | "icns") => IconName::FileImage,
-        Some("txt" | "log") => IconName::FileText,
-        _ => IconName::File,
     }
 }
