@@ -5450,7 +5450,7 @@ dependencies = [
 
 [[package]]
 name = "quark"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -5459,7 +5459,7 @@ dependencies = [
 
 [[package]]
 name = "quark-core"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "ignore",
  "notify 8.2.2",
@@ -5473,7 +5473,7 @@ dependencies = [
 
 [[package]]
 name = "quark-git"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "git2",
  "serde",
@@ -5483,15 +5483,15 @@ dependencies = [
 
 [[package]]
 name = "quark-github"
-version = "0.2.0"
+version = "0.3.0"
 
 [[package]]
 name = "quark-terminal"
-version = "0.2.0"
+version = "0.3.0"
 
 [[package]]
 name = "quark-ui"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "gpui-kit",

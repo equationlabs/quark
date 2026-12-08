@@ -1,7 +1,7 @@
 //! Quark IDE visual design tokens (`quark-dark` / `quark-light`) and `gpui-kit` theme sync.
 
 use gpui_kit::component::theme::{Theme, ThemeMode as GpuiThemeMode};
-use gpui_kit::{App, Hsla, Rgba, Window, rgb};
+use gpui_kit::{App, Hsla, Rgba, SharedString, Window, px, rgb, rgba};
 use quark_core::{Settings, ThemeMode};
 
 /// Semantic color tokens from `docs/visual_design_spec.md`.
@@ -14,7 +14,9 @@ pub struct QuarkPalette {
     pub text_primary: u32,
     pub text_muted: u32,
     pub accent_brand: u32,
+    pub diff_add_bg: u32,
     pub diff_add_fg: u32,
+    pub diff_del_bg: u32,
     pub diff_del_fg: u32,
     pub pr_unresolved: u32,
 }
@@ -31,7 +33,9 @@ impl QuarkPalette {
             text_primary: 0xE6EAF2,
             text_muted: 0x8B94A6,
             accent_brand: 0x38BDF8,
+            diff_add_bg: 0x3FB95024,
             diff_add_fg: 0x3FB950,
+            diff_del_bg: 0xF8514924,
             diff_del_fg: 0xF85149,
             pr_unresolved: 0xE3B341,
         }
@@ -48,7 +52,9 @@ impl QuarkPalette {
             text_primary: 0x1A1D24,
             text_muted: 0x5B6475,
             accent_brand: 0x0284C7,
+            diff_add_bg: 0xDAFBE1FF,
             diff_add_fg: 0x1A7F37,
+            diff_del_bg: 0xFFEBE9FF,
             diff_del_fg: 0xCF222E,
             pr_unresolved: 0xBF8700,
         }
@@ -74,6 +80,12 @@ pub fn color(hex: u32) -> Rgba {
     rgb(hex)
 }
 
+/// Converts a `0xRRGGBBAA` integer into a GPUI `Rgba`.
+#[must_use]
+pub fn rgba_color(hex: u32) -> Rgba {
+    rgba(hex)
+}
+
 /// Converts a `0xRRGGBB` integer into a GPUI `Hsla`.
 #[must_use]
 pub fn hsla_color(hex: u32) -> Hsla {
@@ -87,6 +99,9 @@ pub fn sync_gpui_theme(settings: &Settings, window: Option<&mut Window>, cx: &mu
         ThemeMode::QuarkLight => GpuiThemeMode::Light,
     };
     Theme::change(mode, window, cx);
+    let theme = Theme::global_mut(cx);
+    theme.mono_font_family = SharedString::from(settings.font_family.clone());
+    theme.mono_font_size = px(f32::from(settings.font_size));
 }
 
 fn parse_hex_rgb(raw: &str) -> Option<u32> {

@@ -1,24 +1,31 @@
 //! Main Quark IDE workspace window, right-side 3-view sidebar, and Tree-sitter editor.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use gpui_kit::component::input::{Editor, EditorState};
+use gpui_kit::assets::IconName;
+use gpui_kit::component::Icon;
+use gpui_kit::component::input::{Editor, EditorState, Textarea, TextareaState};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
-    AppContext, Context, Entity, InteractiveElement, IntoElement, ParentElement, Render,
-    SharedString, StatefulInteractiveElement, Styled, Window, div, px,
+    AppContext, ClipboardItem, Context, Entity, InteractiveElement, IntoElement, ParentElement,
+    Render, SharedString, StatefulInteractiveElement, Styled, Window, div, px,
 };
 use quark_core::{
-    FileNode, FileTree, Settings, SettingsEvent, SettingsWatcher, SidebarPosition, WorkspaceEvent,
-    WorkspaceState, WorkspaceWatcher, default_data_dir, workspace_state_dir,
+    FileNode, FileTree, HandoffContext, ReviewComment, ReviewStore, Settings, SettingsEvent,
+    SettingsWatcher, SidebarPosition, WorkspaceEvent, WorkspaceState, WorkspaceWatcher,
+    default_data_dir, format_comments_for_agent, workspace_state_dir,
 };
-use quark_git::{FileGitStatus, RepoSnapshot, inspect_repo};
+use quark_git::{
+    DiffHunk, DiffLine, DiffLineKind, DiffTarget, FileDiff, FileGitStatus, RepoSnapshot,
+    compute_diff, detect_base_branch, inspect_repo,
+};
 
+use crate::diff_view::{DiffMode, build_split_rows, extract_hunk_context};
 use crate::language::{FileContent, detect_language, read_file_for_editor};
-use crate::theme::{QuarkPalette, color, sync_gpui_theme};
+use crate::theme::{QuarkPalette, color, rgba_color, sync_gpui_theme};
 use crate::{
     CloseActiveTab, LaunchConfig, OpenSettings, SaveActiveFile, SidebarView, ToggleSidebar,
 };
@@ -36,6 +43,16 @@ struct OpenTab {
     notice: Option<String>,
 }
 
+/// Draft state for a new or edited inline review comment.
+#[derive(Debug, Clone)]
+struct CommentDraft {
+    file_path: PathBuf,
+    start_line: u32,
+    end_line: u32,
+    hunk_context: String,
+    editing_id: Option<String>,
+}
+
 /// Root GPUI view for a single Quark IDE repository window.
 pub struct WorkspaceView {
     repo_root: PathBuf,
@@ -49,6 +66,15 @@ pub struct WorkspaceView {
     modified_only: bool,
     repo_snapshot: Option<RepoSnapshot>,
     file_tree: FileTree,
+    collapsed_dirs: HashSet<PathBuf>,
+    diff_target: DiffTarget,
+    base_branch: Option<String>,
+    diff_mode: DiffMode,
+    file_diffs: Vec<FileDiff>,
+    selected_diff_path: Option<PathBuf>,
+    review_store: ReviewStore,
+    composing_comment: Option<CommentDraft>,
+    comment_input: Entity<TextareaState>,
     tabs: Vec<OpenTab>,
     active_tab: Option<usize>,
     editor_state: Entity<EditorState>,
@@ -92,10 +118,22 @@ impl WorkspaceView {
         let workspace_watcher = WorkspaceWatcher::new(&repo_root, 75).ok();
         let settings_watcher = SettingsWatcher::new(&settings_path).ok();
 
+        let diff_target = DiffTarget::WorkingTree;
+        let base_branch = detect_base_branch(&repo_root);
+        let file_diffs = compute_diff(&repo_root, &diff_target).unwrap_or_default();
+        let selected_diff_path = file_diffs.first().map(|d| d.path.clone());
+        let review_store = state_dir
+            .as_deref()
+            .and_then(|dir| ReviewStore::load(dir).ok())
+            .unwrap_or_default();
+
         let editor_state = cx.new(|cx| {
             EditorState::new(window, cx)
                 .line_number(true)
                 .soft_wrap(settings.editor.word_wrap)
+        });
+        let comment_input = cx.new(|cx| {
+            TextareaState::new(window, cx).placeholder("Write review feedback for your AI agent...")
         });
 
         let mut view = Self {
@@ -110,6 +148,15 @@ impl WorkspaceView {
             modified_only: persisted.modified_only_filter,
             repo_snapshot,
             file_tree,
+            collapsed_dirs: HashSet::new(),
+            diff_target,
+            base_branch,
+            diff_mode: DiffMode::Inline,
+            file_diffs,
+            selected_diff_path,
+            review_store,
+            composing_comment: None,
+            comment_input,
             tabs: Vec::new(),
             active_tab: None,
             editor_state,
@@ -208,6 +255,100 @@ impl WorkspaceView {
         if let Ok(tree) = FileTree::scan(&self.repo_root, statuses) {
             self.file_tree = tree;
         }
+        self.file_diffs = compute_diff(&self.repo_root, &self.diff_target).unwrap_or_default();
+        if self
+            .selected_diff_path
+            .as_ref()
+            .is_none_or(|p| !self.file_diffs.iter().any(|d| &d.path == p))
+        {
+            self.selected_diff_path = self.file_diffs.first().map(|d| d.path.clone());
+        }
+    }
+
+    fn persist_comments(&self) {
+        if let Some(state_dir) = &self.state_dir {
+            let _ = self.review_store.save(state_dir);
+        }
+    }
+
+    fn copy_comments_to_clipboard(&mut self, comments: &[&ReviewComment], cx: &mut Context<Self>) {
+        if comments.is_empty() {
+            return;
+        }
+        let branch = self
+            .repo_snapshot
+            .as_ref()
+            .and_then(|s| s.branch.as_deref());
+        let ctx = HandoffContext {
+            repo_name: &self.repo_name,
+            branch,
+            pr_number: None,
+            pr_url: None,
+        };
+        let prompt = format_comments_for_agent(&ctx, comments);
+        cx.write_to_clipboard(ClipboardItem::new_string(prompt));
+        self.status_message = Some(format!("Copied {} comment(s) for Agent", comments.len()));
+        cx.notify();
+    }
+
+    fn start_or_extend_comment(
+        &mut self,
+        file_path: PathBuf,
+        line_no: u32,
+        hunk_context: String,
+        shift_held: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if shift_held
+            && let Some(draft) = &mut self.composing_comment
+            && draft.file_path == file_path
+            && draft.editing_id.is_none()
+        {
+            draft.start_line = draft.start_line.min(line_no);
+            draft.end_line = draft.end_line.max(line_no);
+            cx.notify();
+            return;
+        }
+
+        self.composing_comment = Some(CommentDraft {
+            file_path,
+            start_line: line_no,
+            end_line: line_no,
+            hunk_context,
+            editing_id: None,
+        });
+        self.comment_input.update(cx, |input, cx| {
+            input.set_value("", window, cx);
+        });
+        cx.notify();
+    }
+
+    fn save_composing_comment(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(draft) = self.composing_comment.take() else {
+            return;
+        };
+        let body = self.comment_input.read(cx).value().trim().to_owned();
+        if body.is_empty() {
+            cx.notify();
+            return;
+        }
+        if let Some(edit_id) = draft.editing_id {
+            self.review_store.update(&edit_id, body);
+        } else {
+            self.review_store.add(
+                draft.file_path,
+                draft.start_line,
+                draft.end_line,
+                draft.hunk_context,
+                body,
+            );
+        }
+        self.comment_input.update(cx, |input, cx| {
+            input.set_value("", window, cx);
+        });
+        self.persist_comments();
+        cx.notify();
     }
 
     fn reload_active_tab_from_disk(
@@ -381,7 +522,7 @@ impl WorkspaceView {
     fn on_save_active_file(
         &mut self,
         _: &SaveActiveFile,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let Some(idx) = self.active_tab else {
@@ -393,11 +534,27 @@ impl WorkspaceView {
         if tab.notice.is_some() {
             return;
         }
+        let saved_path = tab.abs_path.clone();
+        let saved_title = tab.title.clone();
         let content = self.editor_state.read(cx).value().to_string();
-        match fs::write(&tab.abs_path, content) {
+        match fs::write(&saved_path, content) {
             Ok(()) => {
                 tab.dirty = false;
-                self.status_message = Some(format!("Saved {}", tab.title));
+                if saved_path == self.settings_path {
+                    match Settings::load_from_path(&self.settings_path) {
+                        Ok(new_settings) => {
+                            self.settings = new_settings;
+                            self.palette = QuarkPalette::from_settings(&self.settings);
+                            sync_gpui_theme(&self.settings, Some(window), cx);
+                            self.status_message = Some("Settings saved & applied".to_owned());
+                        }
+                        Err(err) => {
+                            self.status_message = Some(format!("Invalid settings.json: {err}"));
+                        }
+                    }
+                } else {
+                    self.status_message = Some(format!("Saved {saved_title}"));
+                }
             }
             Err(err) => {
                 self.status_message = Some(format!("Save failed: {err}"));
@@ -417,7 +574,7 @@ impl WorkspaceView {
         }
     }
 
-    fn render_titlebar(&self) -> impl IntoElement {
+    fn render_titlebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let p = self.palette;
         let branch = self
             .repo_snapshot
@@ -425,6 +582,7 @@ impl WorkspaceView {
             .and_then(|s| s.branch.as_deref())
             .unwrap_or("no-git");
         let modified_count = self.repo_snapshot.as_ref().map_or(0, |s| s.statuses.len());
+        let comment_count = self.review_store.comments.len();
 
         div()
             .h(px(36.))
@@ -463,9 +621,35 @@ impl WorkspaceView {
             )
             .child(
                 div()
-                    .text_xs()
-                    .text_color(color(p.text_muted))
-                    .child("Quark IDE v0.2.0"),
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .when(comment_count > 0, |el| {
+                        el.child(
+                            div()
+                                .id("copy-for-agent-global")
+                                .px_3()
+                                .py(px(4.))
+                                .rounded_sm()
+                                .cursor_pointer()
+                                .bg(color(p.accent_brand))
+                                .text_xs()
+                                .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                                .text_color(color(p.bg_canvas))
+                                .on_click(cx.listener(|view, _, _, cx| {
+                                    let cloned = view.review_store.comments.clone();
+                                    let refs: Vec<&ReviewComment> = cloned.iter().collect();
+                                    view.copy_comments_to_clipboard(&refs, cx);
+                                }))
+                                .child(format!("Copy for Agent ({comment_count})")),
+                        )
+                    })
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(color(p.text_muted))
+                            .child("Quark IDE v0.3.0"),
+                    ),
             )
     }
 
@@ -568,6 +752,8 @@ impl WorkspaceView {
 
         div()
             .flex_1()
+            .min_w_0()
+            .overflow_hidden()
             .h_full()
             .flex()
             .flex_col()
@@ -637,7 +823,18 @@ impl WorkspaceView {
                         .cloned()
                         .collect()
                 } else {
-                    self.file_tree.nodes.clone()
+                    self.file_tree
+                        .nodes
+                        .iter()
+                        .filter(|node| {
+                            !node
+                                .path
+                                .ancestors()
+                                .skip(1)
+                                .any(|anc| self.collapsed_dirs.contains(anc))
+                        })
+                        .cloned()
+                        .collect()
                 };
 
                 div()
@@ -647,14 +844,20 @@ impl WorkspaceView {
                     .py_1()
                     .children(visible_nodes.into_iter().enumerate().map(|(idx, node)| {
                         let indent = px((node.depth as f32) * 14.0 + 10.0);
+                        let rel_path = node.path.clone();
                         let abs_path = self.repo_root.join(&node.path);
                         let is_active = self
                             .active_tab
                             .and_then(|i| self.tabs.get(i))
                             .is_some_and(|t| t.abs_path == abs_path);
                         let badge = node.git_status.map(|s| (s.badge(), status_color(p, s)));
+                        let is_collapsed = node.is_dir && self.collapsed_dirs.contains(&node.path);
                         let label = if node.is_dir {
-                            format!("▸ {}", node.name)
+                            if is_collapsed {
+                                format!("▸ {}", node.name)
+                            } else {
+                                format!("▾ {}", node.name)
+                            }
                         } else {
                             node.name.clone()
                         };
@@ -679,11 +882,16 @@ impl WorkspaceView {
                             } else {
                                 color(p.text_primary)
                             })
-                            .when(!node.is_dir, |el| {
-                                el.on_click(cx.listener(move |view, _, window, cx| {
+                            .on_click(cx.listener(move |view, _, window, cx| {
+                                if node.is_dir {
+                                    if !view.collapsed_dirs.remove(&rel_path) {
+                                        view.collapsed_dirs.insert(rel_path.clone());
+                                    }
+                                    cx.notify();
+                                } else {
                                     view.open_file_path(&abs_path, window, cx);
-                                }))
-                            })
+                                }
+                            }))
                             .child(div().truncate().child(label))
                             .when_some(badge, |el, (text, fg)| {
                                 el.child(
@@ -697,17 +905,7 @@ impl WorkspaceView {
                     }))
                     .into_any_element()
             }
-            SidebarView::Changes => {
-                let count = self.repo_snapshot.as_ref().map_or(0, |s| s.statuses.len());
-                div()
-                    .p_4()
-                    .text_xs()
-                    .text_color(color(p.text_muted))
-                    .child(format!(
-                        "{count} changed file(s). Diff Viewer & local review comments arrive in Milestone 2 (v0.3.0)."
-                    ))
-                    .into_any_element()
-            }
+            SidebarView::Changes => self.render_changes_sidebar(cx),
             SidebarView::PullRequests => div()
                 .p_4()
                 .text_xs()
@@ -718,6 +916,7 @@ impl WorkspaceView {
 
         div()
             .w(px(260.))
+            .flex_shrink_0()
             .h_full()
             .flex()
             .flex_col()
@@ -732,13 +931,18 @@ impl WorkspaceView {
     fn render_activity_rail(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let p = self.palette;
         let rail_items = [
-            ("rail-files", "Files", SidebarView::Files),
-            ("rail-changes", "Diff", SidebarView::Changes),
-            ("rail-prs", "PRs", SidebarView::PullRequests),
+            ("rail-files", IconName::Folder, SidebarView::Files),
+            ("rail-changes", IconName::FileDiff, SidebarView::Changes),
+            (
+                "rail-prs",
+                IconName::GitPullRequest,
+                SidebarView::PullRequests,
+            ),
         ];
 
         div()
             .w(px(44.))
+            .flex_shrink_0()
             .h_full()
             .py_2()
             .flex()
@@ -747,7 +951,7 @@ impl WorkspaceView {
             .justify_between()
             .bg(color(p.bg_surface))
             .child(div().flex().flex_col().items_center().gap_2().children(
-                rail_items.into_iter().map(|(id, label, view_kind)| {
+                rail_items.into_iter().map(|(id, icon_name, view_kind)| {
                     let active = self.sidebar_visible && self.active_view == view_kind;
                     div()
                         .id(id)
@@ -763,7 +967,6 @@ impl WorkspaceView {
                         } else {
                             color(p.bg_surface)
                         })
-                        .text_xs()
                         .text_color(if active {
                             color(p.accent_brand)
                         } else {
@@ -779,7 +982,7 @@ impl WorkspaceView {
                             view.persist_state();
                             cx.notify();
                         }))
-                        .child(label)
+                        .child(Icon::new(icon_name).size(px(18.)))
                 }),
             ))
             .child(
@@ -792,12 +995,11 @@ impl WorkspaceView {
                     .items_center()
                     .justify_center()
                     .cursor_pointer()
-                    .text_xs()
                     .text_color(color(p.text_muted))
                     .on_click(cx.listener(|view, _, window, cx| {
                         view.on_open_settings(&OpenSettings, window, cx);
                     }))
-                    .child("Cfg"),
+                    .child(Icon::new(IconName::Settings).size(px(18.))),
             )
     }
 
@@ -836,9 +1038,15 @@ impl Render for WorkspaceView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let mut body = div().flex_1().w_full().flex().flex_row().overflow_hidden();
 
+        let center = if self.active_view == SidebarView::Changes {
+            self.render_diff_viewer(cx).into_any_element()
+        } else {
+            self.render_editor_area(cx).into_any_element()
+        };
+
         match self.settings.sidebar_position {
             SidebarPosition::Right => {
-                body = body.child(self.render_editor_area(cx));
+                body = body.child(center);
                 if self.sidebar_visible {
                     body = body.child(self.render_sidebar(cx));
                 }
@@ -849,7 +1057,7 @@ impl Render for WorkspaceView {
                 if self.sidebar_visible {
                     body = body.child(self.render_sidebar(cx));
                 }
-                body = body.child(self.render_editor_area(cx));
+                body = body.child(center);
             }
         }
 
@@ -862,9 +1070,915 @@ impl Render for WorkspaceView {
             .on_action(cx.listener(Self::on_open_settings))
             .on_action(cx.listener(Self::on_save_active_file))
             .on_action(cx.listener(Self::on_close_active_tab))
-            .child(self.render_titlebar())
+            .child(self.render_titlebar(cx))
             .child(body)
             .child(self.render_status_bar())
+    }
+}
+
+impl WorkspaceView {
+    fn render_changes_sidebar(&self, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
+        let p = self.palette;
+        let is_working_tree = matches!(self.diff_target, DiffTarget::WorkingTree);
+        let base_label = self
+            .base_branch
+            .as_deref()
+            .map(|b| format!("vs {b}"))
+            .unwrap_or_else(|| "vs main".to_owned());
+
+        let target_bar = div()
+            .px_2()
+            .py_2()
+            .flex()
+            .items_center()
+            .gap_1()
+            .border_b_1()
+            .border_color(color(p.border_subtle))
+            .child(
+                div()
+                    .id("diff-target-working")
+                    .flex_1()
+                    .py(px(4.))
+                    .rounded_sm()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .cursor_pointer()
+                    .text_xs()
+                    .bg(if is_working_tree {
+                        color(p.accent_brand)
+                    } else {
+                        color(p.bg_elevated)
+                    })
+                    .text_color(if is_working_tree {
+                        color(p.bg_canvas)
+                    } else {
+                        color(p.text_muted)
+                    })
+                    .on_click(cx.listener(|view, _, _, cx| {
+                        view.diff_target = DiffTarget::WorkingTree;
+                        view.refresh_repo_and_tree();
+                        cx.notify();
+                    }))
+                    .child("Working Tree"),
+            )
+            .when_some(self.base_branch.clone(), |el, branch| {
+                el.child(
+                    div()
+                        .id("diff-target-base")
+                        .flex_1()
+                        .py(px(4.))
+                        .rounded_sm()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .cursor_pointer()
+                        .text_xs()
+                        .bg(if !is_working_tree {
+                            color(p.accent_brand)
+                        } else {
+                            color(p.bg_elevated)
+                        })
+                        .text_color(if !is_working_tree {
+                            color(p.bg_canvas)
+                        } else {
+                            color(p.text_muted)
+                        })
+                        .on_click(cx.listener(move |view, _, _, cx| {
+                            view.diff_target = DiffTarget::BaseBranch(branch.clone());
+                            view.refresh_repo_and_tree();
+                            cx.notify();
+                        }))
+                        .child(base_label),
+                )
+            });
+
+        let diff_list = div()
+            .id("changes-file-list")
+            .flex_1()
+            .overflow_y_scroll()
+            .py_1()
+            .children(self.file_diffs.iter().enumerate().map(|(idx, diff)| {
+                let is_selected = self
+                    .selected_diff_path
+                    .as_ref()
+                    .is_some_and(|sel| sel == &diff.path);
+                let path = diff.path.clone();
+                let comment_count = self.review_store.count_for_file(&diff.path);
+                let badge_fg = status_color(p, diff.status);
+
+                div()
+                    .id(("diff-file", idx))
+                    .h(px(26.))
+                    .px_3()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .cursor_pointer()
+                    .bg(if is_selected {
+                        color(p.bg_elevated)
+                    } else {
+                        color(p.bg_surface)
+                    })
+                    .text_xs()
+                    .on_click(cx.listener(move |view, _, _, cx| {
+                        view.selected_diff_path = Some(path.clone());
+                        cx.notify();
+                    }))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .overflow_hidden()
+                            .child(
+                                div()
+                                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                                    .text_color(color(badge_fg))
+                                    .child(diff.status.badge()),
+                            )
+                            .child(
+                                div()
+                                    .truncate()
+                                    .text_color(color(p.text_primary))
+                                    .child(diff.path.display().to_string()),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .when(comment_count > 0, |el| {
+                                el.child(
+                                    div()
+                                        .px_1()
+                                        .rounded_sm()
+                                        .bg(color(p.accent_brand))
+                                        .text_color(color(p.bg_canvas))
+                                        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                                        .child(format!("{comment_count}")),
+                                )
+                            })
+                            .child(
+                                div()
+                                    .text_color(color(p.text_muted))
+                                    .child(format!("+{} -{}", diff.additions, diff.deletions)),
+                            ),
+                    )
+            }));
+
+        let pending_count = self.review_store.comments.len();
+        let summary_panel =
+            div()
+                .max_h(px(200.))
+                .flex()
+                .flex_col()
+                .border_t_1()
+                .border_color(color(p.border_subtle))
+                .child(
+                    div()
+                        .h(px(28.))
+                        .px_3()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .child(
+                            div()
+                                .text_xs()
+                                .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                                .text_color(color(p.text_muted))
+                                .child(format!("PENDING COMMENTS ({pending_count})")),
+                        )
+                        .when(pending_count > 0, |el| {
+                            el.child(
+                                div()
+                                    .id("clear-all-comments")
+                                    .px_2()
+                                    .py(px(2.))
+                                    .rounded_sm()
+                                    .cursor_pointer()
+                                    .bg(color(p.bg_elevated))
+                                    .text_xs()
+                                    .text_color(color(p.diff_del_fg))
+                                    .on_click(cx.listener(|view, _, _, cx| {
+                                        view.review_store.clear();
+                                        view.composing_comment = None;
+                                        view.persist_comments();
+                                        view.status_message =
+                                            Some("Cleared all comments".to_owned());
+                                        cx.notify();
+                                    }))
+                                    .child("Clear All"),
+                            )
+                        }),
+                )
+                .child(
+                    div()
+                        .id("pending-comments-scroll")
+                        .overflow_y_scroll()
+                        .px_2()
+                        .pb_2()
+                        .children(
+                            self.review_store
+                                .comments
+                                .iter()
+                                .enumerate()
+                                .map(|(idx, c)| {
+                                    let target_path = c.file_path.clone();
+                                    let line_label = if c.start_line == c.end_line {
+                                        format!("L{}", c.start_line)
+                                    } else {
+                                        format!("L{}-L{}", c.start_line, c.end_line)
+                                    };
+                                    div()
+                                        .id(("pending-comment", idx))
+                                        .p_2()
+                                        .mb_1()
+                                        .rounded_sm()
+                                        .cursor_pointer()
+                                        .bg(color(p.bg_elevated))
+                                        .border_l_2()
+                                        .border_color(color(p.accent_brand))
+                                        .text_xs()
+                                        .on_click(cx.listener(move |view, _, _, cx| {
+                                            view.selected_diff_path = Some(target_path.clone());
+                                            cx.notify();
+                                        }))
+                                        .child(div().text_color(color(p.accent_brand)).child(
+                                            format!("{} · {line_label}", c.file_path.display()),
+                                        ))
+                                        .child(
+                                            div()
+                                                .truncate()
+                                                .text_color(color(p.text_primary))
+                                                .child(c.body.clone()),
+                                        )
+                                }),
+                        ),
+                );
+
+        div()
+            .flex_1()
+            .flex()
+            .flex_col()
+            .overflow_hidden()
+            .child(target_bar)
+            .child(diff_list)
+            .child(summary_panel)
+            .into_any_element()
+    }
+
+    fn render_diff_viewer(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = self.palette;
+        let selected = self
+            .selected_diff_path
+            .as_ref()
+            .and_then(|path| self.file_diffs.iter().find(|d| &d.path == path));
+
+        let Some(diff) = selected else {
+            return div()
+                .flex_1()
+                .h_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .bg(color(p.bg_canvas))
+                .text_sm()
+                .text_color(color(p.text_muted))
+                .child("No uncommitted changes in this workspace.");
+        };
+
+        let is_split = self.diff_mode == DiffMode::Split;
+        let open_path = self.repo_root.join(&diff.path);
+
+        let header = div()
+            .h(px(32.))
+            .w_full()
+            .px_4()
+            .flex()
+            .items_center()
+            .justify_between()
+            .bg(color(p.bg_surface))
+            .border_b_1()
+            .border_color(color(p.border_subtle))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                            .text_color(color(p.text_primary))
+                            .child(diff.path.display().to_string()),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(color(p.diff_add_fg))
+                            .child(format!("+{}", diff.additions)),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(color(p.diff_del_fg))
+                            .child(format!("-{}", diff.deletions)),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        div()
+                            .id("diff-mode-inline")
+                            .px_2()
+                            .py(px(2.))
+                            .rounded_sm()
+                            .cursor_pointer()
+                            .text_xs()
+                            .bg(if !is_split {
+                                color(p.accent_brand)
+                            } else {
+                                color(p.bg_elevated)
+                            })
+                            .text_color(if !is_split {
+                                color(p.bg_canvas)
+                            } else {
+                                color(p.text_muted)
+                            })
+                            .on_click(cx.listener(|view, _, _, cx| {
+                                view.diff_mode = DiffMode::Inline;
+                                cx.notify();
+                            }))
+                            .child("Inline"),
+                    )
+                    .child(
+                        div()
+                            .id("diff-mode-split")
+                            .px_2()
+                            .py(px(2.))
+                            .rounded_sm()
+                            .cursor_pointer()
+                            .text_xs()
+                            .bg(if is_split {
+                                color(p.accent_brand)
+                            } else {
+                                color(p.bg_elevated)
+                            })
+                            .text_color(if is_split {
+                                color(p.bg_canvas)
+                            } else {
+                                color(p.text_muted)
+                            })
+                            .on_click(cx.listener(|view, _, _, cx| {
+                                view.diff_mode = DiffMode::Split;
+                                cx.notify();
+                            }))
+                            .child("Split"),
+                    )
+                    .child(
+                        div()
+                            .id("diff-open-in-editor")
+                            .px_2()
+                            .py(px(2.))
+                            .rounded_sm()
+                            .cursor_pointer()
+                            .bg(color(p.bg_elevated))
+                            .text_xs()
+                            .text_color(color(p.text_primary))
+                            .on_click(cx.listener(move |view, _, window, cx| {
+                                view.active_view = SidebarView::Files;
+                                view.open_file_path(&open_path, window, cx);
+                            }))
+                            .child("Open File"),
+                    ),
+            );
+
+        let body = if diff.is_binary {
+            div()
+                .flex_1()
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_sm()
+                .text_color(color(p.text_muted))
+                .child("Binary file — diff preview not supported.")
+                .into_any_element()
+        } else {
+            let file_comments: Vec<ReviewComment> = self
+                .review_store
+                .for_file(&diff.path)
+                .into_iter()
+                .cloned()
+                .collect();
+
+            div()
+                .id("diff-scroll-area")
+                .flex_1()
+                .overflow_y_scroll()
+                .font_family(SharedString::from(self.settings.font_family.clone()))
+                .text_size(px(f32::from(self.settings.font_size)))
+                .when(diff.truncated, |el| {
+                    el.child(
+                        div()
+                            .px_4()
+                            .py_2()
+                            .bg(color(p.bg_elevated))
+                            .text_xs()
+                            .text_color(color(p.pr_unresolved))
+                            .child("Diff truncated at 2,000 lines for performance."),
+                    )
+                })
+                .children({
+                    let mut rendered_hunks = Vec::with_capacity(diff.hunks.len());
+                    for (h_idx, hunk) in diff.hunks.iter().enumerate() {
+                        rendered_hunks.push(self.render_hunk(
+                            diff,
+                            hunk,
+                            h_idx,
+                            &file_comments,
+                            cx,
+                        ));
+                    }
+                    rendered_hunks
+                })
+                .into_any_element()
+        };
+
+        div()
+            .flex_1()
+            .min_w_0()
+            .overflow_hidden()
+            .h_full()
+            .flex()
+            .flex_col()
+            .bg(color(p.bg_canvas))
+            .child(header)
+            .child(body)
+    }
+
+    fn render_hunk(
+        &self,
+        diff: &FileDiff,
+        hunk: &DiffHunk,
+        h_idx: usize,
+        file_comments: &[ReviewComment],
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::AnyElement {
+        let p = self.palette;
+        let hunk_header = div()
+            .px_4()
+            .py_1()
+            .bg(color(p.bg_surface))
+            .border_y_1()
+            .border_color(color(p.border_subtle))
+            .text_xs()
+            .text_color(color(p.text_muted))
+            .child(hunk.header.clone());
+
+        let mut container = div().w_full().flex().flex_col().child(hunk_header);
+
+        if self.diff_mode == DiffMode::Split {
+            let rows = build_split_rows(hunk);
+            container = container.children(rows.into_iter().enumerate().map(|(r_idx, row)| {
+                let target_line = row
+                    .right
+                    .as_ref()
+                    .and_then(|l| l.new_lineno)
+                    .or_else(|| row.left.as_ref().and_then(|l| l.old_lineno))
+                    .unwrap_or(0);
+                let line_el = div()
+                    .w_full()
+                    .flex()
+                    .flex_row()
+                    .child(self.render_split_cell(
+                        diff,
+                        hunk,
+                        row.left.as_ref(),
+                        (h_idx * 10_000) + r_idx * 2,
+                        cx,
+                    ))
+                    .child(self.render_split_cell(
+                        diff,
+                        hunk,
+                        row.right.as_ref(),
+                        (h_idx * 10_000) + r_idx * 2 + 1,
+                        cx,
+                    ));
+
+                self.attach_inline_threads(
+                    line_el.into_any_element(),
+                    &diff.path,
+                    target_line,
+                    file_comments,
+                    cx,
+                )
+            }));
+        } else {
+            container = container.children(hunk.lines.iter().enumerate().map(|(l_idx, line)| {
+                let target_line = line.new_lineno.or(line.old_lineno).unwrap_or(0);
+                let line_el =
+                    self.render_inline_line(diff, hunk, line, (h_idx * 10_000) + l_idx, cx);
+                self.attach_inline_threads(
+                    line_el.into_any_element(),
+                    &diff.path,
+                    target_line,
+                    file_comments,
+                    cx,
+                )
+            }));
+        }
+
+        container.into_any_element()
+    }
+
+    fn render_inline_line(
+        &self,
+        diff: &FileDiff,
+        hunk: &DiffHunk,
+        line: &DiffLine,
+        elem_id: usize,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let p = self.palette;
+        let line_no = line.new_lineno.or(line.old_lineno).unwrap_or(0);
+        let old_str = line
+            .old_lineno
+            .map_or_else(|| "    ".to_owned(), |n| format!("{n:>4}"));
+        let new_str = line
+            .new_lineno
+            .map_or_else(|| "    ".to_owned(), |n| format!("{n:>4}"));
+        let (bg, prefix, prefix_fg) = match line.kind {
+            DiffLineKind::Addition => (rgba_color(p.diff_add_bg), "+", color(p.diff_add_fg)),
+            DiffLineKind::Deletion => (rgba_color(p.diff_del_bg), "-", color(p.diff_del_fg)),
+            DiffLineKind::Context => (color(p.bg_canvas), " ", color(p.text_muted)),
+        };
+
+        let file_path = diff.path.clone();
+        let hunk_ctx = extract_hunk_context(hunk, line_no, line_no);
+
+        div()
+            .w_full()
+            .min_h(px(22.))
+            .flex()
+            .items_center()
+            .bg(bg)
+            .child(
+                div()
+                    .id(("add-comment", elem_id))
+                    .w(px(24.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .cursor_pointer()
+                    .text_xs()
+                    .text_color(color(p.accent_brand))
+                    .on_click(
+                        cx.listener(move |view, ev: &gpui_kit::ClickEvent, window, cx| {
+                            view.start_or_extend_comment(
+                                file_path.clone(),
+                                line_no,
+                                hunk_ctx.clone(),
+                                ev.modifiers().shift,
+                                window,
+                                cx,
+                            );
+                        }),
+                    )
+                    .child("+"),
+            )
+            .child(
+                div()
+                    .w(px(88.))
+                    .text_xs()
+                    .text_color(color(p.text_muted))
+                    .child(format!("{old_str} {new_str}")),
+            )
+            .child(
+                div()
+                    .w(px(18.))
+                    .text_xs()
+                    .text_color(prefix_fg)
+                    .child(prefix),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .pr_4()
+                    .text_color(color(p.text_primary))
+                    .child(line.content.clone()),
+            )
+    }
+
+    fn render_split_cell(
+        &self,
+        diff: &FileDiff,
+        hunk: &DiffHunk,
+        line: Option<&DiffLine>,
+        elem_id: usize,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let p = self.palette;
+        let Some(line) = line else {
+            return div()
+                .flex_1()
+                .min_w_0()
+                .overflow_hidden()
+                .min_h(px(22.))
+                .bg(color(p.bg_surface))
+                .border_r_1()
+                .border_color(color(p.border_subtle))
+                .into_any_element();
+        };
+
+        let line_no = line.new_lineno.or(line.old_lineno).unwrap_or(0);
+        let num_str = format!("{line_no:>4}");
+        let (bg, prefix, prefix_fg) = match line.kind {
+            DiffLineKind::Addition => (rgba_color(p.diff_add_bg), "+", color(p.diff_add_fg)),
+            DiffLineKind::Deletion => (rgba_color(p.diff_del_bg), "-", color(p.diff_del_fg)),
+            DiffLineKind::Context => (color(p.bg_canvas), " ", color(p.text_muted)),
+        };
+
+        let file_path = diff.path.clone();
+        let hunk_ctx = extract_hunk_context(hunk, line_no, line_no);
+
+        div()
+            .flex_1()
+            .min_w_0()
+            .min_h(px(22.))
+            .flex()
+            .items_center()
+            .bg(bg)
+            .border_r_1()
+            .border_color(color(p.border_subtle))
+            .overflow_hidden()
+            .child(
+                div()
+                    .id(("split-add-comment", elem_id))
+                    .w(px(22.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .cursor_pointer()
+                    .text_xs()
+                    .text_color(color(p.accent_brand))
+                    .on_click(
+                        cx.listener(move |view, ev: &gpui_kit::ClickEvent, window, cx| {
+                            view.start_or_extend_comment(
+                                file_path.clone(),
+                                line_no,
+                                hunk_ctx.clone(),
+                                ev.modifiers().shift,
+                                window,
+                                cx,
+                            );
+                        }),
+                    )
+                    .child("+"),
+            )
+            .child(
+                div()
+                    .w(px(42.))
+                    .text_xs()
+                    .text_color(color(p.text_muted))
+                    .child(num_str),
+            )
+            .child(
+                div()
+                    .w(px(16.))
+                    .text_xs()
+                    .text_color(prefix_fg)
+                    .child(prefix),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .truncate()
+                    .pr_2()
+                    .text_color(color(p.text_primary))
+                    .child(line.content.clone()),
+            )
+            .into_any_element()
+    }
+
+    fn attach_inline_threads(
+        &self,
+        line_el: gpui_kit::AnyElement,
+        file_path: &Path,
+        target_line: u32,
+        file_comments: &[ReviewComment],
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::AnyElement {
+        let p = self.palette;
+        let matching: Vec<&ReviewComment> = file_comments
+            .iter()
+            .filter(|c| c.end_line == target_line)
+            .collect();
+        let show_composer = self
+            .composing_comment
+            .as_ref()
+            .is_some_and(|d| d.file_path == file_path && d.end_line == target_line);
+
+        if matching.is_empty() && !show_composer {
+            return line_el;
+        }
+
+        let mut wrapper = div().w_full().flex().flex_col().child(line_el);
+
+        for comment in matching {
+            let range_label = if comment.start_line == comment.end_line {
+                format!("Line {}", comment.start_line)
+            } else {
+                format!("Lines {}-{}", comment.start_line, comment.end_line)
+            };
+            let comment_for_copy = comment.clone();
+            let comment_for_edit = comment.clone();
+            let delete_id = comment.id.clone();
+
+            wrapper = wrapper.child(
+                div()
+                    .mx_6()
+                    .my_1()
+                    .p_3()
+                    .rounded_sm()
+                    .bg(color(p.bg_elevated))
+                    .border_1()
+                    .border_color(color(p.border_subtle))
+                    .border_l_4()
+                    .border_color(color(p.accent_brand))
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .text_xs()
+                            .child(
+                                div()
+                                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                                    .text_color(color(p.accent_brand))
+                                    .child(format!("Local Review · {range_label}")),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(
+                                        div()
+                                            .id(SharedString::from(format!("edit-{}", comment.id)))
+                                            .px_2()
+                                            .py(px(2.))
+                                            .rounded_sm()
+                                            .cursor_pointer()
+                                            .bg(color(p.bg_surface))
+                                            .text_color(color(p.text_muted))
+                                            .on_click(cx.listener(move |view, _, window, cx| {
+                                                view.composing_comment = Some(CommentDraft {
+                                                    file_path: comment_for_edit.file_path.clone(),
+                                                    start_line: comment_for_edit.start_line,
+                                                    end_line: comment_for_edit.end_line,
+                                                    hunk_context: comment_for_edit
+                                                        .hunk_context
+                                                        .clone(),
+                                                    editing_id: Some(comment_for_edit.id.clone()),
+                                                });
+                                                let body = comment_for_edit.body.clone();
+                                                view.comment_input.update(cx, |input, cx| {
+                                                    input.set_value(body, window, cx);
+                                                });
+                                                cx.notify();
+                                            }))
+                                            .child("Edit"),
+                                    )
+                                    .child(
+                                        div()
+                                            .id(SharedString::from(format!("del-{}", comment.id)))
+                                            .px_2()
+                                            .py(px(2.))
+                                            .rounded_sm()
+                                            .cursor_pointer()
+                                            .bg(color(p.bg_surface))
+                                            .text_color(color(p.diff_del_fg))
+                                            .on_click(cx.listener(move |view, _, _, cx| {
+                                                view.review_store.delete(&delete_id);
+                                                view.persist_comments();
+                                                cx.notify();
+                                            }))
+                                            .child("Delete"),
+                                    )
+                                    .child(
+                                        div()
+                                            .id(SharedString::from(format!("copy-{}", comment.id)))
+                                            .px_2()
+                                            .py(px(2.))
+                                            .rounded_sm()
+                                            .cursor_pointer()
+                                            .bg(color(p.accent_brand))
+                                            .text_color(color(p.bg_canvas))
+                                            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                                            .on_click(cx.listener(move |view, _, _, cx| {
+                                                view.copy_comments_to_clipboard(
+                                                    &[&comment_for_copy],
+                                                    cx,
+                                                );
+                                            }))
+                                            .child("Copy for Agent"),
+                                    ),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(color(p.text_primary))
+                            .child(comment.body.clone()),
+                    ),
+            );
+        }
+
+        if show_composer && let Some(draft) = &self.composing_comment {
+            let range_label = if draft.start_line == draft.end_line {
+                format!("Line {}", draft.start_line)
+            } else {
+                format!("Lines {}-{}", draft.start_line, draft.end_line)
+            };
+            wrapper = wrapper.child(
+                div()
+                    .mx_6()
+                    .my_1()
+                    .p_3()
+                    .rounded_sm()
+                    .bg(color(p.bg_elevated))
+                    .border_1()
+                    .border_color(color(p.accent_brand))
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(color(p.text_muted))
+                            .child(format!(
+                                "New comment on {range_label} (Shift+Click another line for range)"
+                            )),
+                    )
+                    .child(
+                        div()
+                            .h(px(72.))
+                            .w_full()
+                            .child(Textarea::new(&self.comment_input).h_full()),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .id("save-inline-comment")
+                                    .px_3()
+                                    .py(px(4.))
+                                    .rounded_sm()
+                                    .cursor_pointer()
+                                    .bg(color(p.accent_brand))
+                                    .text_xs()
+                                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                                    .text_color(color(p.bg_canvas))
+                                    .on_click(cx.listener(|view, _, window, cx| {
+                                        view.save_composing_comment(window, cx);
+                                    }))
+                                    .child("Save Comment"),
+                            )
+                            .child(
+                                div()
+                                    .id("cancel-inline-comment")
+                                    .px_3()
+                                    .py(px(4.))
+                                    .rounded_sm()
+                                    .cursor_pointer()
+                                    .bg(color(p.bg_surface))
+                                    .text_xs()
+                                    .text_color(color(p.text_muted))
+                                    .on_click(cx.listener(|view, _, _, cx| {
+                                        view.composing_comment = None;
+                                        cx.notify();
+                                    }))
+                                    .child("Cancel"),
+                            ),
+                    ),
+            );
+        }
+
+        wrapper.into_any_element()
     }
 }
 

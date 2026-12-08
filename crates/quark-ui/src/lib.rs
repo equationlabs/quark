@@ -1,5 +1,6 @@
 //! Native GPUI desktop shell and Tree-sitter editor for Quark IDE.
 
+pub mod diff_view;
 pub mod language;
 pub mod theme;
 pub mod workspace;
@@ -45,7 +46,7 @@ pub struct LaunchConfig {
 /// Launches the native Quark IDE GPUI window.
 pub fn run(config: LaunchConfig) {
     gpui_kit::application()
-        .with_assets(gpui_kit::assets::Assets)
+        .with_assets(gpui_kit::assets::AllAssets)
         .run(move |cx| {
             gpui_kit::init(cx);
             cx.on_action(|_: &Quit, cx| cx.quit());
