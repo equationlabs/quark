@@ -9,6 +9,13 @@ use git2::{ErrorCode, Repository, Status, StatusOptions};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+pub mod diff;
+
+pub use diff::{
+    DiffHunk, DiffLine, DiffLineKind, DiffTarget, FileDiff, MAX_DIFF_LINES_PER_FILE, compute_diff,
+    detect_base_branch,
+};
+
 /// Errors returned while inspecting a Git repository.
 #[derive(Debug, Error)]
 pub enum GitError {
@@ -19,6 +26,10 @@ pub enum GitError {
     /// Failed to query working-tree/index status.
     #[error("failed to query git status: {0}")]
     StatusQuery(git2::Error),
+
+    /// Failed to compute repository diff.
+    #[error("failed to compute git diff: {0}")]
+    DiffQuery(git2::Error),
 
     /// Failed to inspect current HEAD / branch.
     #[error("failed to query git branch: {0}")]

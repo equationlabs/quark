@@ -4,12 +4,14 @@
 //! state persistence, `.gitignore`-aware file tree scanning, and live filesystem watching.
 
 pub mod error;
+pub mod review;
 pub mod settings;
 pub mod state;
 pub mod tree;
 pub mod watcher;
 
 pub use error::CoreError;
+pub use review::{HandoffContext, ReviewComment, ReviewStore, format_comments_for_agent};
 pub use settings::{
     EditorSettings, Settings, SettingsEvent, SettingsWatcher, SidebarPosition, ThemeMode,
 };

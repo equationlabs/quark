@@ -1,5 +1,7 @@
 //! Native GPUI desktop shell and Tree-sitter editor for Quark IDE.
 
+pub mod assets;
+pub mod diff_view;
 pub mod language;
 pub mod theme;
 pub mod workspace;
@@ -7,7 +9,7 @@ pub mod workspace;
 use std::path::PathBuf;
 
 use gpui_kit::component::Root;
-use gpui_kit::{AppContext, KeyBinding, WindowOptions, px, size};
+use gpui_kit::{AppContext, KeyBinding, Menu, MenuItem, WindowOptions, px, size};
 
 use crate::workspace::WorkspaceView;
 
@@ -45,9 +47,22 @@ pub struct LaunchConfig {
 /// Launches the native Quark IDE GPUI window.
 pub fn run(config: LaunchConfig) {
     gpui_kit::application()
-        .with_assets(gpui_kit::assets::Assets)
+        .with_assets(crate::assets::QuarkAssets)
         .run(move |cx| {
             gpui_kit::init(cx);
+            cx.activate(true);
+            cx.set_menus(vec![
+                Menu::new("Quark").items([
+                    MenuItem::action("Settings...", OpenSettings),
+                    MenuItem::separator(),
+                    MenuItem::action("Quit Quark", Quit),
+                ]),
+                Menu::new("File").items([
+                    MenuItem::action("Save", SaveActiveFile),
+                    MenuItem::action("Close Tab", CloseActiveTab),
+                ]),
+                Menu::new("View").items([MenuItem::action("Toggle Sidebar", ToggleSidebar)]),
+            ]);
             cx.on_action(|_: &Quit, cx| cx.quit());
             cx.bind_keys([
                 KeyBinding::new("cmd-q", Quit, None),

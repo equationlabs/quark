@@ -24,11 +24,11 @@ Quark IDE follows **SemVer** strictly, releasing each milestone incrementally (`
 - [x] CLI entrypoint (`quark .`, `quark diff`, `quark pr [number]`)
 
 ### `v0.3.0` — Milestone 2: Diff Viewer, Local Review & AI Handoff
-- [ ] Shared **Unified Diff + Inline Threads** engine (side-by-side & inline modes)
-- [ ] Working tree / staged diffs and comparisons against base branches (`main` / `develop`)
-- [ ] Local inline review comments (single line or range) persisted in `~/.local/share/quark/workspaces/<repo-hash>/`
-- [ ] Pending comments summary panel
-- [ ] **"Copy for Agent"** structured clipboard handoff (single comment & batch)
+- [x] Shared **Unified Diff + Inline Threads** engine (side-by-side & inline modes)
+- [x] Working tree / staged diffs and comparisons against base branches (`main` / `develop`)
+- [x] Local inline review comments (single line or range) persisted in `~/.local/share/quark/workspaces/<repo-hash>/`
+- [x] Pending comments summary panel
+- [x] **"Copy for Agent"** structured clipboard handoff (single comment & batch)
 
 ### `v0.4.0` — Milestone 3: Embedded Terminal & Fast Navigation
 - [ ] Native PTY terminal drawer (`Ctrl+\``) powered by `alacritty_terminal`

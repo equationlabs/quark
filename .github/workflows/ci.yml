@@ -26,6 +26,8 @@ jobs:
           components: rustfmt, clippy
 
       - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: "linux-core"
 
       - name: Check formatting
         run: cargo fmt --all -- --check
@@ -49,6 +51,8 @@ jobs:
           components: rustfmt, clippy
 
       - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: "macos-ui"
 
       - name: Run Clippy on UI & CLI
         run: cargo clippy -p quark-ui -p quark --all-targets -- -D warnings

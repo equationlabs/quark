@@ -5,6 +5,13 @@ All notable changes to **Quark IDE** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.0] - 2026-12-08
+
+### Added
+- `crates/quark-git`: Structured diff engine (`compute_diff`, `detect_base_branch`) supporting working tree + staged + untracked files and base-branch (`merge_base`) comparisons for both SHA-1 and SHA-256 repositories.
+- `crates/quark-core`: Zero-pollution local review comment persistence (`ReviewStore` under `~/.local/share/quark/workspaces/<repo-hash>/comments.json`) and `"Copy for Agent"` Markdown prompt serializer (`format_comments_for_agent`).
+- `crates/quark-ui`: Shared **Unified Diff + Inline Threads** viewer (`Inline` and `Split` side-by-side modes), inline comment composer (`+` gutter button, `Shift+Click` line ranges, `[Edit]`, `[Delete]`, `[Copy for Agent]`), **Changes** sidebar with `[Working Tree | vs <base>]`, pending comments summary + **Clear All**, and global **`Copy for Agent (N)`** clipboard button.
+
 ## [0.2.0] - 2026-12-08
 
 ### Added
