@@ -1,0 +1,25 @@
+# Internal product & design docs
+docs/
+
+# Rust build artifacts
+/target/
+**/*.rs.bk
+*.pdb
+
+# macOS & OS clutter
+.DS_Store
+._*
+.Spotlight-V100
+.Trashes
+
+# Environment & local scratch files
+.env
+.env.*
+*.log
+.quark/
+
+# IDE / editor temp files
+.idea/
+.vscode/
+*.swp
+*~
