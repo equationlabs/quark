@@ -1,0 +1,20 @@
+[package]
+name = "quark-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+description = "Core settings, workspace state, file tree, and live watcher for Quark IDE."
+
+[dependencies]
+quark-git.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+notify.workspace = true
+ignore.workspace = true
+sha2.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

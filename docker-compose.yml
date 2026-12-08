@@ -1,0 +1,20 @@
+services:
+  quark-core:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: dev
+    working_dir: /workspace
+    environment:
+      CARGO_HOME: /cargo
+      CARGO_TARGET_DIR: /target
+      RUST_BACKTRACE: "1"
+    volumes:
+      - cargo_registry:/cargo/registry
+      - cargo_git:/cargo/git
+      - cargo_target:/target
+
+volumes:
+  cargo_registry:
+  cargo_git:
+  cargo_target:

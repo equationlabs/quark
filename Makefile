@@ -1,0 +1,60 @@
+# ==============================================================================
+# Makefile — Quark IDE (Hybrid Docker Core + macOS Native UI)
+# ==============================================================================
+.DEFAULT_GOAL := help
+.PHONY: help build-docker fmt fmt-write lint test-core check-core clean dev build-mac check-mac test-ui
+
+COMPOSE     := docker compose -f docker-compose.yml
+COMPOSE_DEV := docker compose -f docker-compose.yml -f docker-compose.dev.yml
+DOCKER_RUN  := $(COMPOSE_DEV) run --rm --no-deps quark-core
+CORE_PKGS   := -p quark-core -p quark-git -p quark-github -p quark-terminal
+
+BLUE  := \033[0;34m
+GREEN := \033[0;32m
+YELLOW := \033[0;33m
+NC    := \033[0m
+
+help: ## Displays this help menu
+	@echo "\n$(BLUE)Quark IDE — Available commands:$(NC)\n"
+	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | sort | awk 'BEGIN {FS = ":.*?## "}; {printf "  $(GREEN)%-16s$(NC) %s\n", $$1, $$2}'
+	@echo ""
+
+build-docker: ## Builds the Docker image for core crates
+	@echo "$(BLUE)==> [Docker] Building quark-core image...$(NC)"
+	$(COMPOSE_DEV) build quark-core
+
+fmt: ## Checks Rust formatting inside Docker
+	$(DOCKER_RUN) cargo fmt --all -- --check
+
+fmt-write: ## Formats all Rust code inside Docker
+	$(DOCKER_RUN) cargo fmt --all
+
+lint: ## Runs Clippy lints on core crates inside Docker
+	$(DOCKER_RUN) cargo clippy $(CORE_PKGS) --all-targets -- -D warnings
+
+test-core: ## Runs unit and integration tests for core crates inside Docker
+	$(DOCKER_RUN) cargo test $(CORE_PKGS)
+
+check-core: ## Runs full core verification pipeline (fmt + lint + test-core)
+	$(MAKE) fmt
+	$(MAKE) lint
+	$(MAKE) test-core
+
+clean: ## Stops containers and removes orphaned resources and build caches
+	$(COMPOSE_DEV) down --remove-orphans -v
+
+dev: ## Runs Quark IDE on macOS (Milestone 1-B, requires host Rust toolchain)
+	@command -v cargo >/dev/null 2>&1 || { echo "$(YELLOW)macOS Rust toolchain not found. UI targets (quark-ui / quark) are scheduled for Milestone 1-B.$(NC)"; exit 1; }
+	cargo run -p quark -- .
+
+build-mac: ## Builds release binary on macOS (Milestone 1-B)
+	@command -v cargo >/dev/null 2>&1 || { echo "$(YELLOW)macOS Rust toolchain not found. UI targets (quark-ui / quark) are scheduled for Milestone 1-B.$(NC)"; exit 1; }
+	cargo build --release -p quark
+
+check-mac: ## Runs cargo check on macOS UI crates (Milestone 1-B)
+	@command -v cargo >/dev/null 2>&1 || { echo "$(YELLOW)macOS Rust toolchain not found. UI targets (quark-ui / quark) are scheduled for Milestone 1-B.$(NC)"; exit 1; }
+	cargo check -p quark-ui -p quark
+
+test-ui: ## Runs UI tests on macOS host (Milestone 1-B)
+	@command -v cargo >/dev/null 2>&1 || { echo "$(YELLOW)macOS Rust toolchain not found. UI targets (quark-ui / quark) are scheduled for Milestone 1-B.$(NC)"; exit 1; }
+	cargo test -p quark-ui -p quark
