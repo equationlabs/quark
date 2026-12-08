@@ -8,6 +8,7 @@ COMPOSE     := docker compose -f docker-compose.yml
 COMPOSE_DEV := docker compose -f docker-compose.yml -f docker-compose.dev.yml
 DOCKER_RUN  := $(COMPOSE_DEV) run --rm --no-deps quark-core
 CORE_PKGS   := -p quark-core -p quark-git -p quark-github -p quark-terminal
+MAC_PATH    := /opt/homebrew/opt/rustup/bin:$(HOME)/.cargo/bin:$(PATH)
 
 BLUE  := \033[0;34m
 GREEN := \033[0;32m
@@ -47,18 +48,18 @@ check-core: ## Runs full core verification pipeline (fmt + lint + audit + test-c
 clean: ## Stops containers and removes orphaned resources and build caches
 	$(COMPOSE_DEV) down --remove-orphans -v
 
-dev: ## Runs Quark IDE on macOS (Milestone 1-B, requires host Rust toolchain)
-	@command -v cargo >/dev/null 2>&1 || { echo "$(YELLOW)macOS Rust toolchain not found. UI targets (quark-ui / quark) are scheduled for Milestone 1-B.$(NC)"; exit 1; }
-	cargo run -p quark -- .
+dev: ## Runs Quark IDE on macOS (requires host Rust toolchain)
+	@PATH="$(MAC_PATH)" command -v cargo >/dev/null 2>&1 || { echo "$(YELLOW)macOS Rust toolchain not found.$(NC)"; exit 1; }
+	PATH="$(MAC_PATH)" cargo run -p quark -- .
 
-build-mac: ## Builds release binary on macOS (Milestone 1-B)
-	@command -v cargo >/dev/null 2>&1 || { echo "$(YELLOW)macOS Rust toolchain not found. UI targets (quark-ui / quark) are scheduled for Milestone 1-B.$(NC)"; exit 1; }
-	cargo build --release -p quark
+build-mac: ## Builds release binary on macOS
+	@PATH="$(MAC_PATH)" command -v cargo >/dev/null 2>&1 || { echo "$(YELLOW)macOS Rust toolchain not found.$(NC)"; exit 1; }
+	PATH="$(MAC_PATH)" cargo build --release -p quark
 
-check-mac: ## Runs cargo check on macOS UI crates (Milestone 1-B)
-	@command -v cargo >/dev/null 2>&1 || { echo "$(YELLOW)macOS Rust toolchain not found. UI targets (quark-ui / quark) are scheduled for Milestone 1-B.$(NC)"; exit 1; }
-	cargo check -p quark-ui -p quark
+check-mac: ## Runs Clippy lints on macOS UI crates
+	@PATH="$(MAC_PATH)" command -v cargo >/dev/null 2>&1 || { echo "$(YELLOW)macOS Rust toolchain not found.$(NC)"; exit 1; }
+	PATH="$(MAC_PATH)" cargo clippy -p quark-ui -p quark --all-targets -- -D warnings
 
-test-ui: ## Runs UI tests on macOS host (Milestone 1-B)
-	@command -v cargo >/dev/null 2>&1 || { echo "$(YELLOW)macOS Rust toolchain not found. UI targets (quark-ui / quark) are scheduled for Milestone 1-B.$(NC)"; exit 1; }
-	cargo test -p quark-ui -p quark
+test-ui: ## Runs UI and CLI tests on macOS host
+	@PATH="$(MAC_PATH)" command -v cargo >/dev/null 2>&1 || { echo "$(YELLOW)macOS Rust toolchain not found.$(NC)"; exit 1; }
+	PATH="$(MAC_PATH)" cargo test -p quark-ui -p quark

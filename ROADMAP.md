@@ -15,12 +15,13 @@ Quark IDE follows **SemVer** strictly, releasing each milestone incrementally (`
 - [x] GitHub Actions CI + `cargo-deny` security & license guardrail
 
 ### `v0.2.0` — Milestone 1-B: App Shell & Core Editor (macOS)
-- [ ] Native GPUI window (`gpui-kit`) with `quark-dark` / `quark-light` themes and Electric Cyan (`#38BDF8`) accent
-- [ ] Right-side **Activity Rail** + **3-View Sidebar** (*Files*, *Changes*, *Pull Requests*), configurable in `settings.json`
-- [ ] File Tree with Git status indicators (`M`, `A`, `D`, `?`) and **"Modified Files Only"** filter
-- [ ] Live file watcher & auto-reload for clean buffers without losing scroll position
-- [ ] Tree-sitter syntax highlighting + Nerd Font with ligatures enabled by default
-- [ ] `~/.config/quark/settings.json` (`Cmd+,`) with immediate *hot-reload*
+- [x] Native GPUI window (`gpui-kit`) with `quark-dark` / `quark-light` themes and Electric Cyan (`#38BDF8`) accent
+- [x] Right-side **Activity Rail** + **3-View Sidebar** (*Files*, *Changes*, *Pull Requests*), configurable in `settings.json`
+- [x] File Tree with Git status indicators (`M`, `A`, `D`, `?`) and **"Modified Files Only"** filter
+- [x] Live file watcher & auto-reload for clean buffers
+- [x] Tree-sitter syntax highlighting + Nerd Font with ligatures enabled by default
+- [x] `~/.config/quark/settings.json` (`Cmd+,`) with immediate *hot-reload*
+- [x] CLI entrypoint (`quark .`, `quark diff`, `quark pr [number]`)
 
 ### `v0.3.0` — Milestone 2: Diff Viewer, Local Review & AI Handoff
 - [ ] Shared **Unified Diff + Inline Threads** engine (side-by-side & inline modes)
