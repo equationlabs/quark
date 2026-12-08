@@ -56,9 +56,11 @@ quark pr [number] # Open directly in Pull Requests view
 Core crates (`quark-core`, `quark-git`, `quark-github`, `quark-terminal`) run 100% inside Docker—no host Rust installation required:
 
 ```bash
-make fmt        # Format check inside Docker
-make lint       # Clippy lints inside Docker
-make test-core  # Run core crate tests inside Docker
+make fmt         # Format check inside Docker
+make lint        # Clippy lints inside Docker
+make audit       # Security & license audit (cargo-deny) inside Docker
+make test-core   # Run core crate tests inside Docker
+make check-core  # Run full core pipeline (fmt + lint + audit + test-core)
 ```
 
 Native macOS UI targets (`quark-ui` and the `quark` binary) run on the macOS host via Metal/AppKit:

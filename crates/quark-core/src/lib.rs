@@ -1,0 +1,18 @@
+//! Core non-UI services for Quark IDE.
+//!
+//! Provides declarative JSON settings with hot-reload, zero-pollution workspace
+//! state persistence, `.gitignore`-aware file tree scanning, and live filesystem watching.
+
+pub mod error;
+pub mod settings;
+pub mod state;
+pub mod tree;
+pub mod watcher;
+
+pub use error::CoreError;
+pub use settings::{
+    EditorSettings, Settings, SettingsEvent, SettingsWatcher, SidebarPosition, ThemeMode,
+};
+pub use state::{WorkspaceState, default_data_dir, workspace_hash, workspace_state_dir};
+pub use tree::{FileNode, FileTree};
+pub use watcher::{WorkspaceEvent, WorkspaceWatcher};

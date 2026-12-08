@@ -1,0 +1,281 @@
+//! Declarative JSON settings (`~/.config/quark/settings.json`) and hot-reload watcher.
+
+use std::fs;
+use std::io::ErrorKind;
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{self, Receiver};
+
+use notify::{Event, RecommendedWatcher, RecursiveMode, Watcher};
+use serde::{Deserialize, Serialize};
+
+use crate::error::CoreError;
+
+/// Visual theme mode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ThemeMode {
+    /// Deep charcoal dark theme (`#13151A`).
+    #[default]
+    QuarkDark,
+    /// Clean light theme (`#FAFAFB`).
+    QuarkLight,
+}
+
+/// Position of the 3-view workspace sidebar and activity rail.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SidebarPosition {
+    /// Right side (Quark IDE default).
+    #[default]
+    Right,
+    /// Left side.
+    Left,
+}
+
+/// Editor-specific configuration.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct EditorSettings {
+    /// Number of spaces per tab stop.
+    pub tab_size: usize,
+    /// Insert literal tab characters instead of spaces.
+    pub use_tabs: bool,
+    /// Soft-wrap long lines.
+    pub word_wrap: bool,
+    /// Show relative line numbers instead of absolute.
+    pub relative_line_numbers: bool,
+    /// Render vertical indentation guides.
+    pub indent_guides: bool,
+}
+
+impl Default for EditorSettings {
+    fn default() -> Self {
+        Self {
+            tab_size: 4,
+            use_tabs: false,
+            word_wrap: false,
+            relative_line_numbers: false,
+            indent_guides: true,
+        }
+    }
+}
+
+/// Root user configuration loaded from `~/.config/quark/settings.json`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    /// Active UI theme.
+    pub theme: ThemeMode,
+    /// Brand accent hex color (default Electric Cyan `#38BDF8`).
+    pub accent: String,
+    /// Sidebar + activity rail side.
+    pub sidebar_position: SidebarPosition,
+    /// Monospace Nerd Font family for code, diff, and terminal.
+    pub font_family: String,
+    /// Enable programming font ligatures.
+    pub font_ligatures: bool,
+    /// Base code font size in points.
+    pub font_size: u16,
+    /// Line-height multiplier for code and diffs.
+    pub line_height: f32,
+    /// Editor behavior settings.
+    pub editor: EditorSettings,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            theme: ThemeMode::QuarkDark,
+            accent: String::from("#38BDF8"),
+            sidebar_position: SidebarPosition::Right,
+            font_family: String::from("FiraCode Nerd Font"),
+            font_ligatures: true,
+            font_size: 13,
+            line_height: 1.5,
+            editor: EditorSettings::default(),
+        }
+    }
+}
+
+impl Settings {
+    /// Returns `~/.config/quark/settings.json` when `HOME` is set.
+    #[must_use]
+    pub fn default_path() -> Option<PathBuf> {
+        std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config/quark/settings.json"))
+    }
+
+    /// Loads settings from `path`, returning `Settings::default()` if the file does not exist.
+    pub fn load_from_path(path: &Path) -> Result<Self, CoreError> {
+        match fs::read_to_string(path) {
+            Ok(raw) => Ok(serde_json::from_str(&raw)?),
+            Err(err) if err.kind() == ErrorKind::NotFound => Ok(Self::default()),
+            Err(err) => Err(CoreError::Io(err)),
+        }
+    }
+}
+
+/// Events emitted by [`SettingsWatcher`] on disk changes.
+#[derive(Debug, Clone, PartialEq)]
+pub enum SettingsEvent {
+    /// Settings file changed and parsed cleanly.
+    Reloaded(Settings),
+    /// Settings file changed but contained invalid JSON; previous valid settings are kept.
+    Invalid {
+        /// Human-readable parse error message.
+        message: String,
+    },
+}
+
+/// Watches `settings.json` (via its parent directory to survive atomic renames) and emits hot-reload events.
+pub struct SettingsWatcher {
+    _watcher: RecommendedWatcher,
+    receiver: Receiver<SettingsEvent>,
+}
+
+impl SettingsWatcher {
+    /// Starts watching `settings_path` for changes, creating its parent directory if missing.
+    pub fn new(settings_path: &Path) -> Result<Self, CoreError> {
+        let parent = settings_path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        fs::create_dir_all(parent)?;
+
+        let target_name = settings_path.file_name().map(ToOwned::to_owned);
+        let watched_path = settings_path.to_path_buf();
+        let (tx, rx) = mpsc::channel();
+
+        let mut watcher = notify::recommended_watcher(move |res: Result<Event, notify::Error>| {
+            let Ok(event) = res else {
+                return;
+            };
+
+            let touches_target = event.paths.iter().any(|p| {
+                p == &watched_path
+                    || target_name
+                        .as_ref()
+                        .is_some_and(|name| p.file_name() == Some(name.as_os_str()))
+            });
+
+            if !touches_target {
+                return;
+            }
+
+            let msg = match Settings::load_from_path(&watched_path) {
+                Ok(settings) => SettingsEvent::Reloaded(settings),
+                Err(err) => SettingsEvent::Invalid {
+                    message: err.to_string(),
+                },
+            };
+            let _ = tx.send(msg);
+        })?;
+
+        watcher.watch(parent, RecursiveMode::NonRecursive)?;
+
+        Ok(Self {
+            _watcher: watcher,
+            receiver: rx,
+        })
+    }
+
+    /// Returns a reference to the underlying event receiver.
+    #[must_use]
+    pub const fn receiver(&self) -> &Receiver<SettingsEvent> {
+        &self.receiver
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::time::Duration;
+
+    use tempfile::tempdir;
+
+    use super::{Settings, SettingsEvent, SettingsWatcher, SidebarPosition, ThemeMode};
+
+    #[test]
+    fn missing_settings_file_returns_defaults() {
+        let dir = tempdir().expect("tempdir");
+        let path = dir.path().join("settings.json");
+
+        let loaded = Settings::load_from_path(&path).expect("load missing settings");
+        assert_eq!(loaded, Settings::default());
+        assert_eq!(loaded.theme, ThemeMode::QuarkDark);
+        assert_eq!(loaded.sidebar_position, SidebarPosition::Right);
+        assert!(loaded.font_ligatures);
+    }
+
+    #[test]
+    fn partial_json_fills_missing_fields_with_defaults() {
+        let dir = tempdir().expect("tempdir");
+        let path = dir.path().join("settings.json");
+        fs::write(
+            &path,
+            r#"{
+                "theme": "quark-light",
+                "sidebar_position": "left",
+                "editor": { "tab_size": 2 }
+            }"#,
+        )
+        .expect("write partial json");
+
+        let loaded = Settings::load_from_path(&path).expect("load partial settings");
+        assert_eq!(loaded.theme, ThemeMode::QuarkLight);
+        assert_eq!(loaded.sidebar_position, SidebarPosition::Left);
+        assert_eq!(loaded.accent, "#38BDF8");
+        assert_eq!(loaded.editor.tab_size, 2);
+        assert!(loaded.editor.indent_guides);
+    }
+
+    #[test]
+    fn invalid_json_returns_error() {
+        let dir = tempdir().expect("tempdir");
+        let path = dir.path().join("settings.json");
+        fs::write(&path, "{ not valid json").expect("write invalid json");
+
+        assert!(Settings::load_from_path(&path).is_err());
+    }
+
+    #[test]
+    fn watcher_emits_reloaded_and_invalid_events() {
+        let dir = tempdir().expect("tempdir");
+        let path = dir.path().join("settings.json");
+        fs::write(&path, r#"{"font_size": 13}"#).expect("write initial settings");
+
+        let watcher = SettingsWatcher::new(&path).expect("start settings watcher");
+
+        fs::write(&path, r#"{"font_size": 15}"#).expect("update valid settings");
+        let mut got_reloaded = false;
+        let deadline = std::time::Instant::now() + Duration::from_secs(4);
+        while std::time::Instant::now() < deadline {
+            if let Ok(SettingsEvent::Reloaded(s)) =
+                watcher.receiver().recv_timeout(Duration::from_millis(200))
+                && s.font_size == 15
+            {
+                got_reloaded = true;
+                break;
+            }
+        }
+        assert!(
+            got_reloaded,
+            "expected SettingsEvent::Reloaded with font_size 15"
+        );
+
+        fs::write(&path, "{ broken").expect("write malformed settings");
+        let mut got_invalid = false;
+        let deadline = std::time::Instant::now() + Duration::from_secs(4);
+        while std::time::Instant::now() < deadline {
+            if let Ok(SettingsEvent::Invalid { .. }) =
+                watcher.receiver().recv_timeout(Duration::from_millis(200))
+            {
+                got_invalid = true;
+                break;
+            }
+        }
+        assert!(
+            got_invalid,
+            "expected SettingsEvent::Invalid on malformed JSON"
+        );
+    }
+}

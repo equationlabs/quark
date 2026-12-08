@@ -5,6 +5,15 @@ All notable changes to **Quark IDE** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.0] - 2026-12-08
+
+### Added
+- Hybrid Docker + GNU Make orchestration (`Dockerfile`, `docker-compose.yml`, `docker-compose.dev.yml`, `Makefile` with `fmt`, `lint`, `audit`, `test-core`, and `check-core`).
+- Cargo workspace (`0.1.0`, Rust edition `2024`, `Apache-2.0`) with `quark-core`, `quark-git`, `quark-github` (scaffold), and `quark-terminal` (scaffold).
+- `quark-git`: repository inspection (`inspect_repo`) with branch detection and status badges supporting both SHA-1 and SHA-256 repositories.
+- `quark-core`: `~/.config/quark/settings.json` loader + `SettingsWatcher` hot-reload, zero-pollution atomic workspace state persistence, `.gitignore`-aware `FileTree` + `filter_modified`, and debounced `WorkspaceWatcher`.
+- GitHub Actions workflows: `ci.yml` (`fmt`, `clippy`, `test`) and `security.yml` (`cargo-deny` advisories + Apache-2.0/MIT license guardrail via `deny.toml`).
+
 ## [0.0.2] - 2026-12-08
 
 ### Added
