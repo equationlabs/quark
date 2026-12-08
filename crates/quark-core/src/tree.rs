@@ -80,16 +80,8 @@ impl FileTree {
             });
         }
 
-        // Sort deterministically: within the same parent, directories first, then alphabetical.
-        nodes.sort_by(|a, b| {
-            let a_parent = a.path.parent().unwrap_or_else(|| Path::new(""));
-            let b_parent = b.path.parent().unwrap_or_else(|| Path::new(""));
-            if a_parent == b_parent {
-                b.is_dir.cmp(&a.is_dir).then_with(|| a.name.cmp(&b.name))
-            } else {
-                a.path.cmp(&b.path)
-            }
-        });
+        // Sort deterministically with a strict total order: directories before files at every level.
+        nodes.sort_by_key(tree_sort_key);
 
         Ok(Self {
             root: root.to_path_buf(),
@@ -126,6 +118,22 @@ impl FileTree {
             })
             .collect()
     }
+}
+
+fn tree_sort_key(node: &FileNode) -> Vec<(u8, String, String)> {
+    let comps: Vec<_> = node.path.components().collect();
+    let len = comps.len();
+    comps
+        .into_iter()
+        .enumerate()
+        .map(|(i, comp)| {
+            let is_dir_segment = i + 1 < len || node.is_dir;
+            let rank = if is_dir_segment { 0 } else { 1 };
+            let raw = comp.as_os_str().to_string_lossy().into_owned();
+            let lower = raw.to_ascii_lowercase();
+            (rank, lower, raw)
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -170,6 +178,33 @@ mod tests {
                 PathBuf::from("src"),
                 PathBuf::from("src/nested"),
                 PathBuf::from("src/nested/mod.rs"),
+            ]
+        );
+    }
+
+    #[test]
+    fn sort_order_handles_mixed_case_files_and_nested_dirs_without_panic() {
+        let dir = tempdir().expect("tempdir");
+        fs::create_dir_all(dir.path().join("assets")).expect("create assets");
+        fs::create_dir_all(dir.path().join("crates/quark-core/src")).expect("create crates");
+        fs::write(dir.path().join("Cargo.toml"), "").expect("write Cargo.toml");
+        fs::write(dir.path().join("Makefile"), "").expect("write Makefile");
+        fs::write(dir.path().join("assets/logo.svg"), "").expect("write logo");
+        fs::write(dir.path().join("crates/quark-core/src/lib.rs"), "").expect("write lib.rs");
+
+        let tree = FileTree::scan(dir.path(), &BTreeMap::new()).expect("scan tree");
+        let paths: Vec<PathBuf> = tree.nodes.into_iter().map(|n| n.path).collect();
+        assert_eq!(
+            paths,
+            vec![
+                PathBuf::from("assets"),
+                PathBuf::from("assets/logo.svg"),
+                PathBuf::from("crates"),
+                PathBuf::from("crates/quark-core"),
+                PathBuf::from("crates/quark-core/src"),
+                PathBuf::from("crates/quark-core/src/lib.rs"),
+                PathBuf::from("Cargo.toml"),
+                PathBuf::from("Makefile"),
             ]
         );
     }

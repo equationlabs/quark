@@ -5,6 +5,15 @@ All notable changes to **Quark IDE** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.0] - 2026-12-08
+
+### Added
+- `crates/quark-ui`: Native GPUI desktop shell (`gpui-kit 0.13.0`) with `quark-dark` / `quark-light` themes and Electric Cyan (`#38BDF8` / `#0284C7`) accent.
+- Right-side **Activity Rail** (`Files`, `Diff`, `PRs`, `Cfg`) + collapsible **Workspace Sidebar** (`Cmd+B`), configurable to left/right via `~/.config/quark/settings.json`.
+- Interactive File Tree with Git status badges (`M`, `A`, `D`, `?`, `R`, `!`), **"Modified"** filter toggle, and live disk auto-reload for clean tabs.
+- Multi-tab Tree-sitter code editor (`Cmd+S` save, `Cmd+W` close, `Cmd+,` open settings) with Nerd Font + ligatures and binary / `>5 MiB` file guardrails.
+- `crates/quark`: Native CLI entrypoint (`quark .`, `quark diff`, `quark pr [number]`) and macOS CI job (`macos-15`).
+
 ## [0.1.0] - 2026-12-08
 
 ### Added
