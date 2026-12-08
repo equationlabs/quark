@@ -24,4 +24,8 @@ pub enum CoreError {
     /// Underlying Git inspection error.
     #[error("git error: {0}")]
     Git(#[from] quark_git::GitError),
+
+    /// Invalid search query or pattern.
+    #[error("search error: {0}")]
+    Search(String),
 }

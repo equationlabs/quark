@@ -1,0 +1,107 @@
+//! Terminal keystroke translation and ANSI color helpers for `quark-ui`.
+
+use gpui_kit::Keystroke;
+use quark_terminal::TerminalColor;
+
+use crate::theme::QuarkPalette;
+
+/// Translates a GPUI [`Keystroke`] into raw PTY bytes, returning `None` for
+/// platform (`Cmd`) shortcuts so they are handled by the IDE instead.
+pub fn keystroke_to_pty_bytes(ks: &Keystroke) -> Option<Vec<u8>> {
+    if ks.modifiers.platform {
+        return None;
+    }
+
+    if ks.modifiers.control && !ks.modifiers.alt {
+        let key = ks.key.as_str();
+        if key.len() == 1 {
+            let b = key.as_bytes()[0];
+            if b.is_ascii_lowercase() {
+                return Some(vec![b - b'a' + 1]);
+            }
+            if b.is_ascii_uppercase() {
+                return Some(vec![b - b'A' + 1]);
+            }
+        }
+    }
+
+    match ks.key.as_str() {
+        "enter" => Some(vec![b'\r']),
+        "backspace" => Some(vec![0x7f]),
+        "tab" => Some(vec![b'\t']),
+        "escape" => Some(vec![0x1b]),
+        "up" => Some(b"\x1b[A".to_vec()),
+        "down" => Some(b"\x1b[B".to_vec()),
+        "right" => Some(b"\x1b[C".to_vec()),
+        "left" => Some(b"\x1b[D".to_vec()),
+        "home" => Some(b"\x1b[H".to_vec()),
+        "end" => Some(b"\x1b[F".to_vec()),
+        "delete" => Some(b"\x1b[3~".to_vec()),
+        "pageup" => Some(b"\x1b[5~".to_vec()),
+        "pagedown" => Some(b"\x1b[6~".to_vec()),
+        _ => {
+            if let Some(ch) = ks.key_char.as_deref()
+                && !ch.is_empty()
+            {
+                return Some(ch.as_bytes().to_vec());
+            }
+            if ks.key.chars().count() == 1 {
+                Some(ks.key.as_bytes().to_vec())
+            } else {
+                None
+            }
+        }
+    }
+}
+
+/// Resolves a [`TerminalColor`] into a hex RGB color suitable for the active [`QuarkPalette`].
+pub fn resolve_terminal_fg(color: TerminalColor, palette: &QuarkPalette) -> u32 {
+    match color {
+        TerminalColor::Default => palette.text_primary,
+        TerminalColor::Rgb(r, g, b) => (u32::from(r) << 16) | (u32::from(g) << 8) | u32::from(b),
+        TerminalColor::Named(idx) => match idx {
+            0 => 0x1E222B,
+            1 => 0xEF4444,
+            2 => 0x22C55E,
+            3 => 0xEAB308,
+            4 => 0x3B82F6,
+            5 => 0xC084FC,
+            6 => 0x38BDF8,
+            7 => palette.text_primary,
+            8 => palette.text_muted,
+            9 => 0xF87171,
+            10 => 0x4ADE80,
+            11 => 0xFACC15,
+            12 => 0x60A5FA,
+            13 => 0xE879F9,
+            14 => 0x67E8F9,
+            15 => 0xFFFFFF,
+            _ => palette.text_primary,
+        },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn stroke(key: &'static str) -> Keystroke {
+        Keystroke::parse(key).expect("valid keystroke")
+    }
+
+    #[test]
+    fn translates_navigation_control_and_printable_keys() {
+        assert_eq!(keystroke_to_pty_bytes(&stroke("enter")), Some(vec![b'\r']));
+        assert_eq!(
+            keystroke_to_pty_bytes(&stroke("backspace")),
+            Some(vec![0x7f])
+        );
+        assert_eq!(
+            keystroke_to_pty_bytes(&stroke("up")),
+            Some(b"\x1b[A".to_vec())
+        );
+        assert_eq!(keystroke_to_pty_bytes(&stroke("ctrl-c")), Some(vec![0x03]));
+        assert_eq!(keystroke_to_pty_bytes(&stroke("a")), Some(b"a".to_vec()));
+        assert_eq!(keystroke_to_pty_bytes(&stroke("cmd-p")), None);
+    }
+}

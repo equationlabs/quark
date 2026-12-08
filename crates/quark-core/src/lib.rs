@@ -5,6 +5,7 @@
 
 pub mod error;
 pub mod review;
+pub mod search;
 pub mod settings;
 pub mod state;
 pub mod tree;
@@ -12,6 +13,9 @@ pub mod watcher;
 
 pub use error::CoreError;
 pub use review::{HandoffContext, ReviewComment, ReviewStore, format_comments_for_agent};
+pub use search::{
+    FuzzyMatch, SearchMatch, SearchOptions, SearchResults, fuzzy_find_files, search_project,
+};
 pub use settings::{
     EditorSettings, Settings, SettingsEvent, SettingsWatcher, SidebarPosition, ThemeMode,
 };

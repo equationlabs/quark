@@ -31,9 +31,9 @@ Quark IDE follows **SemVer** strictly, releasing each milestone incrementally (`
 - [x] **"Copy for Agent"** structured clipboard handoff (single comment & batch)
 
 ### `v0.4.0` — Milestone 3: Embedded Terminal & Fast Navigation
-- [ ] Native PTY terminal drawer (`Ctrl+\``) powered by `alacritty_terminal`
-- [ ] Fuzzy Finder (`Cmd+P`) powered by `nucleo`
-- [ ] Project-wide full-text search (`Cmd+Shift+F`) backed by `ripgrep` (`ignore` + `grep`)
+- [x] Native PTY terminal drawer (`Ctrl+\``) powered by `alacritty_terminal`
+- [x] Fuzzy Finder (`Cmd+P`) powered by `nucleo`
+- [x] Project-wide full-text search (`Cmd+Shift+F`) backed by `ripgrep` (`ignore` + `grep`)
 
 ### `v0.5.0` — Milestone 4: Native GitHub Pull Request Integration
 - [ ] **Pull Requests** sidebar section listing open PRs with unresolved comment badges (`gh` CLI / GitHub GraphQL)
