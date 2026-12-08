@@ -852,15 +852,8 @@ impl WorkspaceView {
                             .is_some_and(|t| t.abs_path == abs_path);
                         let badge = node.git_status.map(|s| (s.badge(), status_color(p, s)));
                         let is_collapsed = node.is_dir && self.collapsed_dirs.contains(&node.path);
-                        let label = if node.is_dir {
-                            if is_collapsed {
-                                format!("▸ {}", node.name)
-                            } else {
-                                format!("▾ {}", node.name)
-                            }
-                        } else {
-                            node.name.clone()
-                        };
+                        let icon_name = file_node_icon(&node, is_collapsed);
+                        let label = node.name.clone();
 
                         div()
                             .id(("tree-node", idx))
@@ -892,7 +885,19 @@ impl WorkspaceView {
                                     view.open_file_path(&abs_path, window, cx);
                                 }
                             }))
-                            .child(div().truncate().child(label))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .overflow_hidden()
+                                    .child(
+                                        Icon::new(icon_name)
+                                            .size(px(14.))
+                                            .text_color(color(p.text_muted)),
+                                    )
+                                    .child(div().truncate().child(label)),
+                            )
                             .when_some(badge, |el, (text, fg)| {
                                 el.child(
                                     div()
@@ -1988,5 +1993,49 @@ const fn status_color(p: QuarkPalette, status: FileGitStatus) -> u32 {
         FileGitStatus::Deleted => p.diff_del_fg,
         FileGitStatus::Modified | FileGitStatus::Renamed => p.accent_brand,
         FileGitStatus::Conflicted => p.pr_unresolved,
+    }
+}
+
+fn file_node_icon(node: &FileNode, is_collapsed: bool) -> IconName {
+    if node.is_dir {
+        return if is_collapsed {
+            IconName::Folder
+        } else {
+            IconName::FolderOpen
+        };
+    }
+
+    let name = node.name.as_str();
+    if name.starts_with("Dockerfile") || name.starts_with("docker-compose") {
+        return IconName::Container;
+    }
+    if name == "Cargo.lock" || name.ends_with(".lock") {
+        return IconName::Lock;
+    }
+    if matches!(name, ".gitignore" | ".gitattributes" | ".gitmodules") {
+        return IconName::GitBranch;
+    }
+    if name == "Makefile" {
+        return IconName::FileTerminal;
+    }
+    if name == "LICENSE" {
+        return IconName::FileText;
+    }
+
+    let ext = node
+        .path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(str::to_ascii_lowercase);
+
+    match ext.as_deref() {
+        Some("rs" | "go" | "ts" | "tsx" | "js" | "jsx" | "py" | "php") => IconName::FileCode,
+        Some("json" | "jsonc" | "toml" | "yaml" | "yml") => IconName::FileBraces,
+        Some("md" | "markdown") => IconName::BookOpen,
+        Some("sql") => IconName::Database,
+        Some("sh" | "bash" | "zsh") => IconName::FileTerminal,
+        Some("svg" | "png" | "jpg" | "jpeg" | "gif" | "webp" | "icns") => IconName::FileImage,
+        Some("txt" | "log") => IconName::FileText,
+        _ => IconName::File,
     }
 }
