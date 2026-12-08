@@ -9,6 +9,13 @@
   <p><em>The lightweight native IDE &amp; Reviewer built to sit alongside your AI coding CLI.</em></p>
 
   <p>
+    <a href="./LICENSE"><img src="https://img.shields.io/badge/License-Apache--2.0-38BDF8?style=flat-square&amp;labelColor=181B22" alt="License: Apache-2.0" /></a>
+    <a href="https://github.com/equationlabs/quark-ide/releases"><img src="https://img.shields.io/github/v/release/equationlabs/quark-ide?style=flat-square&amp;labelColor=181B22&amp;color=38BDF8" alt="Release" /></a>
+    <img src="https://img.shields.io/badge/Built_with-Rust_%2B_GPUI-DEA584?style=flat-square&amp;labelColor=181B22&amp;logo=rust&amp;logoColor=white" alt="Built with Rust + GPUI" />
+    <img src="https://img.shields.io/badge/Platform-macOS_(Apple_Silicon)-E6EAF2?style=flat-square&amp;labelColor=181B22&amp;logo=apple&amp;logoColor=white" alt="Platform: macOS Apple Silicon" />
+  </p>
+
+  <p>
     <strong>Status:</strong> Early Development (<code>v0.1.0</code> MVP · macOS-first / Apple Silicon)
   </p>
 </div>
@@ -69,7 +76,22 @@ See [ROADMAP.md](./ROADMAP.md) for the full `v0.1.0` (MVP Milestones 1–5) and 
 
 ---
 
+## Contributing
+
+Contributions are welcome! Please read [CONTRIBUTING.md](./CONTRIBUTING.md) for the development workflow, Docker/Make setup, and dependency guidelines.
+
+---
+
+## License
+
+**Quark IDE** is licensed under the **Apache License, Version 2.0** — see [LICENSE](./LICENSE) for details.
+Copyright 2026 Raul Castellanos / Equation Labs.
+
+---
+
 ## Documentation
 
 * [Roadmap](./ROADMAP.md)
+* [Contributing Guide](./CONTRIBUTING.md)
 * [Agent Guidelines (AGENTS.md)](./AGENTS.md)
+* [Changelog](./CHANGELOG.md)
