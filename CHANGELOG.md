@@ -5,6 +5,11 @@ All notable changes to **Quark IDE** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.8.0] - 2026-12-09
+
+### Added
+- `crates/quark-ui`: **PR Threads Visible While Editing** — added `"Edit File"` button in the PR diff header, auto-loaded active feature-branch PR threads, added a `PR #N · K threads` toggle pill in the editor tab bar, and rendered a collapsible right-side PR Threads panel alongside the editor with jump-to-line, `[Reply]`, `[Resolve/Unresolve]`, and `[Copy for Agent]`.
+
 ## [0.7.0] - 2026-12-09
 
 ### Added

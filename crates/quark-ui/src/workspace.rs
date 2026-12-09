@@ -120,6 +120,7 @@ pub struct WorkspaceView {
     replying_thread_id: Option<String>,
     pr_new_comment: Option<CommentDraft>,
     pr_input: Entity<TextareaState>,
+    editor_pr_threads_visible: bool,
     status_message: Option<String>,
     _workspace_watcher: Option<WorkspaceWatcher>,
     _settings_watcher: Option<SettingsWatcher>,
@@ -326,6 +327,7 @@ impl WorkspaceView {
             replying_thread_id: None,
             pr_new_comment: None,
             pr_input,
+            editor_pr_threads_visible: true,
             status_message: None,
             _workspace_watcher: workspace_watcher,
             _settings_watcher: settings_watcher,
@@ -347,6 +349,14 @@ impl WorkspaceView {
         view.spawn_watcher_loop(window, cx);
         if config.initial_view == SidebarView::PullRequests {
             view.refresh_prs(config.pr_number, window, cx);
+        } else if view.remote_repo.is_none()
+            && view
+                .repo_snapshot
+                .as_ref()
+                .and_then(|s| s.branch.as_deref())
+                .is_some_and(|b| b != "main" && b != "master")
+        {
+            view.refresh_prs(None, window, cx);
         }
         view
     }
@@ -848,61 +858,118 @@ impl WorkspaceView {
             .and_then(|idx| self.tabs.get(idx))
             .and_then(|t| t.notice.clone());
 
+        let active_rel_path = self
+            .active_tab
+            .and_then(|idx| self.tabs.get(idx))
+            .and_then(|t| t.abs_path.strip_prefix(&self.repo_root).ok())
+            .map(Path::to_path_buf);
+
+        let file_pr_threads: Vec<PrReviewThread> = match (&self.selected_pr, &active_rel_path) {
+            (Some(detail), Some(rel)) => detail
+                .threads
+                .iter()
+                .filter(|t| &t.path == rel)
+                .cloned()
+                .collect(),
+            _ => Vec::new(),
+        };
+        let pr_number_for_tab = self.selected_pr.as_ref().map(|d| d.summary.number);
+
         let tab_bar = div()
             .h(px(32.))
             .w_full()
             .flex()
             .items_center()
+            .justify_between()
             .bg(color(p.bg_surface))
             .border_b_1()
             .border_color(color(p.border_subtle))
             .overflow_x_hidden()
-            .children(self.tabs.iter().enumerate().map(|(idx, tab)| {
-                let is_active = self.active_tab == Some(idx);
-                let title = if tab.dirty {
-                    format!("● {}", tab.title)
-                } else {
-                    tab.title.clone()
-                };
-
+            .child(
                 div()
-                    .id(("tab", idx))
                     .h_full()
-                    .px_3()
+                    .flex_1()
+                    .min_w_0()
                     .flex()
                     .items_center()
-                    .gap_2()
-                    .cursor_pointer()
-                    .bg(if is_active {
-                        color(p.bg_canvas)
-                    } else {
-                        color(p.bg_surface)
-                    })
-                    .border_r_1()
-                    .border_color(color(p.border_subtle))
-                    .text_xs()
-                    .text_color(if is_active {
-                        color(p.text_primary)
-                    } else {
-                        color(p.text_muted)
-                    })
-                    .on_click(cx.listener(move |view, _, window, cx| {
-                        view.select_tab(idx, window, cx);
-                    }))
-                    .child(title)
-                    .child(
+                    .overflow_x_hidden()
+                    .children(self.tabs.iter().enumerate().map(|(idx, tab)| {
+                        let is_active = self.active_tab == Some(idx);
+                        let title = if tab.dirty {
+                            format!("● {}", tab.title)
+                        } else {
+                            tab.title.clone()
+                        };
+
                         div()
-                            .id(("tab-close", idx))
-                            .px_1()
-                            .rounded_sm()
-                            .text_color(color(p.text_muted))
+                            .id(("tab", idx))
+                            .h_full()
+                            .px_3()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .cursor_pointer()
+                            .bg(if is_active {
+                                color(p.bg_canvas)
+                            } else {
+                                color(p.bg_surface)
+                            })
+                            .border_r_1()
+                            .border_color(color(p.border_subtle))
+                            .text_xs()
+                            .text_color(if is_active {
+                                color(p.text_primary)
+                            } else {
+                                color(p.text_muted)
+                            })
                             .on_click(cx.listener(move |view, _, window, cx| {
-                                cx.stop_propagation();
-                                view.close_tab(idx, window, cx);
+                                view.select_tab(idx, window, cx);
                             }))
-                            .child("×"),
-                    )
-            }));
+                            .child(title)
+                            .child(
+                                div()
+                                    .id(("tab-close", idx))
+                                    .px_1()
+                                    .rounded_sm()
+                                    .text_color(color(p.text_muted))
+                                    .on_click(cx.listener(move |view, _, window, cx| {
+                                        cx.stop_propagation();
+                                        view.close_tab(idx, window, cx);
+                                    }))
+                                    .child("×"),
+                            )
+                    })),
+            )
+            .when(!file_pr_threads.is_empty(), |el| {
+                let pr_num = pr_number_for_tab.unwrap_or(0);
+                let count = file_pr_threads.len();
+                el.child(
+                    div()
+                        .id("editor-toggle-pr-threads")
+                        .mr_2()
+                        .px_2()
+                        .py(px(3.))
+                        .rounded_sm()
+                        .cursor_pointer()
+                        .flex_shrink_0()
+                        .text_xs()
+                        .bg(if self.editor_pr_threads_visible {
+                            color(p.accent_brand)
+                        } else {
+                            color(p.bg_elevated)
+                        })
+                        .text_color(if self.editor_pr_threads_visible {
+                            color(p.bg_canvas)
+                        } else {
+                            color(p.text_primary)
+                        })
+                        .on_click(cx.listener(|view, _, _, cx| {
+                            view.editor_pr_threads_visible = !view.editor_pr_threads_visible;
+                            cx.notify();
+                        }))
+                        .child(format!("PR #{pr_num} · {count} threads")),
+                )
+            });
 
         let body = if self.active_tab.is_none() {
             div()
@@ -939,6 +1006,22 @@ impl WorkspaceView {
                 .into_any_element()
         };
 
+        let content_row = if !file_pr_threads.is_empty() && self.editor_pr_threads_visible {
+            let pr_num = pr_number_for_tab.unwrap_or(0);
+            div()
+                .flex_1()
+                .min_h_0()
+                .w_full()
+                .flex()
+                .flex_row()
+                .overflow_hidden()
+                .child(body)
+                .child(self.render_editor_pr_threads_panel(pr_num, &file_pr_threads, cx))
+                .into_any_element()
+        } else {
+            body
+        };
+
         div()
             .flex_1()
             .min_w_0()
@@ -949,7 +1032,7 @@ impl WorkspaceView {
             .flex_col()
             .bg(color(p.bg_canvas))
             .child(tab_bar)
-            .child(body)
+            .child(content_row)
     }
 
     fn render_sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -3684,7 +3767,27 @@ impl WorkspaceView {
                                 cx.notify();
                             }))
                             .child("Split"),
-                    ),
+                    )
+                    .when(self.remote_repo.is_none(), |el| {
+                        let open_path = self.repo_root.join(&diff.path);
+                        el.child(
+                            div()
+                                .id("pr-diff-edit-file")
+                                .px_2()
+                                .py(px(2.))
+                                .rounded_sm()
+                                .cursor_pointer()
+                                .bg(color(p.bg_elevated))
+                                .text_xs()
+                                .text_color(color(p.text_primary))
+                                .on_click(cx.listener(move |view, _, window, cx| {
+                                    view.active_view = SidebarView::Files;
+                                    view.editor_pr_threads_visible = true;
+                                    view.open_file_path(&open_path, window, cx);
+                                }))
+                                .child("Edit File"),
+                        )
+                    }),
             );
 
         let body = if diff.is_binary {
@@ -4118,6 +4221,124 @@ impl WorkspaceView {
                         ),
                 )
             })
+            .into_any_element()
+    }
+}
+
+impl WorkspaceView {
+    fn render_editor_pr_threads_panel(
+        &self,
+        pr_number: u64,
+        threads: &[PrReviewThread],
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::AnyElement {
+        let p = self.palette;
+
+        let header = div()
+            .h(px(32.))
+            .w_full()
+            .px_3()
+            .flex()
+            .items_center()
+            .justify_between()
+            .border_b_1()
+            .border_color(color(p.border_subtle))
+            .child(
+                div()
+                    .text_xs()
+                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                    .text_color(color(p.text_primary))
+                    .child(format!("PR #{pr_number} THREADS ({})", threads.len())),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        div()
+                            .id("editor-pr-back-to-diff")
+                            .px_2()
+                            .py(px(2.))
+                            .rounded_sm()
+                            .cursor_pointer()
+                            .bg(color(p.bg_elevated))
+                            .text_xs()
+                            .text_color(color(p.text_muted))
+                            .on_click(cx.listener(|view, _, _, cx| {
+                                view.active_view = SidebarView::PullRequests;
+                                cx.notify();
+                            }))
+                            .child("PR Diff"),
+                    )
+                    .child(
+                        div()
+                            .id("editor-pr-panel-close")
+                            .px_1()
+                            .cursor_pointer()
+                            .text_xs()
+                            .text_color(color(p.text_muted))
+                            .on_click(cx.listener(|view, _, _, cx| {
+                                view.editor_pr_threads_visible = false;
+                                cx.notify();
+                            }))
+                            .child("×"),
+                    ),
+            );
+
+        let body = div()
+            .id("editor-pr-threads-scroll")
+            .flex_1()
+            .overflow_y_scroll()
+            .py_2()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .children(threads.iter().enumerate().map(|(idx, thread)| {
+                let target_line = thread.line.max(1);
+                let line_label = if thread.start_line == thread.line {
+                    format!("Line {}", thread.line)
+                } else {
+                    format!("Lines {}-{}", thread.start_line, thread.line)
+                };
+
+                div()
+                    .flex()
+                    .flex_col()
+                    .child(
+                        div().px_4().flex().items_center().justify_between().child(
+                            div()
+                                .id(("editor-pr-jump-line", idx))
+                                .px_2()
+                                .py(px(2.))
+                                .rounded_sm()
+                                .cursor_pointer()
+                                .bg(color(p.bg_elevated))
+                                .text_xs()
+                                .text_color(color(p.accent_brand))
+                                .on_click(cx.listener(move |view, _, window, cx| {
+                                    let pos = Position::new(target_line.saturating_sub(1), 0);
+                                    view.editor_state.update(cx, |state, cx| {
+                                        state.set_cursor_position(pos, window, cx);
+                                    });
+                                }))
+                                .child(line_label),
+                        ),
+                    )
+                    .child(self.render_pr_inline_thread(pr_number, thread, cx))
+            }));
+
+        div()
+            .w(px(340.))
+            .flex_shrink_0()
+            .h_full()
+            .bg(color(p.bg_surface))
+            .border_l_1()
+            .border_color(color(p.border_subtle))
+            .flex()
+            .flex_col()
+            .child(header)
+            .child(body)
             .into_any_element()
     }
 }
