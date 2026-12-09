@@ -1,16 +1,648 @@
-//! GitHub Pull Request integration for Quark IDE.
-//!
-//! Full implementation is scheduled for Milestone 4 (`gh` CLI / GraphQL API).
+//! GitHub Pull Request integration for Quark IDE via the local `gh` CLI / GraphQL API.
+
+pub mod patch;
+
+use std::io::ErrorKind;
+use std::path::PathBuf;
+use std::process::Command;
+
+use serde::Deserialize;
+use thiserror::Error;
+
+pub use patch::parse_unified_diff;
 
 /// Crate identifier for workspace wiring checks.
 pub const CRATE_NAME: &str = "quark-github";
 
+/// Errors returned by GitHub CLI / GraphQL operations.
+#[derive(Debug, Error)]
+pub enum GithubError {
+    /// The `gh` binary is not installed or not in `PATH`.
+    #[error("GitHub CLI (`gh`) not found in PATH")]
+    GhNotFound,
+
+    /// The `gh` CLI is not authenticated.
+    #[error("GitHub CLI is not authenticated (run `gh auth login`): {0}")]
+    NotAuthenticated(String),
+
+    /// A `gh` command exited with a non-zero status.
+    #[error("GitHub CLI command failed: {0}")]
+    CommandFailed(String),
+
+    /// Failed to parse JSON returned by `gh`.
+    #[error("failed to parse GitHub response: {0}")]
+    ParseError(String),
+}
+
+/// GitHub repository `owner/name` slug.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RepoSlug {
+    pub owner: String,
+    pub name: String,
+}
+
+/// Summary of an open GitHub Pull Request.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PullRequestSummary {
+    pub number: u64,
+    pub node_id: String,
+    pub title: String,
+    pub author: String,
+    pub url: String,
+    pub head_ref: String,
+    pub base_ref: String,
+    pub is_draft: bool,
+    pub additions: usize,
+    pub deletions: usize,
+    pub changed_files: usize,
+    pub unresolved_threads: usize,
+}
+
+/// A single comment inside a GitHub Pull Request review thread.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PrReviewComment {
+    pub id: String,
+    pub author: String,
+    pub body: String,
+    pub url: String,
+    pub created_at: String,
+}
+
+/// An inline review thread attached to a file and line in a Pull Request.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PrReviewThread {
+    pub id: String,
+    pub path: PathBuf,
+    pub line: u32,
+    pub start_line: u32,
+    pub is_resolved: bool,
+    pub comments: Vec<PrReviewComment>,
+}
+
+/// Full Pull Request detail including parsed diff files and inline review threads.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PullRequestDetail {
+    pub summary: PullRequestSummary,
+    pub files: Vec<quark_git::FileDiff>,
+    pub threads: Vec<PrReviewThread>,
+}
+
+/// Client wrapping the local `gh` CLI for GitHub Pull Request operations.
+#[derive(Debug, Clone)]
+pub struct GhClient {
+    repo_root: PathBuf,
+}
+
+impl GhClient {
+    /// Creates a new [`GhClient`] rooted at `repo_root`.
+    #[must_use]
+    pub fn new(repo_root: PathBuf) -> Self {
+        Self { repo_root }
+    }
+
+    fn run_gh(&self, args: &[&str]) -> Result<String, GithubError> {
+        let output = Command::new("gh")
+            .args(args)
+            .current_dir(&self.repo_root)
+            .output()
+            .map_err(|err| {
+                if err.kind() == ErrorKind::NotFound {
+                    GithubError::GhNotFound
+                } else {
+                    GithubError::CommandFailed(err.to_string())
+                }
+            })?;
+
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+            let lower = stderr.to_lowercase();
+            if lower.contains("not logged into")
+                || lower.contains("gh auth login")
+                || lower.contains("authentication")
+            {
+                return Err(GithubError::NotAuthenticated(stderr));
+            }
+            return Err(GithubError::CommandFailed(if stderr.is_empty() {
+                format!("exit code {}", output.status)
+            } else {
+                stderr
+            }));
+        }
+
+        Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+    }
+
+    /// Detects the GitHub `owner/name` slug for the current repository.
+    pub fn detect_repo(&self) -> Result<RepoSlug, GithubError> {
+        let json = self.run_gh(&["repo", "view", "--json", "nameWithOwner"])?;
+        parse_repo_slug(&json)
+    }
+
+    /// Lists open Pull Requests for the current repository.
+    pub fn list_open_prs(&self) -> Result<Vec<PullRequestSummary>, GithubError> {
+        let slug = self.detect_repo()?;
+        let query = r"
+query($owner: String!, $name: String!) {
+  repository(owner: $owner, name: $name) {
+    pullRequests(first: 25, states: OPEN, orderBy: {field: UPDATED_AT, direction: DESC}) {
+      nodes {
+        id
+        number
+        title
+        url
+        isDraft
+        headRefName
+        baseRefName
+        additions
+        deletions
+        changedFiles
+        author { login }
+        reviewThreads(first: 50) {
+          nodes { isResolved }
+        }
+      }
+    }
+  }
+}";
+        let json = self.run_gh(&[
+            "api",
+            "graphql",
+            "-f",
+            &format!("query={query}"),
+            "-f",
+            &format!("owner={}", slug.owner),
+            "-f",
+            &format!("name={}", slug.name),
+        ])?;
+        parse_open_prs_response(&json)
+    }
+
+    /// Fetches full details, inline review threads, and unified diff for PR `number`.
+    pub fn fetch_pr_detail(&self, number: u64) -> Result<PullRequestDetail, GithubError> {
+        let slug = self.detect_repo()?;
+        let query = r"
+query($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      id
+      number
+      title
+      url
+      isDraft
+      headRefName
+      baseRefName
+      additions
+      deletions
+      changedFiles
+      author { login }
+      reviewThreads(first: 100) {
+        nodes {
+          id
+          isResolved
+          path
+          line
+          startLine
+          comments(first: 50) {
+            nodes {
+              id
+              body
+              url
+              createdAt
+              author { login }
+            }
+          }
+        }
+      }
+    }
+  }
+}";
+        let num_str = number.to_string();
+        let json = self.run_gh(&[
+            "api",
+            "graphql",
+            "-f",
+            &format!("query={query}"),
+            "-f",
+            &format!("owner={}", slug.owner),
+            "-f",
+            &format!("name={}", slug.name),
+            "-F",
+            &format!("number={num_str}"),
+        ])?;
+        let diff_text = self.run_gh(&["pr", "diff", &num_str])?;
+        parse_pr_detail_response(&json, &diff_text)
+    }
+
+    /// Posts a reply to an existing GitHub Pull Request review thread.
+    pub fn reply_to_thread(&self, thread_id: &str, body: &str) -> Result<(), GithubError> {
+        let mutation = r"
+mutation($threadId: ID!, $body: String!) {
+  addPullRequestReviewThreadReply(input: {pullRequestReviewThreadId: $threadId, body: $body}) {
+    comment { id }
+  }
+}";
+        let _ = self.run_gh(&[
+            "api",
+            "graphql",
+            "-f",
+            &format!("query={mutation}"),
+            "-f",
+            &format!("threadId={thread_id}"),
+            "-f",
+            &format!("body={body}"),
+        ])?;
+        Ok(())
+    }
+
+    /// Resolves or unresolves a GitHub Pull Request review thread.
+    pub fn set_thread_resolved(&self, thread_id: &str, resolved: bool) -> Result<(), GithubError> {
+        let mutation = if resolved {
+            r"
+mutation($threadId: ID!) {
+  resolveReviewThread(input: {threadId: $threadId}) {
+    thread { id isResolved }
+  }
+}"
+        } else {
+            r"
+mutation($threadId: ID!) {
+  unresolveReviewThread(input: {threadId: $threadId}) {
+    thread { id isResolved }
+  }
+}"
+        };
+        let _ = self.run_gh(&[
+            "api",
+            "graphql",
+            "-f",
+            &format!("query={mutation}"),
+            "-f",
+            &format!("threadId={thread_id}"),
+        ])?;
+        Ok(())
+    }
+
+    /// Creates a new inline review thread on a Pull Request file and line.
+    pub fn create_review_thread(
+        &self,
+        pr_node_id: &str,
+        path: &str,
+        line: u32,
+        body: &str,
+    ) -> Result<(), GithubError> {
+        let mutation = r"
+mutation($prId: ID!, $path: String!, $line: Int!, $body: String!) {
+  addPullRequestReviewThread(input: {pullRequestId: $prId, path: $path, line: $line, side: RIGHT, body: $body}) {
+    thread { id }
+  }
+}";
+        let _ = self.run_gh(&[
+            "api",
+            "graphql",
+            "-f",
+            &format!("query={mutation}"),
+            "-f",
+            &format!("prId={pr_node_id}"),
+            "-f",
+            &format!("path={path}"),
+            "-F",
+            &format!("line={line}"),
+            "-f",
+            &format!("body={body}"),
+        ])?;
+        Ok(())
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RepoViewJson {
+    name_with_owner: String,
+}
+
+#[derive(Deserialize)]
+struct GraphQlEnvelope<T> {
+    data: T,
+}
+
+#[derive(Deserialize)]
+struct RepoData<T> {
+    repository: T,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct OpenPrsRepo {
+    pull_requests: Nodes<PrNode>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PrDetailRepo {
+    pull_request: Option<PrDetailNode>,
+}
+
+#[derive(Deserialize)]
+struct Nodes<T> {
+    nodes: Vec<T>,
+}
+
+#[derive(Deserialize)]
+struct AuthorNode {
+    login: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ThreadStatusNode {
+    is_resolved: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PrNode {
+    id: String,
+    number: u64,
+    title: String,
+    url: String,
+    is_draft: bool,
+    head_ref_name: String,
+    base_ref_name: String,
+    additions: usize,
+    deletions: usize,
+    changed_files: usize,
+    author: Option<AuthorNode>,
+    review_threads: Nodes<ThreadStatusNode>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PrDetailNode {
+    id: String,
+    number: u64,
+    title: String,
+    url: String,
+    is_draft: bool,
+    head_ref_name: String,
+    base_ref_name: String,
+    additions: usize,
+    deletions: usize,
+    changed_files: usize,
+    author: Option<AuthorNode>,
+    review_threads: Nodes<ReviewThreadNode>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ReviewThreadNode {
+    id: String,
+    is_resolved: bool,
+    path: String,
+    line: Option<u32>,
+    start_line: Option<u32>,
+    comments: Nodes<ReviewCommentNode>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ReviewCommentNode {
+    id: String,
+    body: String,
+    url: String,
+    created_at: String,
+    author: Option<AuthorNode>,
+}
+
+/// Parses `gh repo view --json nameWithOwner` output.
+pub fn parse_repo_slug(json: &str) -> Result<RepoSlug, GithubError> {
+    let parsed: RepoViewJson =
+        serde_json::from_str(json).map_err(|e| GithubError::ParseError(e.to_string()))?;
+    let (owner, name) = parsed
+        .name_with_owner
+        .split_once('/')
+        .ok_or_else(|| GithubError::ParseError("invalid nameWithOwner".to_owned()))?;
+    Ok(RepoSlug {
+        owner: owner.to_owned(),
+        name: name.to_owned(),
+    })
+}
+
+/// Parses GraphQL open Pull Requests response.
+pub fn parse_open_prs_response(json: &str) -> Result<Vec<PullRequestSummary>, GithubError> {
+    let parsed: GraphQlEnvelope<RepoData<OpenPrsRepo>> =
+        serde_json::from_str(json).map_err(|e| GithubError::ParseError(e.to_string()))?;
+
+    Ok(parsed
+        .data
+        .repository
+        .pull_requests
+        .nodes
+        .into_iter()
+        .map(|pr| PullRequestSummary {
+            number: pr.number,
+            node_id: pr.id,
+            title: pr.title,
+            author: pr.author.map_or_else(|| "ghost".to_owned(), |a| a.login),
+            url: pr.url,
+            head_ref: pr.head_ref_name,
+            base_ref: pr.base_ref_name,
+            is_draft: pr.is_draft,
+            additions: pr.additions,
+            deletions: pr.deletions,
+            changed_files: pr.changed_files,
+            unresolved_threads: pr
+                .review_threads
+                .nodes
+                .iter()
+                .filter(|t| !t.is_resolved)
+                .count(),
+        })
+        .collect())
+}
+
+/// Parses GraphQL Pull Request detail response + unified diff text.
+pub fn parse_pr_detail_response(
+    json: &str,
+    diff_text: &str,
+) -> Result<PullRequestDetail, GithubError> {
+    let parsed: GraphQlEnvelope<RepoData<PrDetailRepo>> =
+        serde_json::from_str(json).map_err(|e| GithubError::ParseError(e.to_string()))?;
+    let pr = parsed
+        .data
+        .repository
+        .pull_request
+        .ok_or_else(|| GithubError::ParseError("pullRequest not found".to_owned()))?;
+
+    let unresolved_threads = pr
+        .review_threads
+        .nodes
+        .iter()
+        .filter(|t| !t.is_resolved)
+        .count();
+
+    let summary = PullRequestSummary {
+        number: pr.number,
+        node_id: pr.id,
+        title: pr.title,
+        author: pr.author.map_or_else(|| "ghost".to_owned(), |a| a.login),
+        url: pr.url,
+        head_ref: pr.head_ref_name,
+        base_ref: pr.base_ref_name,
+        is_draft: pr.is_draft,
+        additions: pr.additions,
+        deletions: pr.deletions,
+        changed_files: pr.changed_files,
+        unresolved_threads,
+    };
+
+    let threads = pr
+        .review_threads
+        .nodes
+        .into_iter()
+        .map(|t| {
+            let line = t.line.unwrap_or(1);
+            let start_line = t.start_line.unwrap_or(line).min(line);
+            PrReviewThread {
+                id: t.id,
+                path: PathBuf::from(t.path),
+                line,
+                start_line,
+                is_resolved: t.is_resolved,
+                comments: t
+                    .comments
+                    .nodes
+                    .into_iter()
+                    .map(|c| PrReviewComment {
+                        id: c.id,
+                        author: c.author.map_or_else(|| "ghost".to_owned(), |a| a.login),
+                        body: c.body,
+                        url: c.url,
+                        created_at: c.created_at,
+                    })
+                    .collect(),
+            }
+        })
+        .collect();
+
+    Ok(PullRequestDetail {
+        summary,
+        files: parse_unified_diff(diff_text),
+        threads,
+    })
+}
+
 #[cfg(test)]
 mod tests {
-    use super::CRATE_NAME;
+    use super::*;
 
     #[test]
     fn crate_name_is_set() {
         assert_eq!(CRATE_NAME, "quark-github");
+    }
+
+    #[test]
+    fn parses_repo_slug_and_open_prs() {
+        let slug = parse_repo_slug(r#"{"nameWithOwner":"equationlabs/quark-ide"}"#).unwrap();
+        assert_eq!(slug.owner, "equationlabs");
+        assert_eq!(slug.name, "quark-ide");
+
+        let prs_json = r#"{
+          "data": {
+            "repository": {
+              "pullRequests": {
+                "nodes": [
+                  {
+                    "id": "PR_1",
+                    "number": 42,
+                    "title": "Add PR viewer",
+                    "url": "https://github.com/equationlabs/quark-ide/pull/42",
+                    "isDraft": false,
+                    "headRefName": "feat/prs",
+                    "baseRefName": "main",
+                    "additions": 120,
+                    "deletions": 15,
+                    "changedFiles": 3,
+                    "author": { "login": "racastellanosm" },
+                    "reviewThreads": {
+                      "nodes": [
+                        { "isResolved": false },
+                        { "isResolved": true },
+                        { "isResolved": false }
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        }"#;
+
+        let prs = parse_open_prs_response(prs_json).unwrap();
+        assert_eq!(prs.len(), 1);
+        assert_eq!(prs[0].number, 42);
+        assert_eq!(prs[0].unresolved_threads, 2);
+        assert_eq!(prs[0].author, "racastellanosm");
+    }
+
+    #[test]
+    fn parses_pr_detail_with_threads_and_diff() {
+        let detail_json = r#"{
+          "data": {
+            "repository": {
+              "pullRequest": {
+                "id": "PR_1",
+                "number": 42,
+                "title": "Add PR viewer",
+                "url": "https://github.com/equationlabs/quark-ide/pull/42",
+                "isDraft": false,
+                "headRefName": "feat/prs",
+                "baseRefName": "main",
+                "additions": 10,
+                "deletions": 2,
+                "changedFiles": 1,
+                "author": { "login": "racastellanosm" },
+                "reviewThreads": {
+                  "nodes": [
+                    {
+                      "id": "THREAD_1",
+                      "isResolved": false,
+                      "path": "src/lib.rs",
+                      "line": 2,
+                      "startLine": null,
+                      "comments": {
+                        "nodes": [
+                          {
+                            "id": "C_1",
+                            "body": "Please rename this helper.",
+                            "url": "https://github.com/equationlabs/quark-ide/pull/42#discussion_r1",
+                            "createdAt": "2026-12-09T12:00:00Z",
+                            "author": { "login": "coderabbitai" }
+                          }
+                        ]
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }"#;
+
+        let diff = "\
+diff --git a/src/lib.rs b/src/lib.rs
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -1,2 +1,2 @@
+ fn a() {}
+-fn b() {}
++fn c() {}
+";
+
+        let detail = parse_pr_detail_response(detail_json, diff).unwrap();
+        assert_eq!(detail.summary.unresolved_threads, 1);
+        assert_eq!(detail.files.len(), 1);
+        assert_eq!(detail.threads.len(), 1);
+        assert_eq!(detail.threads[0].comments[0].author, "coderabbitai");
+        assert_eq!(detail.threads[0].line, 2);
     }
 }

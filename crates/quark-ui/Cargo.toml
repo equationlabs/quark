@@ -11,6 +11,7 @@ description = "Native GPUI desktop shell and Tree-sitter editor for Quark IDE."
 [dependencies]
 quark-core.workspace = true
 quark-git.workspace = true
+quark-github.workspace = true
 quark-terminal.workspace = true
 gpui-kit.workspace = true
 serde_json.workspace = true

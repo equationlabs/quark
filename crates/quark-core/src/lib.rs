@@ -12,7 +12,10 @@ pub mod tree;
 pub mod watcher;
 
 pub use error::CoreError;
-pub use review::{HandoffContext, ReviewComment, ReviewStore, format_comments_for_agent};
+pub use review::{
+    HandoffContext, PrThreadComment, PrThreadHandoff, ReviewComment, ReviewStore,
+    format_comments_for_agent, format_pr_threads_for_agent,
+};
 pub use search::{
     FuzzyMatch, SearchMatch, SearchOptions, SearchResults, fuzzy_find_files, search_project,
 };
