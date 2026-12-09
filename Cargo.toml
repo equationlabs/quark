@@ -10,7 +10,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.4.1"
+version = "0.5.0"
 edition = "2024"
 license = "Apache-2.0"
 authors = ["Raul Castellanos <raul.c@equationlabs.io>"]
@@ -19,6 +19,7 @@ repository = "https://github.com/equationlabs/quark-ide"
 [workspace.dependencies]
 quark-core = { path = "crates/quark-core" }
 quark-git = { path = "crates/quark-git" }
+quark-github = { path = "crates/quark-github" }
 quark-terminal = { path = "crates/quark-terminal" }
 quark-ui = { path = "crates/quark-ui" }
 gpui-kit = { version = "0.13.0", features = [

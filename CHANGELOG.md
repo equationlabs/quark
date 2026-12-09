@@ -5,6 +5,13 @@ All notable changes to **Quark IDE** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.0] - 2026-12-09
+
+### Added
+- `crates/quark-github`: Native GitHub Pull Request client (`GhClient` via `gh` CLI / GraphQL API) with open PR listing, inline review thread fetching, `gh pr diff` unified diff parser (`parse_unified_diff`), and mutations (`reply_to_thread`, `set_thread_resolved`, `create_review_thread`).
+- `crates/quark-core`: `"Copy for Agent"` Markdown serializer for GitHub PR review threads (`format_pr_threads_for_agent`) including PR `#`, comment URLs, diff hunk context, and full thread conversations.
+- `crates/quark-ui`: **Pull Requests** sidebar with open PR list, unresolved thread badges, changed files list, shared Inline/Split Diff Viewer with inline PR thread cards (`[Reply]`, `[Resolve/Unresolve]`, `[Copy for Agent]`), inline new-comment composer, and `quark pr [number]` auto-selection.
+
 ## [0.4.1] - 2026-12-09
 
 ### Fixed

@@ -179,6 +179,82 @@ pub fn format_comments_for_agent(ctx: &HandoffContext<'_>, comments: &[&ReviewCo
     out
 }
 
+/// A single comment inside a GitHub Pull Request thread for `"Copy for Agent"` serialization.
+#[derive(Debug, Clone, Copy)]
+pub struct PrThreadComment<'a> {
+    pub author: &'a str,
+    pub body: &'a str,
+    pub url: Option<&'a str>,
+}
+
+/// A GitHub Pull Request review thread payload for `"Copy for Agent"`.
+#[derive(Debug, Clone, Copy)]
+pub struct PrThreadHandoff<'a> {
+    pub file_path: &'a Path,
+    pub start_line: u32,
+    pub end_line: u32,
+    pub resolved: bool,
+    pub hunk_context: &'a str,
+    pub comments: &'a [PrThreadComment<'a>],
+}
+
+/// Serializes one or more GitHub Pull Request review threads into a Markdown prompt for external AI CLIs.
+#[must_use]
+pub fn format_pr_threads_for_agent(
+    ctx: &HandoffContext<'_>,
+    threads: &[PrThreadHandoff<'_>],
+) -> String {
+    if threads.is_empty() {
+        return String::new();
+    }
+
+    let mut out = String::new();
+    let _ = write!(
+        out,
+        "Please address the following GitHub Pull Request review feedback in repository `{}`",
+        ctx.repo_name
+    );
+    if let Some(branch) = ctx.branch {
+        let _ = write!(out, " (branch `{branch}`)");
+    }
+    if let Some(pr_num) = ctx.pr_number {
+        let _ = write!(out, " [PR #{pr_num}]");
+    }
+    out.push_str(":\n");
+    if let Some(pr_url) = ctx.pr_url {
+        let _ = writeln!(out, "PR: {pr_url}");
+    }
+
+    for (idx, t) in threads.iter().enumerate() {
+        let line_label = if t.start_line == t.end_line {
+            format!("line {}", t.start_line)
+        } else {
+            format!("lines {}-{}", t.start_line, t.end_line)
+        };
+        let status = if t.resolved { "resolved" } else { "unresolved" };
+        let _ = writeln!(
+            out,
+            "\n### {}. `{}` ({line_label}, {status})",
+            idx + 1,
+            t.file_path.display()
+        );
+        if !t.hunk_context.trim().is_empty() {
+            out.push_str("```diff\n");
+            out.push_str(t.hunk_context.trim_end());
+            out.push_str("\n```\n");
+        }
+        for c in t.comments {
+            if let Some(url) = c.url.filter(|u| !u.is_empty()) {
+                let _ = writeln!(out, "- **@{}** ({url}): {}", c.author, c.body.trim());
+            } else {
+                let _ = writeln!(out, "- **@{}**: {}", c.author, c.body.trim());
+            }
+        }
+    }
+
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::{Path, PathBuf};
@@ -254,5 +330,40 @@ mod tests {
         assert!(prompt.contains("```diff\n- sort_by\n+ sort_by_key\n```"));
         assert!(prompt.contains("**Comment:** Keep case-insensitive tie-breaking."));
         assert!(prompt.contains("### 2. `crates/quark-git/src/diff.rs` (lines 10-14)"));
+    }
+}
+
+#[cfg(test)]
+mod pr_handoff_tests {
+    use std::path::Path;
+
+    use super::{HandoffContext, PrThreadComment, PrThreadHandoff, format_pr_threads_for_agent};
+
+    #[test]
+    fn format_pr_threads_includes_pr_metadata_and_comments() {
+        let ctx = HandoffContext {
+            repo_name: "quark-ide",
+            branch: Some("feat/prs"),
+            pr_number: Some(42),
+            pr_url: Some("https://github.com/equationlabs/quark-ide/pull/42"),
+        };
+        let comments = [PrThreadComment {
+            author: "coderabbitai",
+            body: "Consider handling empty input.",
+            url: Some("https://github.com/equationlabs/quark-ide/pull/42#r1"),
+        }];
+        let threads = [PrThreadHandoff {
+            file_path: Path::new("src/lib.rs"),
+            start_line: 10,
+            end_line: 12,
+            resolved: false,
+            hunk_context: "@@ -10,2 +10,3 @@\n+foo()",
+            comments: &comments,
+        }];
+        let md = format_pr_threads_for_agent(&ctx, &threads);
+        assert!(md.contains("[PR #42]"));
+        assert!(md.contains("@coderabbitai"));
+        assert!(md.contains("lines 10-12, unresolved"));
+        assert!(md.contains("Consider handling empty input."));
     }
 }

@@ -36,10 +36,10 @@ Quark IDE follows **SemVer** strictly, releasing each milestone incrementally (`
 - [x] Project-wide full-text search (`Cmd+Shift+F`) backed by `ripgrep` (`ignore` + `grep`)
 
 ### `v0.5.0` — Milestone 4: Native GitHub Pull Request Integration
-- [ ] **Pull Requests** sidebar section listing open PRs with unresolved comment badges (`gh` CLI / GitHub GraphQL)
-- [ ] Unified PR Diff + inline GitHub review comment threads rendered with native Markdown via `gpui-kit`
-- [ ] Manual GitHub actions: reply to comments, resolve threads, and post new review comments
-- [ ] **"Copy for Agent"** delegation on any human or bot PR comment (including PR `#` and comment ID/URL)
+- [x] **Pull Requests** sidebar section listing open PRs with unresolved comment badges (`gh` CLI / GitHub GraphQL)
+- [x] Unified PR Diff + inline GitHub review comment threads rendered with native Markdown via `gpui-kit`
+- [x] Manual GitHub actions: reply to comments, resolve threads, and post new review comments
+- [x] **"Copy for Agent"** delegation on any human or bot PR comment (including PR `#` and comment ID/URL)
 
 ### `v0.6.0` — Milestone 5: macOS Packaging, Distribution & Landing Page
 - [ ] Native macOS `.app` bundle (`.icns` generated from `assets/quark_app_icon.svg`)

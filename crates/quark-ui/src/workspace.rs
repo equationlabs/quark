@@ -17,15 +17,17 @@ use gpui_kit::{
     div, px,
 };
 use quark_core::{
-    FileNode, FileTree, FuzzyMatch, HandoffContext, ReviewComment, ReviewStore, SearchOptions,
-    SearchResults, Settings, SettingsEvent, SettingsWatcher, SidebarPosition, WorkspaceEvent,
-    WorkspaceState, WorkspaceWatcher, default_data_dir, format_comments_for_agent,
-    fuzzy_find_files, search_project, workspace_state_dir,
+    FileNode, FileTree, FuzzyMatch, HandoffContext, PrThreadComment, PrThreadHandoff,
+    ReviewComment, ReviewStore, SearchOptions, SearchResults, Settings, SettingsEvent,
+    SettingsWatcher, SidebarPosition, WorkspaceEvent, WorkspaceState, WorkspaceWatcher,
+    default_data_dir, format_comments_for_agent, format_pr_threads_for_agent, fuzzy_find_files,
+    search_project, workspace_state_dir,
 };
 use quark_git::{
     DiffHunk, DiffLine, DiffLineKind, DiffTarget, FileDiff, FileGitStatus, RepoSnapshot,
     compute_diff, detect_base_branch, inspect_repo,
 };
+use quark_github::{GhClient, PrReviewThread, PullRequestDetail, PullRequestSummary};
 use quark_terminal::{TerminalConfig, TerminalSession};
 
 use crate::assets::{FileIcon, resolve_file_icon};
@@ -108,6 +110,15 @@ pub struct WorkspaceView {
     terminal_focus: FocusHandle,
     terminal_cursor_visible: bool,
     terminal_cursor_last_toggle: Instant,
+    pr_list: Vec<PullRequestSummary>,
+    pr_loading: bool,
+    pr_error: Option<String>,
+    pr_loaded_once: bool,
+    selected_pr: Option<PullRequestDetail>,
+    selected_pr_file: Option<PathBuf>,
+    replying_thread_id: Option<String>,
+    pr_new_comment: Option<CommentDraft>,
+    pr_input: Entity<TextareaState>,
     status_message: Option<String>,
     _workspace_watcher: Option<WorkspaceWatcher>,
     _settings_watcher: Option<SettingsWatcher>,
@@ -169,6 +180,9 @@ impl WorkspaceView {
             cx.new(|cx| InputState::new(window, cx).placeholder("Search files by name..."));
         let search_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("Search text across project..."));
+        let pr_input = cx.new(|cx| {
+            TextareaState::new(window, cx).placeholder("Write a reply or review comment...")
+        });
         let terminal_focus = cx.focus_handle();
 
         cx.subscribe_in(
@@ -264,6 +278,15 @@ impl WorkspaceView {
             terminal_focus,
             terminal_cursor_visible: true,
             terminal_cursor_last_toggle: Instant::now(),
+            pr_list: Vec::new(),
+            pr_loading: false,
+            pr_error: None,
+            pr_loaded_once: false,
+            selected_pr: None,
+            selected_pr_file: None,
+            replying_thread_id: None,
+            pr_new_comment: None,
+            pr_input,
             status_message: None,
             _workspace_watcher: workspace_watcher,
             _settings_watcher: settings_watcher,
@@ -283,6 +306,9 @@ impl WorkspaceView {
         }
 
         view.spawn_watcher_loop(window, cx);
+        if config.initial_view == SidebarView::PullRequests {
+            view.refresh_prs(config.pr_number, window, cx);
+        }
         view
     }
 
@@ -1040,12 +1066,7 @@ impl WorkspaceView {
                     .into_any_element()
             }
             SidebarView::Changes => self.render_changes_sidebar(cx),
-            SidebarView::PullRequests => div()
-                .p_4()
-                .text_xs()
-                .text_color(color(p.text_muted))
-                .child("GitHub Pull Requests & inline threads arrive in Milestone 4 (v0.5.0).")
-                .into_any_element(),
+            SidebarView::PullRequests => self.render_prs_sidebar(cx),
         };
 
         div()
@@ -1106,12 +1127,15 @@ impl WorkspaceView {
                         } else {
                             color(p.text_muted)
                         })
-                        .on_click(cx.listener(move |view, _, _, cx| {
+                        .on_click(cx.listener(move |view, _, window, cx| {
                             if view.active_view == view_kind && view.sidebar_visible {
                                 view.sidebar_visible = false;
                             } else {
                                 view.active_view = view_kind;
                                 view.sidebar_visible = true;
+                                if view_kind == SidebarView::PullRequests && !view.pr_loaded_once {
+                                    view.refresh_prs(None, window, cx);
+                                }
                             }
                             view.persist_state();
                             cx.notify();
@@ -1272,10 +1296,10 @@ impl Render for WorkspaceView {
 
         let mut body = div().flex_1().w_full().flex().flex_row().overflow_hidden();
 
-        let main_pane = if self.active_view == SidebarView::Changes {
-            self.render_diff_viewer(cx).into_any_element()
-        } else {
-            self.render_editor_area(cx).into_any_element()
+        let main_pane = match self.active_view {
+            SidebarView::Changes => self.render_diff_viewer(cx).into_any_element(),
+            SidebarView::PullRequests => self.render_pr_diff_viewer(cx).into_any_element(),
+            SidebarView::Files => self.render_editor_area(cx).into_any_element(),
         };
 
         let center = div()
@@ -2887,6 +2911,1168 @@ impl WorkspaceView {
                         .text_xs()
                         .text_color(color(p.text_muted))
                         .child(summary),
+                )
+            })
+            .into_any_element()
+    }
+}
+
+impl WorkspaceView {
+    fn refresh_prs(
+        &mut self,
+        auto_select: Option<u64>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.pr_loading = true;
+        self.pr_error = None;
+        self.pr_loaded_once = true;
+        let repo_root = self.repo_root.clone();
+        let current_branch = self.repo_snapshot.as_ref().and_then(|s| s.branch.clone());
+        let already_selected = self.selected_pr.as_ref().map(|d| d.summary.number);
+
+        cx.spawn_in(window, async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move { GhClient::new(repo_root).list_open_prs() })
+                .await;
+
+            let _ = this.update_in(cx, |view, window, cx| {
+                view.pr_loading = false;
+                match result {
+                    Ok(prs) => {
+                        let target_pr = auto_select.or(already_selected).or_else(|| {
+                            current_branch.as_deref().and_then(|b| {
+                                prs.iter().find(|p| p.head_ref == b).map(|p| p.number)
+                            })
+                        });
+                        view.pr_list = prs;
+                        view.pr_error = None;
+                        if let Some(num) = target_pr {
+                            view.load_pr_detail(num, window, cx);
+                        }
+                    }
+                    Err(err) => {
+                        view.pr_error = Some(err.to_string());
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn load_pr_detail(&mut self, number: u64, window: &mut Window, cx: &mut Context<Self>) {
+        self.pr_loading = true;
+        self.pr_error = None;
+        let repo_root = self.repo_root.clone();
+
+        cx.spawn_in(window, async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move { GhClient::new(repo_root).fetch_pr_detail(number) })
+                .await;
+
+            let _ = this.update_in(cx, |view, _window, cx| {
+                view.pr_loading = false;
+                match result {
+                    Ok(detail) => {
+                        let keep_file = view
+                            .selected_pr_file
+                            .as_ref()
+                            .filter(|p| detail.files.iter().any(|f| &f.path == *p))
+                            .cloned();
+                        view.selected_pr_file =
+                            keep_file.or_else(|| detail.files.first().map(|f| f.path.clone()));
+                        view.selected_pr = Some(detail);
+                        view.pr_error = None;
+                    }
+                    Err(err) => {
+                        view.pr_error = Some(err.to_string());
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn submit_pr_reply(
+        &mut self,
+        thread_id: String,
+        pr_number: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let body = self.pr_input.read(cx).value().trim().to_owned();
+        if body.is_empty() {
+            return;
+        }
+        self.pr_loading = true;
+        let repo_root = self.repo_root.clone();
+
+        cx.spawn_in(window, async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move { GhClient::new(repo_root).reply_to_thread(&thread_id, &body) })
+                .await;
+
+            let _ = this.update_in(cx, |view, window, cx| {
+                view.pr_loading = false;
+                match result {
+                    Ok(()) => {
+                        view.replying_thread_id = None;
+                        view.pr_input
+                            .update(cx, |state, cx| state.set_value("", window, cx));
+                        view.status_message = Some("Posted PR reply".to_owned());
+                        view.load_pr_detail(pr_number, window, cx);
+                    }
+                    Err(err) => {
+                        view.pr_error = Some(err.to_string());
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn toggle_pr_thread_resolved(
+        &mut self,
+        thread_id: String,
+        resolved: bool,
+        pr_number: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.pr_loading = true;
+        let repo_root = self.repo_root.clone();
+
+        cx.spawn_in(window, async move |this, cx| {
+            let result =
+                cx.background_executor()
+                    .spawn(async move {
+                        GhClient::new(repo_root).set_thread_resolved(&thread_id, resolved)
+                    })
+                    .await;
+
+            let _ = this.update_in(cx, |view, window, cx| {
+                view.pr_loading = false;
+                match result {
+                    Ok(()) => {
+                        view.status_message = Some(if resolved {
+                            "Resolved PR thread".to_owned()
+                        } else {
+                            "Reopened PR thread".to_owned()
+                        });
+                        view.load_pr_detail(pr_number, window, cx);
+                    }
+                    Err(err) => {
+                        view.pr_error = Some(err.to_string());
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn submit_new_pr_thread(
+        &mut self,
+        pr_node_id: String,
+        pr_number: u64,
+        path: PathBuf,
+        line: u32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let body = self.pr_input.read(cx).value().trim().to_owned();
+        if body.is_empty() {
+            return;
+        }
+        self.pr_loading = true;
+        let repo_root = self.repo_root.clone();
+        let path_str = path.to_string_lossy().replace('\\', "/");
+
+        cx.spawn_in(window, async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    GhClient::new(repo_root).create_review_thread(
+                        &pr_node_id,
+                        &path_str,
+                        line,
+                        &body,
+                    )
+                })
+                .await;
+
+            let _ = this.update_in(cx, |view, window, cx| {
+                view.pr_loading = false;
+                match result {
+                    Ok(()) => {
+                        view.pr_new_comment = None;
+                        view.pr_input
+                            .update(cx, |state, cx| state.set_value("", window, cx));
+                        view.status_message = Some("Posted PR review comment".to_owned());
+                        view.load_pr_detail(pr_number, window, cx);
+                    }
+                    Err(err) => {
+                        view.pr_error = Some(err.to_string());
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn copy_pr_threads_for_agent(&mut self, threads: &[&PrReviewThread], cx: &mut Context<Self>) {
+        let Some(detail) = &self.selected_pr else {
+            return;
+        };
+        if threads.is_empty() {
+            return;
+        }
+
+        let hunks: Vec<String> = threads
+            .iter()
+            .map(|t| {
+                detail
+                    .files
+                    .iter()
+                    .find(|f| f.path == t.path)
+                    .and_then(|f| {
+                        f.hunks.iter().find(|h| {
+                            h.lines.iter().any(|l| {
+                                let ln = l.new_lineno.or(l.old_lineno).unwrap_or(0);
+                                ln >= t.start_line && ln <= t.line
+                            })
+                        })
+                    })
+                    .map(|h| extract_hunk_context(h, t.start_line, t.line))
+                    .unwrap_or_default()
+            })
+            .collect();
+
+        let comment_groups: Vec<Vec<PrThreadComment<'_>>> = threads
+            .iter()
+            .map(|t| {
+                t.comments
+                    .iter()
+                    .map(|c| PrThreadComment {
+                        author: &c.author,
+                        body: &c.body,
+                        url: Some(&c.url),
+                    })
+                    .collect()
+            })
+            .collect();
+
+        let handoffs: Vec<PrThreadHandoff<'_>> = threads
+            .iter()
+            .enumerate()
+            .map(|(idx, t)| PrThreadHandoff {
+                file_path: &t.path,
+                start_line: t.start_line,
+                end_line: t.line,
+                resolved: t.is_resolved,
+                hunk_context: &hunks[idx],
+                comments: &comment_groups[idx],
+            })
+            .collect();
+
+        let ctx = HandoffContext {
+            repo_name: &self.repo_name,
+            branch: Some(&detail.summary.head_ref),
+            pr_number: Some(detail.summary.number),
+            pr_url: Some(&detail.summary.url),
+        };
+        let prompt = format_pr_threads_for_agent(&ctx, &handoffs);
+        if !prompt.is_empty() {
+            cx.write_to_clipboard(ClipboardItem::new_string(prompt));
+            self.status_message = Some(format!("Copied {} PR thread(s) for agent", threads.len()));
+            cx.notify();
+        }
+    }
+
+    fn render_prs_sidebar(&self, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
+        let p = self.palette;
+
+        if let Some(detail) = &self.selected_pr {
+            let pr_num = detail.summary.number;
+            let unresolved_count = detail.threads.iter().filter(|t| !t.is_resolved).count();
+
+            let top_bar = div()
+                .px_2()
+                .py_2()
+                .flex()
+                .items_center()
+                .justify_between()
+                .border_b_1()
+                .border_color(color(p.border_subtle))
+                .child(
+                    div()
+                        .id("pr-back-btn")
+                        .px_2()
+                        .py(px(2.))
+                        .rounded_sm()
+                        .cursor_pointer()
+                        .bg(color(p.bg_elevated))
+                        .text_xs()
+                        .text_color(color(p.text_primary))
+                        .on_click(cx.listener(|view, _, _, cx| {
+                            view.selected_pr = None;
+                            view.selected_pr_file = None;
+                            view.replying_thread_id = None;
+                            view.pr_new_comment = None;
+                            cx.notify();
+                        }))
+                        .child("← PRs"),
+                )
+                .child(
+                    div()
+                        .id("pr-refresh-detail-btn")
+                        .px_2()
+                        .py(px(2.))
+                        .rounded_sm()
+                        .cursor_pointer()
+                        .bg(color(p.bg_elevated))
+                        .text_xs()
+                        .text_color(color(p.text_muted))
+                        .on_click(cx.listener(move |view, _, window, cx| {
+                            view.load_pr_detail(pr_num, window, cx);
+                        }))
+                        .child(if self.pr_loading {
+                            "Loading..."
+                        } else {
+                            "Refresh"
+                        }),
+                );
+
+            let pr_meta = div()
+                .px_3()
+                .py_2()
+                .border_b_1()
+                .border_color(color(p.border_subtle))
+                .flex()
+                .flex_col()
+                .gap_1()
+                .child(
+                    div()
+                        .text_xs()
+                        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                        .text_color(color(p.text_primary))
+                        .child(format!("#{pr_num} {}", detail.summary.title)),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(color(p.text_muted))
+                        .child(format!(
+                            "@{} · {} → {}",
+                            detail.summary.author, detail.summary.head_ref, detail.summary.base_ref
+                        )),
+                )
+                .when(unresolved_count > 0, |el| {
+                    el.child(
+                        div()
+                            .id("pr-copy-all-unresolved")
+                            .mt_1()
+                            .px_2()
+                            .py(px(4.))
+                            .rounded_sm()
+                            .cursor_pointer()
+                            .bg(color(p.accent_brand))
+                            .text_xs()
+                            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                            .text_color(color(p.bg_canvas))
+                            .on_click(cx.listener(|view, _, _, cx| {
+                                if let Some(d) = &view.selected_pr {
+                                    let unresolved: Vec<PrReviewThread> = d
+                                        .threads
+                                        .iter()
+                                        .filter(|t| !t.is_resolved)
+                                        .cloned()
+                                        .collect();
+                                    let refs: Vec<&PrReviewThread> = unresolved.iter().collect();
+                                    view.copy_pr_threads_for_agent(&refs, cx);
+                                }
+                            }))
+                            .child(format!("Copy Unresolved ({unresolved_count})")),
+                    )
+                });
+
+            let file_list = div()
+                .id("pr-files-scroll")
+                .flex_1()
+                .overflow_y_scroll()
+                .py_1()
+                .children(detail.files.iter().enumerate().map(|(idx, diff)| {
+                    let is_selected = self
+                        .selected_pr_file
+                        .as_ref()
+                        .is_some_and(|sel| sel == &diff.path);
+                    let path = diff.path.clone();
+                    let label = diff.path.to_string_lossy().to_string();
+                    let thread_count = detail
+                        .threads
+                        .iter()
+                        .filter(|t| t.path == diff.path && !t.is_resolved)
+                        .count();
+
+                    div()
+                        .id(("pr-file", idx))
+                        .w_full()
+                        .px_3()
+                        .py(px(5.))
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap_2()
+                        .cursor_pointer()
+                        .bg(if is_selected {
+                            color(p.bg_elevated)
+                        } else {
+                            color(p.bg_surface)
+                        })
+                        .on_click(cx.listener(move |view, _, _, cx| {
+                            view.selected_pr_file = Some(path.clone());
+                            view.replying_thread_id = None;
+                            view.pr_new_comment = None;
+                            cx.notify();
+                        }))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .text_xs()
+                                .text_color(if is_selected {
+                                    color(p.text_primary)
+                                } else {
+                                    color(p.text_muted)
+                                })
+                                .child(label),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_1()
+                                .text_xs()
+                                .when(thread_count > 0, |el| {
+                                    el.child(
+                                        div()
+                                            .px_1()
+                                            .rounded_sm()
+                                            .bg(color(p.accent_brand))
+                                            .text_color(color(p.bg_canvas))
+                                            .child(format!("{thread_count}")),
+                                    )
+                                })
+                                .child(
+                                    div()
+                                        .text_color(color(0x22C55E))
+                                        .child(format!("+{}", diff.additions)),
+                                )
+                                .child(
+                                    div()
+                                        .text_color(color(0xEF4444))
+                                        .child(format!("-{}", diff.deletions)),
+                                ),
+                        )
+                }));
+
+            return div()
+                .flex_1()
+                .min_h_0()
+                .flex()
+                .flex_col()
+                .child(top_bar)
+                .child(pr_meta)
+                .child(file_list)
+                .into_any_element();
+        }
+
+        let top_bar = div()
+            .px_3()
+            .py_2()
+            .flex()
+            .items_center()
+            .justify_between()
+            .border_b_1()
+            .border_color(color(p.border_subtle))
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(color(p.text_muted))
+                    .child(format!("{} open", self.pr_list.len())),
+            )
+            .child(
+                div()
+                    .id("prs-refresh-btn")
+                    .px_2()
+                    .py(px(2.))
+                    .rounded_sm()
+                    .cursor_pointer()
+                    .bg(color(p.bg_elevated))
+                    .text_xs()
+                    .text_color(color(p.text_primary))
+                    .on_click(cx.listener(|view, _, window, cx| {
+                        view.refresh_prs(None, window, cx);
+                    }))
+                    .child(if self.pr_loading {
+                        "Loading..."
+                    } else {
+                        "Refresh"
+                    }),
+            );
+
+        let list = if let Some(err) = &self.pr_error {
+            div()
+                .p_3()
+                .text_xs()
+                .text_color(color(0xEF4444))
+                .child(err.clone())
+                .into_any_element()
+        } else if self.pr_list.is_empty() {
+            div()
+                .p_3()
+                .text_xs()
+                .text_color(color(p.text_muted))
+                .child(if self.pr_loading {
+                    "Fetching Pull Requests..."
+                } else {
+                    "No open Pull Requests found."
+                })
+                .into_any_element()
+        } else {
+            div()
+                .id("pr-list-scroll")
+                .flex_1()
+                .overflow_y_scroll()
+                .py_1()
+                .children(self.pr_list.iter().enumerate().map(|(idx, pr)| {
+                    let num = pr.number;
+                    div()
+                        .id(("pr-item", idx))
+                        .w_full()
+                        .px_3()
+                        .py(px(6.))
+                        .border_b_1()
+                        .border_color(color(p.border_subtle))
+                        .cursor_pointer()
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .on_click(cx.listener(move |view, _, window, cx| {
+                            view.load_pr_detail(num, window, cx);
+                        }))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .gap_2()
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .truncate()
+                                        .text_xs()
+                                        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                                        .text_color(color(p.text_primary))
+                                        .child(format!("#{num} {}", pr.title)),
+                                )
+                                .when(pr.unresolved_threads > 0, |el| {
+                                    el.child(
+                                        div()
+                                            .px_1()
+                                            .rounded_sm()
+                                            .bg(color(p.accent_brand))
+                                            .text_xs()
+                                            .text_color(color(p.bg_canvas))
+                                            .child(format!("{}", pr.unresolved_threads)),
+                                    )
+                                }),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(color(p.text_muted))
+                                .child(format!(
+                                    "@{} · {} → {}",
+                                    pr.author, pr.head_ref, pr.base_ref
+                                )),
+                        )
+                }))
+                .into_any_element()
+        };
+
+        div()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .child(top_bar)
+            .child(list)
+            .into_any_element()
+    }
+
+    fn render_pr_diff_viewer(&self, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
+        let p = self.palette;
+        let Some(detail) = &self.selected_pr else {
+            return div()
+                .flex_1()
+                .min_h_0()
+                .w_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_sm()
+                .text_color(color(p.text_muted))
+                .child("Select a Pull Request from the sidebar to review its diff and threads.")
+                .into_any_element();
+        };
+
+        let selected = self
+            .selected_pr_file
+            .as_ref()
+            .and_then(|path| detail.files.iter().find(|d| &d.path == path));
+
+        let Some(diff) = selected else {
+            return div()
+                .flex_1()
+                .min_h_0()
+                .w_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_sm()
+                .text_color(color(p.text_muted))
+                .child("Select a changed file in the Pull Request sidebar.")
+                .into_any_element();
+        };
+
+        let is_split = self.diff_mode == DiffMode::Split;
+        let header = div()
+            .h(px(34.))
+            .w_full()
+            .px_4()
+            .flex()
+            .items_center()
+            .justify_between()
+            .bg(color(p.bg_surface))
+            .border_b_1()
+            .border_color(color(p.border_subtle))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .text_xs()
+                    .child(
+                        div()
+                            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                            .text_color(color(p.text_primary))
+                            .child(diff.path.to_string_lossy().to_string()),
+                    )
+                    .child(
+                        div()
+                            .text_color(color(0x22C55E))
+                            .child(format!("+{}", diff.additions)),
+                    )
+                    .child(
+                        div()
+                            .text_color(color(0xEF4444))
+                            .child(format!("-{}", diff.deletions)),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        div()
+                            .id("pr-diff-mode-inline")
+                            .px_2()
+                            .py(px(2.))
+                            .rounded_sm()
+                            .cursor_pointer()
+                            .text_xs()
+                            .bg(if !is_split {
+                                color(p.accent_brand)
+                            } else {
+                                color(p.bg_elevated)
+                            })
+                            .text_color(if !is_split {
+                                color(p.bg_canvas)
+                            } else {
+                                color(p.text_muted)
+                            })
+                            .on_click(cx.listener(|view, _, _, cx| {
+                                view.diff_mode = DiffMode::Inline;
+                                cx.notify();
+                            }))
+                            .child("Inline"),
+                    )
+                    .child(
+                        div()
+                            .id("pr-diff-mode-split")
+                            .px_2()
+                            .py(px(2.))
+                            .rounded_sm()
+                            .cursor_pointer()
+                            .text_xs()
+                            .bg(if is_split {
+                                color(p.accent_brand)
+                            } else {
+                                color(p.bg_elevated)
+                            })
+                            .text_color(if is_split {
+                                color(p.bg_canvas)
+                            } else {
+                                color(p.text_muted)
+                            })
+                            .on_click(cx.listener(|view, _, _, cx| {
+                                view.diff_mode = DiffMode::Split;
+                                cx.notify();
+                            }))
+                            .child("Split"),
+                    ),
+            );
+
+        let body = if diff.is_binary {
+            div()
+                .flex_1()
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_sm()
+                .text_color(color(p.text_muted))
+                .child("Binary file — diff preview not supported.")
+                .into_any_element()
+        } else {
+            let file_threads: Vec<PrReviewThread> = detail
+                .threads
+                .iter()
+                .filter(|t| t.path == diff.path)
+                .cloned()
+                .collect();
+
+            div()
+                .id("pr-diff-scroll-area")
+                .flex_1()
+                .overflow_y_scroll()
+                .font_family(SharedString::from(self.settings.font_family.clone()))
+                .text_size(px(f32::from(self.settings.font_size)))
+                .children(diff.hunks.iter().enumerate().map(|(h_idx, hunk)| {
+                    self.render_pr_hunk(
+                        detail.summary.number,
+                        &detail.summary.node_id,
+                        &diff.path,
+                        h_idx,
+                        hunk,
+                        &file_threads,
+                        cx,
+                    )
+                }))
+                .into_any_element()
+        };
+
+        div()
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .w_full()
+            .overflow_hidden()
+            .flex()
+            .flex_col()
+            .bg(color(p.bg_canvas))
+            .child(header)
+            .child(body)
+            .into_any_element()
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn render_pr_hunk(
+        &self,
+        pr_number: u64,
+        pr_node_id: &str,
+        file_path: &Path,
+        h_idx: usize,
+        hunk: &DiffHunk,
+        file_threads: &[PrReviewThread],
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::AnyElement {
+        let p = self.palette;
+        let mut container = div().w_full().flex().flex_col().mb_3().child(
+            div()
+                .w_full()
+                .px_3()
+                .py(px(4.))
+                .bg(color(p.bg_surface))
+                .border_y_1()
+                .border_color(color(p.border_subtle))
+                .text_xs()
+                .text_color(color(p.text_muted))
+                .child(hunk.header.clone()),
+        );
+
+        let lines: Vec<Option<DiffLine>> = if self.diff_mode == DiffMode::Inline {
+            hunk.lines.iter().cloned().map(Some).collect()
+        } else {
+            build_split_rows(hunk)
+                .into_iter()
+                .map(|r| r.right.or(r.left))
+                .collect()
+        };
+
+        for (l_idx, maybe_line) in lines.into_iter().enumerate() {
+            let Some(line) = maybe_line else { continue };
+            let target_line = line.new_lineno.or(line.old_lineno).unwrap_or(0);
+            let bg = match line.kind {
+                DiffLineKind::Addition => Some(rgba_color(p.diff_add_bg)),
+                DiffLineKind::Deletion => Some(rgba_color(p.diff_del_bg)),
+                DiffLineKind::Context => None,
+            };
+            let prefix = match line.kind {
+                DiffLineKind::Addition => "+",
+                DiffLineKind::Deletion => "-",
+                DiffLineKind::Context => " ",
+            };
+            let path_clone = file_path.to_path_buf();
+            let hunk_ctx = extract_hunk_context(hunk, target_line, target_line);
+
+            let row = div()
+                .w_full()
+                .min_h(px(20.))
+                .px_2()
+                .flex()
+                .items_center()
+                .gap_2()
+                .when_some(bg, |el, c| el.bg(c))
+                .child(
+                    div()
+                        .id(("pr-add-comment", h_idx * 10_000 + l_idx))
+                        .w(px(16.))
+                        .h(px(16.))
+                        .rounded_sm()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .cursor_pointer()
+                        .text_xs()
+                        .text_color(color(p.accent_brand))
+                        .when(line.new_lineno.is_some() && target_line > 0, |el| {
+                            el.on_click(cx.listener(move |view, _, window, cx| {
+                                view.pr_new_comment = Some(CommentDraft {
+                                    file_path: path_clone.clone(),
+                                    start_line: target_line,
+                                    end_line: target_line,
+                                    hunk_context: hunk_ctx.clone(),
+                                    editing_id: None,
+                                });
+                                view.pr_input
+                                    .update(cx, |s, cx| s.set_value("", window, cx));
+                                view.pr_input.update(cx, |s, cx| s.focus(window, cx));
+                                cx.notify();
+                            }))
+                            .child("+")
+                        }),
+                )
+                .child(
+                    div()
+                        .w(px(36.))
+                        .text_xs()
+                        .text_color(color(p.text_muted))
+                        .child(
+                            line.new_lineno
+                                .or(line.old_lineno)
+                                .map_or_else(String::new, |n| n.to_string()),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .overflow_hidden()
+                        .text_color(color(p.text_primary))
+                        .child(format!("{prefix}{}", line.content)),
+                );
+
+            container = container.child(row);
+
+            for thread in file_threads.iter().filter(|t| t.line == target_line) {
+                container = container.child(self.render_pr_inline_thread(pr_number, thread, cx));
+            }
+
+            if let Some(draft) = &self.pr_new_comment
+                && draft.file_path == file_path
+                && draft.end_line == target_line
+            {
+                let node_id = pr_node_id.to_owned();
+                let draft_path = draft.file_path.clone();
+                let draft_line = draft.end_line;
+                container = container.child(
+                    div()
+                        .mx_4()
+                        .my_2()
+                        .p_3()
+                        .rounded_md()
+                        .bg(color(p.bg_surface))
+                        .border_1()
+                        .border_color(color(p.accent_brand))
+                        .flex()
+                        .flex_col()
+                        .gap_2()
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(color(p.text_muted))
+                                .child(format!("New PR review comment on line {draft_line}")),
+                        )
+                        .child(Textarea::new(&self.pr_input))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .child(
+                                    div()
+                                        .id("pr-new-submit")
+                                        .px_3()
+                                        .py(px(4.))
+                                        .rounded_sm()
+                                        .cursor_pointer()
+                                        .bg(color(p.accent_brand))
+                                        .text_xs()
+                                        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                                        .text_color(color(p.bg_canvas))
+                                        .on_click(cx.listener(move |view, _, window, cx| {
+                                            view.submit_new_pr_thread(
+                                                node_id.clone(),
+                                                pr_number,
+                                                draft_path.clone(),
+                                                draft_line,
+                                                window,
+                                                cx,
+                                            );
+                                        }))
+                                        .child("Post Comment"),
+                                )
+                                .child(
+                                    div()
+                                        .id("pr-new-cancel")
+                                        .px_2()
+                                        .py(px(4.))
+                                        .rounded_sm()
+                                        .cursor_pointer()
+                                        .text_xs()
+                                        .text_color(color(p.text_muted))
+                                        .on_click(cx.listener(|view, _, _, cx| {
+                                            view.pr_new_comment = None;
+                                            cx.notify();
+                                        }))
+                                        .child("Cancel"),
+                                ),
+                        ),
+                );
+            }
+        }
+
+        container.into_any_element()
+    }
+
+    fn render_pr_inline_thread(
+        &self,
+        pr_number: u64,
+        thread: &PrReviewThread,
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::AnyElement {
+        let p = self.palette;
+        let is_replying = self
+            .replying_thread_id
+            .as_ref()
+            .is_some_and(|id| id == &thread.id);
+        let thread_id_reply = thread.id.clone();
+        let thread_id_resolve = thread.id.clone();
+        let next_resolved = !thread.is_resolved;
+        let thread_copy = thread.clone();
+
+        div()
+            .mx_4()
+            .my_2()
+            .p_3()
+            .rounded_md()
+            .bg(color(p.bg_surface))
+            .border_1()
+            .border_color(color(p.border_subtle))
+            .border_l_4()
+            .border_color(if thread.is_resolved {
+                color(p.border_subtle)
+            } else {
+                color(p.accent_brand)
+            })
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .text_xs()
+                    .child(
+                        div()
+                            .text_color(if thread.is_resolved {
+                                color(p.text_muted)
+                            } else {
+                                color(p.accent_brand)
+                            })
+                            .child(if thread.is_resolved {
+                                "Resolved"
+                            } else {
+                                "Unresolved"
+                            }),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .id(("pr-thread-reply", thread.id.len()))
+                                    .px_2()
+                                    .py(px(2.))
+                                    .rounded_sm()
+                                    .cursor_pointer()
+                                    .bg(color(p.bg_elevated))
+                                    .text_color(color(p.text_primary))
+                                    .on_click(cx.listener(move |view, _, window, cx| {
+                                        view.replying_thread_id = Some(thread_id_reply.clone());
+                                        view.pr_input
+                                            .update(cx, |s, cx| s.set_value("", window, cx));
+                                        view.pr_input.update(cx, |s, cx| s.focus(window, cx));
+                                        cx.notify();
+                                    }))
+                                    .child("Reply"),
+                            )
+                            .child(
+                                div()
+                                    .id(("pr-thread-resolve", thread.line as usize))
+                                    .px_2()
+                                    .py(px(2.))
+                                    .rounded_sm()
+                                    .cursor_pointer()
+                                    .bg(color(p.bg_elevated))
+                                    .text_color(color(p.text_muted))
+                                    .on_click(cx.listener(move |view, _, window, cx| {
+                                        view.toggle_pr_thread_resolved(
+                                            thread_id_resolve.clone(),
+                                            next_resolved,
+                                            pr_number,
+                                            window,
+                                            cx,
+                                        );
+                                    }))
+                                    .child(if thread.is_resolved {
+                                        "Unresolve"
+                                    } else {
+                                        "Resolve"
+                                    }),
+                            )
+                            .child(
+                                div()
+                                    .id(("pr-thread-copy", thread.start_line as usize))
+                                    .px_2()
+                                    .py(px(2.))
+                                    .rounded_sm()
+                                    .cursor_pointer()
+                                    .bg(color(p.accent_brand))
+                                    .text_color(color(p.bg_canvas))
+                                    .on_click(cx.listener(move |view, _, _, cx| {
+                                        view.copy_pr_threads_for_agent(&[&thread_copy], cx);
+                                    }))
+                                    .child("Copy for Agent"),
+                            ),
+                    ),
+            )
+            .children(thread.comments.iter().map(|c| {
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .pt_1()
+                    .border_t_1()
+                    .border_color(color(p.border_subtle))
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                            .text_color(color(p.text_primary))
+                            .child(format!("@{}", c.author)),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(color(p.text_primary))
+                            .child(c.body.clone()),
+                    )
+            }))
+            .when(is_replying, |el| {
+                let tid = thread.id.clone();
+                el.child(
+                    div()
+                        .pt_2()
+                        .flex()
+                        .flex_col()
+                        .gap_2()
+                        .child(Textarea::new(&self.pr_input))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .child(
+                                    div()
+                                        .id("pr-reply-send")
+                                        .px_3()
+                                        .py(px(4.))
+                                        .rounded_sm()
+                                        .cursor_pointer()
+                                        .bg(color(p.accent_brand))
+                                        .text_xs()
+                                        .text_color(color(p.bg_canvas))
+                                        .on_click(cx.listener(move |view, _, window, cx| {
+                                            view.submit_pr_reply(
+                                                tid.clone(),
+                                                pr_number,
+                                                window,
+                                                cx,
+                                            );
+                                        }))
+                                        .child("Send Reply"),
+                                )
+                                .child(
+                                    div()
+                                        .id("pr-reply-cancel")
+                                        .px_2()
+                                        .py(px(4.))
+                                        .rounded_sm()
+                                        .cursor_pointer()
+                                        .text_xs()
+                                        .text_color(color(p.text_muted))
+                                        .on_click(cx.listener(|view, _, _, cx| {
+                                            view.replying_thread_id = None;
+                                            cx.notify();
+                                        }))
+                                        .child("Cancel"),
+                                ),
+                        ),
                 )
             })
             .into_any_element()

@@ -5549,7 +5549,7 @@ dependencies = [
 
 [[package]]
 name = "quark"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -5558,7 +5558,7 @@ dependencies = [
 
 [[package]]
 name = "quark-core"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "grep-matcher",
  "grep-regex",
@@ -5576,7 +5576,7 @@ dependencies = [
 
 [[package]]
 name = "quark-git"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "git2",
  "serde",
@@ -5586,11 +5586,17 @@ dependencies = [
 
 [[package]]
 name = "quark-github"
-version = "0.4.1"
+version = "0.5.0"
+dependencies = [
+ "quark-git",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+]
 
 [[package]]
 name = "quark-terminal"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "alacritty_terminal",
  "thiserror 2.0.21",
@@ -5598,12 +5604,13 @@ dependencies = [
 
 [[package]]
 name = "quark-ui"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "anyhow",
  "gpui-kit",
  "quark-core",
  "quark-git",
+ "quark-github",
  "quark-terminal",
  "serde_json",
  "tempfile",
