@@ -5,6 +5,12 @@ All notable changes to **Quark IDE** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.1] - 2026-12-09
+
+### Changed
+- Updated `ROADMAP.md`, `AGENTS.md`, and internal PRD v2 to align with Quark's positioning as a **Native Code Review Surface** and a 1-feature-per-milestone schedule (`v0.6.0` Rebrand → `v1.0.0` Packaging & Landing Page).
+- Added `paths-ignore` (`**/*.md`, `LICENSE`, `.gitignore`, `assets/**`) to `.github/workflows/ci.yml` and `.github/workflows/security.yml` to skip CI on documentation/asset-only changes.
+
 ## [0.5.0] - 2026-12-09
 
 ### Added
