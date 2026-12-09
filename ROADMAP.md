@@ -52,7 +52,7 @@ Quark follows **SemVer** strictly, releasing each milestone incrementally (`v0.1
 - [x] Open and review any GitHub PR or repository by URL without cloning locally (diff, inline threads, reply, resolve, `"Copy for Agent"`)
 
 ### `v0.8.0` — Milestone 7: PR Threads Visible While Editing
-- [ ] Display active PR review threads for the open file alongside the editor with jump-to-line, reply, resolve, and `"Copy for Agent"`
+- [x] Display active PR review threads for the open file alongside the editor with jump-to-line, reply, resolve, and `"Copy for Agent"`
 
 ### `v0.9.0` — Milestone 8: Review Triage (`Viewed`, Humans vs. Bots & Native Markdown)
 - [ ] Per-file `"Viewed"` progress tracking (`3/8 reviewed`)
@@ -72,6 +72,7 @@ Quark follows **SemVer** strictly, releasing each milestone incrementally (`v0.1
 - [ ] Richer Tree-sitter syntax highlighting & theme token coverage for TOML, Dockerfile, YAML, JSON, PHP, and more
 - [ ] Enriched status bar (cursor line/col, encoding, indentation, branch/PR status)
 - [ ] Top-bar Git branch / worktree switcher (Zed-style)
+- [ ] Optional inline PR comment cards directly between lines of the Tree-sitter editor (via `gpui-base` `SpacerProvider`)
 
 ### `v0.13.0` — Milestone 12: Welcome Window & Recent Workspaces
 - [ ] Native Welcome / Launcher window when opening `Quark.app` without CLI arguments
