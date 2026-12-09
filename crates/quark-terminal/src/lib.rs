@@ -66,9 +66,11 @@ pub enum TerminalColor {
 pub struct TerminalSpan {
     pub text: String,
     pub fg: TerminalColor,
+    pub bg: TerminalColor,
     pub bold: bool,
     pub dim: bool,
     pub inverse: bool,
+    pub is_cursor: bool,
 }
 
 /// A single rendered row of the terminal viewport.
@@ -143,12 +145,19 @@ pub struct TerminalSession {
 impl TerminalSession {
     /// Spawns a new PTY shell session with the given configuration.
     pub fn spawn(config: TerminalConfig) -> Result<Self, TerminalError> {
+        let is_default_shell = config.shell.is_none();
         let shell_program = config.shell.unwrap_or_else(default_shell);
         let shell_name = std::path::Path::new(&shell_program)
             .file_name()
             .and_then(|n| n.to_str())
             .unwrap_or("sh")
             .to_owned();
+        let shell_args =
+            if is_default_shell && matches!(shell_name.as_str(), "zsh" | "bash" | "fish") {
+                vec!["-l".to_owned()]
+            } else {
+                Vec::new()
+            };
 
         let cols = config.cols.max(20);
         let rows = config.rows.max(4);
@@ -175,7 +184,7 @@ impl TerminalSession {
         env.insert("COLORTERM".to_owned(), "truecolor".to_owned());
 
         let tty_options = TtyOptions {
-            shell: Some(Shell::new(shell_program, Vec::new())),
+            shell: Some(Shell::new(shell_program, shell_args)),
             working_directory: Some(config.working_dir),
             env,
             ..TtyOptions::default()
@@ -260,10 +269,20 @@ impl TerminalSession {
 
     /// Captures a snapshot of the visible terminal rows and cursor position.
     pub fn snapshot(&self) -> TerminalSnapshot {
+        #[derive(Clone, Copy, PartialEq, Eq)]
+        struct CellStyle {
+            fg: TerminalColor,
+            bg: TerminalColor,
+            bold: bool,
+            dim: bool,
+            inverse: bool,
+            is_cursor: bool,
+        }
+
         let rows = usize::from(self.rows);
         let cols = usize::from(self.cols);
-        type CellTuple = (char, TerminalColor, bool, bool, bool);
-        let mut lines: Vec<Vec<CellTuple>> = vec![Vec::new(); rows];
+        let exited = self.is_exited();
+        let mut lines: Vec<Vec<(char, CellStyle)>> = vec![Vec::new(); rows];
 
         let term = self.term.lock();
         let content = term.renderable_content();
@@ -286,39 +305,53 @@ impl TerminalSession {
                 continue;
             }
             let ch = if cell.c == '\0' { ' ' } else { cell.c };
-            let fg = map_color(cell.fg);
-            let bold = cell.flags.contains(Flags::BOLD);
-            let dim = cell.flags.contains(Flags::DIM);
-            let inverse = cell.flags.contains(Flags::INVERSE);
-            lines[row].push((ch, fg, bold, dim, inverse));
+            let style = CellStyle {
+                fg: map_color(cell.fg),
+                bg: map_color(cell.bg),
+                bold: cell.flags.contains(Flags::BOLD),
+                dim: cell.flags.contains(Flags::DIM),
+                inverse: cell.flags.contains(Flags::INVERSE),
+                is_cursor: !exited && row == cursor_line && indexed.point.column.0 == cursor_col,
+            };
+            lines[row].push((ch, style));
         }
 
         let rendered_lines = lines
             .into_iter()
             .map(|mut cells| {
-                while cells.last().is_some_and(|(ch, fg, bold, dim, inv)| {
-                    *ch == ' ' && *fg == TerminalColor::Default && !*bold && !*dim && !*inv
+                while cells.last().is_some_and(|(ch, s)| {
+                    *ch == ' '
+                        && s.fg == TerminalColor::Default
+                        && s.bg == TerminalColor::Default
+                        && !s.bold
+                        && !s.dim
+                        && !s.inverse
+                        && !s.is_cursor
                 }) {
                     cells.pop();
                 }
 
                 let mut spans: Vec<TerminalSpan> = Vec::new();
-                for (ch, fg, bold, dim, inverse) in cells {
+                for (ch, s) in cells {
                     if let Some(last) = spans.last_mut()
-                        && last.fg == fg
-                        && last.bold == bold
-                        && last.dim == dim
-                        && last.inverse == inverse
+                        && last.fg == s.fg
+                        && last.bg == s.bg
+                        && last.bold == s.bold
+                        && last.dim == s.dim
+                        && last.inverse == s.inverse
+                        && last.is_cursor == s.is_cursor
                     {
                         last.text.push(ch);
                         continue;
                     }
                     spans.push(TerminalSpan {
                         text: ch.to_string(),
-                        fg,
-                        bold,
-                        dim,
-                        inverse,
+                        fg: s.fg,
+                        bg: s.bg,
+                        bold: s.bold,
+                        dim: s.dim,
+                        inverse: s.inverse,
+                        is_cursor: s.is_cursor,
                     });
                 }
                 TerminalLine { spans }
@@ -331,7 +364,7 @@ impl TerminalSession {
             cursor_col: cursor_col.min(cols.saturating_sub(1)),
             cols,
             rows,
-            exited: self.is_exited(),
+            exited,
         }
     }
 }
@@ -378,7 +411,18 @@ fn map_color(color: Color) -> TerminalColor {
         },
         Color::Spec(rgb) => TerminalColor::Rgb(rgb.r, rgb.g, rgb.b),
         Color::Indexed(idx) if idx < 16 => TerminalColor::Named(idx),
-        Color::Indexed(_) => TerminalColor::Default,
+        Color::Indexed(idx) if idx < 232 => {
+            let v = idx - 16;
+            let r = v / 36;
+            let g = (v % 36) / 6;
+            let b = v % 6;
+            let level = |c: u8| if c == 0 { 0 } else { 55 + c * 40 };
+            TerminalColor::Rgb(level(r), level(g), level(b))
+        }
+        Color::Indexed(idx) => {
+            let gray = 8 + (idx - 232) * 10;
+            TerminalColor::Rgb(gray, gray, gray)
+        }
     }
 }
 
@@ -391,6 +435,18 @@ mod tests {
     #[test]
     fn crate_name_is_set() {
         assert_eq!(CRATE_NAME, "quark-terminal");
+    }
+
+    #[test]
+    fn maps_xterm_256_indexed_colors() {
+        assert_eq!(
+            map_color(Color::Indexed(242)),
+            TerminalColor::Rgb(108, 108, 108)
+        );
+        assert_eq!(
+            map_color(Color::Indexed(196)),
+            TerminalColor::Rgb(255, 0, 0)
+        );
     }
 
     #[test]

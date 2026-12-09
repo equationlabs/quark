@@ -87,6 +87,8 @@ pub fn run(config: LaunchConfig) {
                 KeyBinding::new("cmd-shift-f", OpenProjectSearch, None),
                 KeyBinding::new("ctrl-shift-f", OpenProjectSearch, None),
                 KeyBinding::new("ctrl-`", ToggleTerminal, None),
+                KeyBinding::new("cmd-j", ToggleTerminal, None),
+                KeyBinding::new("ctrl-j", ToggleTerminal, None),
                 KeyBinding::new("escape", DismissOverlay, None),
             ]);
 

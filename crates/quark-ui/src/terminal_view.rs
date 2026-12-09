@@ -54,6 +54,34 @@ pub fn keystroke_to_pty_bytes(ks: &Keystroke) -> Option<Vec<u8>> {
     }
 }
 
+/// Resolves foreground and optional background hex colors for a [`quark_terminal::TerminalSpan`].
+pub fn resolve_terminal_colors(
+    span: &quark_terminal::TerminalSpan,
+    palette: &QuarkPalette,
+    show_cursor: bool,
+) -> (u32, Option<u32>) {
+    if span.is_cursor && show_cursor {
+        return (palette.bg_canvas, Some(palette.accent_brand));
+    }
+
+    let fg = if span.dim && span.fg == TerminalColor::Default {
+        palette.text_muted
+    } else {
+        resolve_terminal_fg(span.fg, palette)
+    };
+    let bg = if span.bg == TerminalColor::Default {
+        None
+    } else {
+        Some(resolve_terminal_fg(span.bg, palette))
+    };
+
+    if span.inverse {
+        (bg.unwrap_or(palette.bg_canvas), Some(fg))
+    } else {
+        (fg, bg)
+    }
+}
+
 /// Resolves a [`TerminalColor`] into a hex RGB color suitable for the active [`QuarkPalette`].
 pub fn resolve_terminal_fg(color: TerminalColor, palette: &QuarkPalette) -> u32 {
     match color {

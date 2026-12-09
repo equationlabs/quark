@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
@@ -31,7 +31,7 @@ use quark_terminal::{TerminalConfig, TerminalSession};
 use crate::assets::{FileIcon, resolve_file_icon};
 use crate::diff_view::{DiffMode, build_split_rows, extract_hunk_context};
 use crate::language::{FileContent, detect_language, read_file_for_editor};
-use crate::terminal_view::{keystroke_to_pty_bytes, resolve_terminal_fg};
+use crate::terminal_view::{keystroke_to_pty_bytes, resolve_terminal_colors};
 use crate::theme::{QuarkPalette, color, rgba_color, sync_gpui_theme};
 use crate::{
     CloseActiveTab, DismissOverlay, LaunchConfig, OpenFuzzyFinder, OpenProjectSearch, OpenSettings,
@@ -81,7 +81,7 @@ pub struct WorkspaceView {
     modified_only: bool,
     repo_snapshot: Option<RepoSnapshot>,
     file_tree: FileTree,
-    collapsed_dirs: HashSet<PathBuf>,
+    expanded_dirs: HashSet<PathBuf>,
     diff_target: DiffTarget,
     base_branch: Option<String>,
     diff_mode: DiffMode,
@@ -106,6 +106,8 @@ pub struct WorkspaceView {
     terminal_session: Option<TerminalSession>,
     terminal_error: Option<String>,
     terminal_focus: FocusHandle,
+    terminal_cursor_visible: bool,
+    terminal_cursor_last_toggle: Instant,
     status_message: Option<String>,
     _workspace_watcher: Option<WorkspaceWatcher>,
     _settings_watcher: Option<SettingsWatcher>,
@@ -235,7 +237,7 @@ impl WorkspaceView {
             modified_only: persisted.modified_only_filter,
             repo_snapshot,
             file_tree,
-            collapsed_dirs: HashSet::new(),
+            expanded_dirs: HashSet::new(),
             diff_target,
             base_branch,
             diff_mode: DiffMode::Inline,
@@ -260,6 +262,8 @@ impl WorkspaceView {
             terminal_session: None,
             terminal_error: None,
             terminal_focus,
+            terminal_cursor_visible: true,
+            terminal_cursor_last_toggle: Instant::now(),
             status_message: None,
             _workspace_watcher: workspace_watcher,
             _settings_watcher: settings_watcher,
@@ -305,6 +309,13 @@ impl WorkspaceView {
             .as_ref()
             .is_some_and(TerminalSession::take_dirty)
         {
+            cx.notify();
+        }
+        if self.terminal_visible
+            && self.terminal_cursor_last_toggle.elapsed() >= Duration::from_millis(530)
+        {
+            self.terminal_cursor_visible = !self.terminal_cursor_visible;
+            self.terminal_cursor_last_toggle = Instant::now();
             cx.notify();
         }
 
@@ -847,6 +858,7 @@ impl WorkspaceView {
         } else {
             div()
                 .flex_1()
+                .min_h_0()
                 .size_full()
                 .font_family(SharedString::from(self.settings.font_family.clone()))
                 .text_size(px(f32::from(self.settings.font_size)))
@@ -861,8 +873,9 @@ impl WorkspaceView {
         div()
             .flex_1()
             .min_w_0()
+            .min_h_0()
+            .w_full()
             .overflow_hidden()
-            .h_full()
             .flex()
             .flex_col()
             .bg(color(p.bg_canvas))
@@ -935,11 +948,11 @@ impl WorkspaceView {
                         .nodes
                         .iter()
                         .filter(|node| {
-                            !node
-                                .path
+                            node.path
                                 .ancestors()
                                 .skip(1)
-                                .any(|anc| self.collapsed_dirs.contains(anc))
+                                .filter(|anc| !anc.as_os_str().is_empty())
+                                .all(|anc| self.expanded_dirs.contains(anc))
                         })
                         .cloned()
                         .collect()
@@ -959,7 +972,7 @@ impl WorkspaceView {
                             .and_then(|i| self.tabs.get(i))
                             .is_some_and(|t| t.abs_path == abs_path);
                         let badge = node.git_status.map(|s| (s.badge(), status_color(p, s)));
-                        let is_collapsed = node.is_dir && self.collapsed_dirs.contains(&node.path);
+                        let is_collapsed = node.is_dir && !self.expanded_dirs.contains(&node.path);
                         let icon =
                             resolve_file_icon(&node.name, &node.path, node.is_dir, is_collapsed);
                         let icon_el = match icon {
@@ -997,8 +1010,8 @@ impl WorkspaceView {
                             })
                             .on_click(cx.listener(move |view, _, window, cx| {
                                 if node.is_dir {
-                                    if !view.collapsed_dirs.remove(&rel_path) {
-                                        view.collapsed_dirs.insert(rel_path.clone());
+                                    if !view.expanded_dirs.remove(&rel_path) {
+                                        view.expanded_dirs.insert(rel_path.clone());
                                     }
                                     cx.notify();
                                 } else {
@@ -1108,19 +1121,78 @@ impl WorkspaceView {
             ))
             .child(
                 div()
-                    .id("rail-settings")
-                    .w(px(34.))
-                    .h(px(32.))
-                    .rounded_sm()
                     .flex()
+                    .flex_col()
                     .items_center()
-                    .justify_center()
-                    .cursor_pointer()
-                    .text_color(color(p.text_muted))
-                    .on_click(cx.listener(|view, _, window, cx| {
-                        view.on_open_settings(&OpenSettings, window, cx);
-                    }))
-                    .child(Icon::new(IconName::Settings).size(px(18.))),
+                    .gap_2()
+                    .child(
+                        div()
+                            .id("rail-search")
+                            .w(px(34.))
+                            .h(px(32.))
+                            .rounded_sm()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .cursor_pointer()
+                            .bg(if self.active_overlay == Some(OverlayKind::ProjectSearch) {
+                                color(p.bg_elevated)
+                            } else {
+                                color(p.bg_surface)
+                            })
+                            .text_color(
+                                if self.active_overlay == Some(OverlayKind::ProjectSearch) {
+                                    color(p.accent_brand)
+                                } else {
+                                    color(p.text_muted)
+                                },
+                            )
+                            .on_click(cx.listener(|view, _, window, cx| {
+                                view.on_open_project_search(&OpenProjectSearch, window, cx);
+                            }))
+                            .child(Icon::new(IconName::Search).size(px(18.))),
+                    )
+                    .child(
+                        div()
+                            .id("rail-terminal")
+                            .w(px(34.))
+                            .h(px(32.))
+                            .rounded_sm()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .cursor_pointer()
+                            .bg(if self.terminal_visible {
+                                color(p.bg_elevated)
+                            } else {
+                                color(p.bg_surface)
+                            })
+                            .text_color(if self.terminal_visible {
+                                color(p.accent_brand)
+                            } else {
+                                color(p.text_muted)
+                            })
+                            .on_click(cx.listener(|view, _, window, cx| {
+                                view.toggle_terminal(window, cx);
+                            }))
+                            .child(Icon::new(IconName::SquareTerminal).size(px(18.))),
+                    )
+                    .child(
+                        div()
+                            .id("rail-settings")
+                            .w(px(34.))
+                            .h(px(32.))
+                            .rounded_sm()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .cursor_pointer()
+                            .text_color(color(p.text_muted))
+                            .on_click(cx.listener(|view, _, window, cx| {
+                                view.on_open_settings(&OpenSettings, window, cx);
+                            }))
+                            .child(Icon::new(IconName::Settings).size(px(18.))),
+                    ),
             )
     }
 
@@ -1162,6 +1234,11 @@ impl WorkspaceView {
                             .px_2()
                             .py(px(1.))
                             .rounded_sm()
+                            .border_1()
+                            .border_color(color(p.border_subtle))
+                            .flex()
+                            .items_center()
+                            .gap_1()
                             .cursor_pointer()
                             .bg(if self.terminal_visible {
                                 color(p.bg_elevated)
@@ -1176,7 +1253,8 @@ impl WorkspaceView {
                             .on_click(cx.listener(|view, _, window, cx| {
                                 view.toggle_terminal(window, cx);
                             }))
-                            .child("Terminal (Ctrl+`)"),
+                            .child(Icon::new(IconName::Terminal).size(px(12.)))
+                            .child("Terminal (Cmd+J)"),
                     ),
             )
             .child(format!("{active_lang} · UTF-8"))
@@ -1184,7 +1262,14 @@ impl WorkspaceView {
 }
 
 impl Render for WorkspaceView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.terminal_visible {
+            let (cols, rows) = self.compute_terminal_grid(window);
+            if let Some(session) = &mut self.terminal_session {
+                session.resize(cols, rows);
+            }
+        }
+
         let mut body = div().flex_1().w_full().flex().flex_row().overflow_hidden();
 
         let main_pane = if self.active_view == SidebarView::Changes {
@@ -1510,7 +1595,8 @@ impl WorkspaceView {
         let Some(diff) = selected else {
             return div()
                 .flex_1()
-                .h_full()
+                .min_h_0()
+                .w_full()
                 .flex()
                 .items_center()
                 .justify_center()
@@ -1683,8 +1769,9 @@ impl WorkspaceView {
         div()
             .flex_1()
             .min_w_0()
+            .min_h_0()
+            .w_full()
             .overflow_hidden()
-            .h_full()
             .flex()
             .flex_col()
             .bg(color(p.bg_canvas))
@@ -2211,11 +2298,38 @@ impl WorkspaceView {
         }
     }
 
+    fn compute_terminal_grid(&self, window: &Window) -> (u16, u16) {
+        let viewport_w: f32 = window.viewport_size().width.into();
+        let sidebar_w = if self.sidebar_visible { 260.0 } else { 0.0 };
+        let avail_w = (viewport_w - 44.0 - sidebar_w - 20.0).max(160.0);
+        let font_px = f32::from(self.settings.font_size.saturating_sub(1).max(11));
+        let font = gpui_kit::Font {
+            family: SharedString::from(self.settings.font_family.clone()),
+            ..Default::default()
+        };
+        let font_id = window.text_system().resolve_font(&font);
+        let measured: f32 = window
+            .text_system()
+            .layout_width(font_id, px(font_px), '0')
+            .into();
+        let char_w = if measured > 1.0 {
+            measured
+        } else {
+            font_px * 0.65
+        };
+        let cols = ((avail_w / char_w).floor() as i32 - 2).clamp(20, 300) as u16;
+        (cols, 13)
+    }
+
     fn toggle_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.terminal_visible = !self.terminal_visible;
         if self.terminal_visible {
             if self.terminal_session.is_none() {
-                match TerminalSession::spawn(TerminalConfig::new(self.repo_root.clone())) {
+                let (cols, rows) = self.compute_terminal_grid(window);
+                let mut config = TerminalConfig::new(self.repo_root.clone());
+                config.cols = cols;
+                config.rows = rows;
+                match TerminalSession::spawn(config) {
                     Ok(session) => {
                         self.terminal_session = Some(session);
                         self.terminal_error = None;
@@ -2225,6 +2339,8 @@ impl WorkspaceView {
                     }
                 }
             }
+            self.terminal_cursor_visible = true;
+            self.terminal_cursor_last_toggle = Instant::now();
             self.terminal_focus.focus(window, cx);
         }
         cx.notify();
@@ -2232,7 +2348,11 @@ impl WorkspaceView {
 
     fn restart_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.terminal_session = None;
-        match TerminalSession::spawn(TerminalConfig::new(self.repo_root.clone())) {
+        let (cols, rows) = self.compute_terminal_grid(window);
+        let mut config = TerminalConfig::new(self.repo_root.clone());
+        config.cols = cols;
+        config.rows = rows;
+        match TerminalSession::spawn(config) {
             Ok(session) => {
                 self.terminal_session = Some(session);
                 self.terminal_error = None;
@@ -2367,8 +2487,7 @@ impl WorkspaceView {
                     self.settings.font_size.saturating_sub(1).max(11),
                 )));
 
-            for (row_idx, line) in snap.lines.iter().enumerate() {
-                let is_cursor_row = row_idx == snap.cursor_line && !snap.exited;
+            for line in &snap.lines {
                 let mut row_div = div()
                     .w_full()
                     .min_h(px(16.))
@@ -2377,28 +2496,19 @@ impl WorkspaceView {
                     .items_center();
 
                 if line.spans.is_empty() {
-                    row_div = row_div.child(if is_cursor_row {
-                        div()
-                            .w(px(7.))
-                            .h(px(14.))
-                            .bg(color(p.accent_brand))
-                            .into_any_element()
-                    } else {
-                        div().child(" ").into_any_element()
-                    });
+                    row_div = row_div.child(div().child(" "));
                 } else {
                     for span in &line.spans {
-                        let fg_hex = resolve_terminal_fg(span.fg, &p);
-                        row_div =
-                            row_div.child(div().text_color(color(fg_hex)).child(span.text.clone()));
-                    }
-                    if is_cursor_row {
+                        let (fg_hex, bg_hex) =
+                            resolve_terminal_colors(span, &p, self.terminal_cursor_visible);
                         row_div = row_div.child(
                             div()
-                                .ml(px(1.))
-                                .w(px(7.))
-                                .h(px(14.))
-                                .bg(color(p.accent_brand)),
+                                .text_color(color(fg_hex))
+                                .when_some(bg_hex, |el, bg| el.bg(color(bg)))
+                                .when(span.bold, |el| {
+                                    el.font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                                })
+                                .child(span.text.clone()),
                         );
                     }
                 }
@@ -2428,9 +2538,14 @@ impl WorkspaceView {
             .border_color(color(p.border_subtle))
             .track_focus(&self.terminal_focus)
             .on_click(cx.listener(|view, _, window, cx| {
+                view.terminal_cursor_visible = true;
+                view.terminal_cursor_last_toggle = Instant::now();
                 view.terminal_focus.focus(window, cx);
+                cx.notify();
             }))
             .on_key_down(cx.listener(|view, event: &KeyDownEvent, _window, cx| {
+                view.terminal_cursor_visible = true;
+                view.terminal_cursor_last_toggle = Instant::now();
                 if event.keystroke.modifiers.platform && event.keystroke.key == "v" {
                     if let Some(item) = cx.read_from_clipboard()
                         && let Some(text) = item.text()
