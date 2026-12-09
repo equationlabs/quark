@@ -72,6 +72,7 @@ Quark follows **SemVer** strictly, releasing each milestone incrementally (`v0.1
 - [ ] Richer Tree-sitter syntax highlighting & theme token coverage for TOML, Dockerfile, YAML, JSON, PHP, and more
 - [ ] Enriched status bar (cursor line/col, encoding, indentation, branch/PR status)
 - [ ] Top-bar Git branch / worktree switcher (Zed-style)
+- [ ] Optional inline PR comment cards directly between lines of the Tree-sitter editor (via `gpui-base` `SpacerProvider`)
 
 ### `v0.13.0` — Milestone 12: Welcome Window & Recent Workspaces
 - [ ] Native Welcome / Launcher window when opening `Quark.app` without CLI arguments

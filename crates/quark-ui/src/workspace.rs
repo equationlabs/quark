@@ -121,6 +121,9 @@ pub struct WorkspaceView {
     pr_new_comment: Option<CommentDraft>,
     pr_input: Entity<TextareaState>,
     editor_pr_threads_visible: bool,
+    expanded_comment_files: HashSet<PathBuf>,
+    pr_diff_scroll: gpui_kit::ScrollHandle,
+    pending_pr_scroll_thread: Option<String>,
     status_message: Option<String>,
     _workspace_watcher: Option<WorkspaceWatcher>,
     _settings_watcher: Option<SettingsWatcher>,
@@ -328,6 +331,9 @@ impl WorkspaceView {
             pr_new_comment: None,
             pr_input,
             editor_pr_threads_visible: true,
+            expanded_comment_files: HashSet::new(),
+            pr_diff_scroll: gpui_kit::ScrollHandle::new(),
+            pending_pr_scroll_thread: None,
             status_message: None,
             _workspace_watcher: workspace_watcher,
             _settings_watcher: settings_watcher,
@@ -1179,14 +1185,74 @@ impl WorkspaceView {
                                     .child(icon_el)
                                     .child(div().truncate().child(label)),
                             )
-                            .when_some(badge, |el, (text, fg)| {
-                                el.child(
-                                    div()
-                                        .text_xs()
-                                        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                                        .text_color(color(fg))
-                                        .child(text),
-                                )
+                            .child({
+                                let file_threads: Vec<PrReviewThread> = if !node.is_dir {
+                                    self.selected_pr
+                                        .as_ref()
+                                        .map(|d| {
+                                            d.threads
+                                                .iter()
+                                                .filter(|t| t.path == node.path)
+                                                .cloned()
+                                                .collect()
+                                        })
+                                        .unwrap_or_default()
+                                } else {
+                                    Vec::new()
+                                };
+                                let bubble_total = file_threads.len();
+                                let bubble_unresolved =
+                                    file_threads.iter().filter(|t| !t.is_resolved).count();
+                                let bubble_bg = if bubble_unresolved > 0 {
+                                    0xEAB308
+                                } else {
+                                    0x22C55E
+                                };
+                                let bubble_label = if bubble_unresolved > 0 {
+                                    format!("{bubble_unresolved}")
+                                } else {
+                                    format!("✓{bubble_total}")
+                                };
+                                let bubble_path = node.path.clone();
+
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_1()
+                                    .flex_shrink_0()
+                                    .when(bubble_total > 0, |el| {
+                                        el.child(
+                                            div()
+                                                .id(("files-pr-bubble", idx))
+                                                .px_1()
+                                                .rounded_sm()
+                                                .cursor_pointer()
+                                                .bg(color(bubble_bg))
+                                                .text_xs()
+                                                .text_color(color(p.bg_canvas))
+                                                .on_click(cx.listener(move |view, _, _, cx| {
+                                                    if !view
+                                                        .expanded_comment_files
+                                                        .remove(&bubble_path)
+                                                    {
+                                                        view.expanded_comment_files
+                                                            .insert(bubble_path.clone());
+                                                    }
+                                                    cx.stop_propagation();
+                                                    cx.notify();
+                                                }))
+                                                .child(bubble_label),
+                                        )
+                                    })
+                                    .when_some(badge, |el, (text, fg)| {
+                                        el.child(
+                                            div()
+                                                .text_xs()
+                                                .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                                                .text_color(color(fg))
+                                                .child(text),
+                                        )
+                                    })
                             })
                     }))
                     .into_any_element()
@@ -1594,8 +1660,10 @@ impl WorkspaceView {
                     .child(
                         div()
                             .flex()
+                            .flex_wrap()
                             .items_center()
-                            .gap_2()
+                            .gap_1()
+                            .text_xs()
                             .overflow_hidden()
                             .child(
                                 div()
@@ -1613,8 +1681,10 @@ impl WorkspaceView {
                     .child(
                         div()
                             .flex()
+                            .flex_wrap()
                             .items_center()
-                            .gap_2()
+                            .gap_1()
+                            .text_xs()
                             .when(comment_count > 0, |el| {
                                 el.child(
                                     div()
@@ -2347,8 +2417,10 @@ impl WorkspaceView {
                     .child(
                         div()
                             .flex()
+                            .flex_wrap()
                             .items_center()
-                            .gap_2()
+                            .gap_1()
+                            .text_xs()
                             .child(
                                 div()
                                     .id("save-inline-comment")
@@ -3441,73 +3513,165 @@ impl WorkspaceView {
                         .is_some_and(|sel| sel == &diff.path);
                     let path = diff.path.clone();
                     let label = diff.path.to_string_lossy().to_string();
-                    let thread_count = detail
+                    let file_threads: Vec<PrReviewThread> = detail
                         .threads
                         .iter()
-                        .filter(|t| t.path == diff.path && !t.is_resolved)
-                        .count();
+                        .filter(|t| t.path == diff.path)
+                        .cloned()
+                        .collect();
+                    let thread_count = file_threads.len();
+                    let unresolved_file_count =
+                        file_threads.iter().filter(|t| !t.is_resolved).count();
+                    let bubble_bg = if unresolved_file_count > 0 {
+                        0xEAB308
+                    } else {
+                        0x22C55E
+                    };
+                    let bubble_label = if unresolved_file_count > 0 {
+                        format!("{unresolved_file_count}")
+                    } else {
+                        format!("✓{thread_count}")
+                    };
+                    let is_expanded = self.expanded_comment_files.contains(&diff.path);
+                    let bubble_path = diff.path.clone();
 
                     div()
-                        .id(("pr-file", idx))
-                        .w_full()
-                        .px_3()
-                        .py(px(5.))
                         .flex()
-                        .items_center()
-                        .justify_between()
-                        .gap_2()
-                        .cursor_pointer()
-                        .bg(if is_selected {
-                            color(p.bg_elevated)
-                        } else {
-                            color(p.bg_surface)
-                        })
-                        .on_click(cx.listener(move |view, _, _, cx| {
-                            view.selected_pr_file = Some(path.clone());
-                            view.replying_thread_id = None;
-                            view.pr_new_comment = None;
-                            cx.notify();
-                        }))
+                        .flex_col()
                         .child(
                             div()
-                                .flex_1()
-                                .min_w_0()
-                                .truncate()
-                                .text_xs()
-                                .text_color(if is_selected {
-                                    color(p.text_primary)
-                                } else {
-                                    color(p.text_muted)
-                                })
-                                .child(label),
-                        )
-                        .child(
-                            div()
+                                .id(("pr-file", idx))
+                                .w_full()
+                                .px_3()
+                                .py(px(5.))
                                 .flex()
                                 .items_center()
-                                .gap_1()
-                                .text_xs()
-                                .when(thread_count > 0, |el| {
-                                    el.child(
-                                        div()
-                                            .px_1()
-                                            .rounded_sm()
-                                            .bg(color(p.accent_brand))
-                                            .text_color(color(p.bg_canvas))
-                                            .child(format!("{thread_count}")),
-                                    )
+                                .justify_between()
+                                .gap_2()
+                                .cursor_pointer()
+                                .bg(if is_selected {
+                                    color(p.bg_elevated)
+                                } else {
+                                    color(p.bg_surface)
                                 })
+                                .on_click(cx.listener(move |view, _, _, cx| {
+                                    view.selected_pr_file = Some(path.clone());
+                                    view.replying_thread_id = None;
+                                    view.pr_new_comment = None;
+                                    cx.notify();
+                                }))
                                 .child(
                                     div()
-                                        .text_color(color(0x22C55E))
-                                        .child(format!("+{}", diff.additions)),
+                                        .flex_1()
+                                        .min_w_0()
+                                        .truncate()
+                                        .text_xs()
+                                        .text_color(if is_selected {
+                                            color(p.text_primary)
+                                        } else {
+                                            color(p.text_muted)
+                                        })
+                                        .child(label),
                                 )
                                 .child(
                                     div()
-                                        .text_color(color(0xEF4444))
-                                        .child(format!("-{}", diff.deletions)),
+                                        .flex()
+                                        .items_center()
+                                        .gap_1()
+                                        .text_xs()
+                                        .when(thread_count > 0, |el| {
+                                            el.child(
+                                                div()
+                                                    .id(("pr-file-bubble", idx))
+                                                    .px_1()
+                                                    .rounded_sm()
+                                                    .cursor_pointer()
+                                                    .bg(color(bubble_bg))
+                                                    .text_color(color(p.bg_canvas))
+                                                    .on_click(cx.listener(move |view, _, _, cx| {
+                                                        if !view
+                                                            .expanded_comment_files
+                                                            .remove(&bubble_path)
+                                                        {
+                                                            view.expanded_comment_files
+                                                                .insert(bubble_path.clone());
+                                                        }
+                                                        cx.stop_propagation();
+                                                        cx.notify();
+                                                    }))
+                                                    .child(bubble_label),
+                                            )
+                                        })
+                                        .child(
+                                            div()
+                                                .text_color(color(0x22C55E))
+                                                .child(format!("+{}", diff.additions)),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_color(color(0xEF4444))
+                                                .child(format!("-{}", diff.deletions)),
+                                        ),
                                 ),
                         )
+                        .when(is_expanded && !file_threads.is_empty(), |el| {
+                            el.children(file_threads.into_iter().enumerate().map(|(t_idx, t)| {
+                                let t_id = t.id.clone();
+                                let t_path = t.path.clone();
+                                let t_line = t.line.max(1);
+                                let author =
+                                    t.comments.first().map_or("comment", |c| c.author.as_str());
+                                let snippet = t
+                                    .comments
+                                    .first()
+                                    .and_then(|c| c.body.lines().next())
+                                    .unwrap_or("")
+                                    .trim();
+                                let preview = format!("L{t_line} · @{author}: {snippet}");
+
+                                div()
+                                    .id(("pr-tree-comment", idx * 1000 + t_idx))
+                                    .w_full()
+                                    .pl_6()
+                                    .pr_3()
+                                    .py(px(3.))
+                                    .cursor_pointer()
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .bg(color(p.bg_canvas))
+                                    .on_click(cx.listener(move |view, _, _window, cx| {
+                                        view.selected_pr_file = Some(t_path.clone());
+                                        view.pending_pr_scroll_thread = Some(t_id.clone());
+                                        view.replying_thread_id = None;
+                                        view.pr_new_comment = None;
+                                        view.status_message = Some(format!(
+                                            "PR comment at {}:{}",
+                                            t_path.display(),
+                                            t_line
+                                        ));
+                                        cx.notify();
+                                    }))
+                                    .child(
+                                        div().w(px(6.)).h(px(6.)).rounded_sm().flex_shrink_0().bg(
+                                            if t.is_resolved {
+                                                color(0x22C55E)
+                                            } else {
+                                                color(0xEAB308)
+                                            },
+                                        ),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .truncate()
+                                            .text_xs()
+                                            .text_color(color(p.text_muted))
+                                            .child(preview),
+                                    )
+                            }))
+                        })
                 }));
 
             return div()
@@ -3646,7 +3810,7 @@ impl WorkspaceView {
             .into_any_element()
     }
 
-    fn render_pr_diff_viewer(&self, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
+    fn render_pr_diff_viewer(&mut self, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
         let p = self.palette;
         let Some(detail) = &self.selected_pr else {
             return div()
@@ -3807,24 +3971,39 @@ impl WorkspaceView {
                 .filter(|t| t.path == diff.path)
                 .cloned()
                 .collect();
+            let pr_number = detail.summary.number;
+            let pr_node_id = detail.summary.node_id.clone();
+            let diff_path = diff.path.clone();
+            let hunks = diff.hunks.clone();
+
+            let mut items: Vec<(Option<String>, gpui_kit::AnyElement)> = Vec::new();
+            for (h_idx, hunk) in hunks.iter().enumerate() {
+                items.extend(self.render_pr_hunk(
+                    pr_number,
+                    &pr_node_id,
+                    &diff_path,
+                    h_idx,
+                    hunk,
+                    &file_threads,
+                    cx,
+                ));
+            }
+            if let Some(target_tid) = self.pending_pr_scroll_thread.take()
+                && let Some(idx) = items
+                    .iter()
+                    .position(|(tid, _)| tid.as_deref() == Some(target_tid.as_str()))
+            {
+                self.pr_diff_scroll.scroll_to_item(idx);
+            }
 
             div()
                 .id("pr-diff-scroll-area")
                 .flex_1()
                 .overflow_y_scroll()
+                .track_scroll(&self.pr_diff_scroll)
                 .font_family(SharedString::from(self.settings.font_family.clone()))
                 .text_size(px(f32::from(self.settings.font_size)))
-                .children(diff.hunks.iter().enumerate().map(|(h_idx, hunk)| {
-                    self.render_pr_hunk(
-                        detail.summary.number,
-                        &detail.summary.node_id,
-                        &diff.path,
-                        h_idx,
-                        hunk,
-                        &file_threads,
-                        cx,
-                    )
-                }))
+                .children(items.into_iter().map(|(_, el)| el))
                 .into_any_element()
         };
 
@@ -3852,9 +4031,11 @@ impl WorkspaceView {
         hunk: &DiffHunk,
         file_threads: &[PrReviewThread],
         cx: &mut Context<Self>,
-    ) -> gpui_kit::AnyElement {
+    ) -> Vec<(Option<String>, gpui_kit::AnyElement)> {
         let p = self.palette;
-        let mut container = div().w_full().flex().flex_col().mb_3().child(
+        let mut items: Vec<(Option<String>, gpui_kit::AnyElement)> = Vec::new();
+        items.push((
+            None,
             div()
                 .w_full()
                 .px_3()
@@ -3864,8 +4045,9 @@ impl WorkspaceView {
                 .border_color(color(p.border_subtle))
                 .text_xs()
                 .text_color(color(p.text_muted))
-                .child(hunk.header.clone()),
-        );
+                .child(hunk.header.clone())
+                .into_any_element(),
+        ));
 
         let lines: Vec<Option<DiffLine>> = if self.diff_mode == DiffMode::Inline {
             hunk.lines.iter().cloned().map(Some).collect()
@@ -3949,10 +4131,16 @@ impl WorkspaceView {
                         .child(format!("{prefix}{}", line.content)),
                 );
 
-            container = container.child(row);
+            items.push((None, row.into_any_element()));
 
-            for thread in file_threads.iter().filter(|t| t.line == target_line) {
-                container = container.child(self.render_pr_inline_thread(pr_number, thread, cx));
+            for thread in file_threads
+                .iter()
+                .filter(|t| line.new_lineno == Some(t.line))
+            {
+                items.push((
+                    Some(thread.id.clone()),
+                    self.render_pr_inline_thread(pr_number, thread, cx),
+                ));
             }
 
             if let Some(draft) = &self.pr_new_comment
@@ -3962,7 +4150,8 @@ impl WorkspaceView {
                 let node_id = pr_node_id.to_owned();
                 let draft_path = draft.file_path.clone();
                 let draft_line = draft.end_line;
-                container = container.child(
+                items.push((
+                    None,
                     div()
                         .mx_4()
                         .my_2()
@@ -4024,12 +4213,13 @@ impl WorkspaceView {
                                         }))
                                         .child("Cancel"),
                                 ),
-                        ),
-                );
+                        )
+                        .into_any_element(),
+                ));
             }
         }
 
-        container.into_any_element()
+        items
     }
 
     fn render_pr_inline_thread(
@@ -4048,7 +4238,12 @@ impl WorkspaceView {
         let next_resolved = !thread.is_resolved;
         let thread_copy = thread.clone();
 
+        let jump_path = thread.path.clone();
+        let jump_line = thread.line.max(1);
+        let is_remote = self.remote_repo.is_some();
+
         div()
+            .id(("pr-thread-card", thread.line as usize))
             .mx_4()
             .my_2()
             .p_3()
@@ -4058,25 +4253,40 @@ impl WorkspaceView {
             .border_color(color(p.border_subtle))
             .border_l_4()
             .border_color(if thread.is_resolved {
-                color(p.border_subtle)
+                color(0x22C55E)
             } else {
-                color(p.accent_brand)
+                color(0xEAB308)
+            })
+            .font_family(SharedString::from(self.settings.font_family.clone()))
+            .text_size(px(f32::from(
+                self.settings.font_size.saturating_sub(1).max(10),
+            )))
+            .when(!is_remote, |el| {
+                el.cursor_pointer()
+                    .on_click(cx.listener(move |view, _, window, cx| {
+                        view.editor_pr_threads_visible = true;
+                        view.open_file_at_line(&jump_path, jump_line, 1, window, cx);
+                        cx.notify();
+                    }))
             })
             .flex()
             .flex_col()
             .gap_2()
+            .overflow_hidden()
             .child(
                 div()
                     .flex()
+                    .flex_wrap()
                     .items_center()
                     .justify_between()
+                    .gap_2()
                     .text_xs()
                     .child(
                         div()
                             .text_color(if thread.is_resolved {
-                                color(p.text_muted)
+                                color(0x22C55E)
                             } else {
-                                color(p.accent_brand)
+                                color(0xEAB308)
                             })
                             .child(if thread.is_resolved {
                                 "Resolved"
@@ -4087,26 +4297,31 @@ impl WorkspaceView {
                     .child(
                         div()
                             .flex()
+                            .flex_wrap()
                             .items_center()
-                            .gap_2()
-                            .child(
-                                div()
-                                    .id(("pr-thread-reply", thread.id.len()))
-                                    .px_2()
-                                    .py(px(2.))
-                                    .rounded_sm()
-                                    .cursor_pointer()
-                                    .bg(color(p.bg_elevated))
-                                    .text_color(color(p.text_primary))
-                                    .on_click(cx.listener(move |view, _, window, cx| {
-                                        view.replying_thread_id = Some(thread_id_reply.clone());
-                                        view.pr_input
-                                            .update(cx, |s, cx| s.set_value("", window, cx));
-                                        view.pr_input.update(cx, |s, cx| s.focus(window, cx));
-                                        cx.notify();
-                                    }))
-                                    .child("Reply"),
-                            )
+                            .gap_1()
+                            .text_xs()
+                            .when(!thread.is_resolved, |el| {
+                                el.child(
+                                    div()
+                                        .id(("pr-thread-reply", thread.id.len()))
+                                        .px_2()
+                                        .py(px(2.))
+                                        .rounded_sm()
+                                        .cursor_pointer()
+                                        .bg(color(p.bg_elevated))
+                                        .text_color(color(p.text_primary))
+                                        .on_click(cx.listener(move |view, _, window, cx| {
+                                            view.replying_thread_id = Some(thread_id_reply.clone());
+                                            view.pr_input
+                                                .update(cx, |s, cx| s.set_value("", window, cx));
+                                            view.pr_input.update(cx, |s, cx| s.focus(window, cx));
+                                            cx.stop_propagation();
+                                            cx.notify();
+                                        }))
+                                        .child("Reply"),
+                                )
+                            })
                             .child(
                                 div()
                                     .id(("pr-thread-resolve", thread.line as usize))
@@ -4124,6 +4339,7 @@ impl WorkspaceView {
                                             window,
                                             cx,
                                         );
+                                        cx.stop_propagation();
                                     }))
                                     .child(if thread.is_resolved {
                                         "Unresolve"
@@ -4142,6 +4358,7 @@ impl WorkspaceView {
                                     .text_color(color(p.bg_canvas))
                                     .on_click(cx.listener(move |view, _, _, cx| {
                                         view.copy_pr_threads_for_agent(&[&thread_copy], cx);
+                                        cx.stop_propagation();
                                     }))
                                     .child("Copy for Agent"),
                             ),
@@ -4164,7 +4381,6 @@ impl WorkspaceView {
                     )
                     .child(
                         div()
-                            .text_xs()
                             .text_color(color(p.text_primary))
                             .child(c.body.clone()),
                     )
@@ -4332,7 +4548,7 @@ impl WorkspaceView {
             .w(px(340.))
             .flex_shrink_0()
             .h_full()
-            .bg(color(p.bg_surface))
+            .bg(color(p.bg_canvas))
             .border_l_1()
             .border_color(color(p.border_subtle))
             .flex()
