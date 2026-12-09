@@ -6,7 +6,7 @@ license.workspace = true
 publish = false
 authors.workspace = true
 repository.workspace = true
-description = "Core settings, workspace state, file tree, and live watcher for Quark IDE."
+description = "Core settings, workspace state, file tree, and live watcher for Quark."
 
 [dependencies]
 quark-git.workspace = true

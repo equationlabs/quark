@@ -1,4 +1,4 @@
-//! Main Quark IDE workspace window, right-side 3-view sidebar, and Tree-sitter editor.
+//! Main Quark workspace window, right-side 3-view sidebar, and Tree-sitter editor.
 
 use std::collections::{BTreeMap, HashSet};
 use std::fs;
@@ -70,7 +70,7 @@ enum OverlayKind {
     ProjectSearch,
 }
 
-/// Root GPUI view for a single Quark IDE repository window.
+/// Root GPUI view for a single Quark repository window.
 pub struct WorkspaceView {
     repo_root: PathBuf,
     repo_name: String,
@@ -793,7 +793,7 @@ impl WorkspaceView {
                         div()
                             .text_xs()
                             .text_color(color(p.text_muted))
-                            .child("Quark IDE v0.3.0"),
+                            .child(concat!("Quark v", env!("CARGO_PKG_VERSION"))),
                     ),
             )
     }

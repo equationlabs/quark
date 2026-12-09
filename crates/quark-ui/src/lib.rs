@@ -1,4 +1,4 @@
-//! Native GPUI desktop shell and Tree-sitter editor for Quark IDE.
+//! Native GPUI desktop shell and Tree-sitter editor for Quark.
 
 pub mod assets;
 pub mod diff_view;
@@ -49,7 +49,7 @@ pub struct LaunchConfig {
     pub pr_number: Option<u64>,
 }
 
-/// Launches the native Quark IDE GPUI window.
+/// Launches the native Quark GPUI window.
 pub fn run(config: LaunchConfig) {
     gpui_kit::application()
         .with_assets(crate::assets::QuarkAssets)

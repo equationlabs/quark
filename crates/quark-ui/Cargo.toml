@@ -6,7 +6,7 @@ license.workspace = true
 publish = false
 authors.workspace = true
 repository.workspace = true
-description = "Native GPUI desktop shell and Tree-sitter editor for Quark IDE."
+description = "Native GPUI desktop shell and Tree-sitter editor for Quark."
 
 [dependencies]
 quark-core.workspace = true

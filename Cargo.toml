@@ -10,11 +10,11 @@ members = [
 ]
 
 [workspace.package]
-version = "0.5.1"
+version = "0.6.0"
 edition = "2024"
 license = "Apache-2.0"
 authors = ["Raul Castellanos <raul.c@equationlabs.io>"]
-repository = "https://github.com/equationlabs/quark-ide"
+repository = "https://github.com/equationlabs/quark"
 
 [workspace.dependencies]
 quark-core = { path = "crates/quark-core" }

@@ -1,6 +1,6 @@
-# AGENTS.md — Quark IDE
+# AGENTS.md — Quark
 
-Instructions for AI coding agents working on **Quark IDE** (`quark`), a lightweight native IDE and code-review companion for external AI coding CLIs.
+Instructions for AI coding agents working on **Quark** (`quark`), the native code review surface for external AI coding CLIs.
 
 ## 1. Sources of Truth
 

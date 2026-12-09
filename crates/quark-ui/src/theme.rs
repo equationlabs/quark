@@ -1,4 +1,4 @@
-//! Quark IDE visual design tokens (`quark-dark` / `quark-light`) and `gpui-kit` theme sync.
+//! Quark visual design tokens (`quark-dark` / `quark-light`) and `gpui-kit` theme sync.
 
 use gpui_kit::component::theme::{Theme, ThemeMode as GpuiThemeMode};
 use gpui_kit::{App, Hsla, Rgba, SharedString, Window, px, rgb, rgba};

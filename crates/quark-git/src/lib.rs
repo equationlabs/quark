@@ -1,4 +1,4 @@
-//! Git repository inspection for Quark IDE.
+//! Git repository inspection for Quark.
 //!
 //! Supports both SHA-1 and SHA-256 object-format repositories via `git2`.
 
