@@ -49,7 +49,7 @@ Quark follows **SemVer** strictly, releasing each milestone incrementally (`v0.1
 - [x] Update CLI/UI strings, `Cargo.toml`, `README.md`, `ROADMAP.md`, `AGENTS.md`, and `CONTRIBUTING.md` (preparing repo rename to `equationlabs/quark`)
 
 ### `v0.7.0` — Milestone 6: Remote PR Review (`quark pr <github-url>`)
-- [ ] Open and review any GitHub PR or repository by URL without cloning locally (diff, inline threads, reply, resolve, `"Copy for Agent"`)
+- [x] Open and review any GitHub PR or repository by URL without cloning locally (diff, inline threads, reply, resolve, `"Copy for Agent"`)
 
 ### `v0.8.0` — Milestone 7: PR Threads Visible While Editing
 - [ ] Display active PR review threads for the open file alongside the editor with jump-to-line, reply, resolve, and `"Copy for Agent"`

@@ -9,6 +9,7 @@ repository.workspace = true
 description = "Quark CLI entrypoint."
 
 [dependencies]
+quark-github.workspace = true
 quark-ui.workspace = true
 clap.workspace = true
 anyhow.workspace = true

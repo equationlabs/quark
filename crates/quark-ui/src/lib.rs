@@ -47,6 +47,8 @@ pub struct LaunchConfig {
     pub initial_view: SidebarView,
     /// Optional GitHub PR number when launched via `quark pr <number>`.
     pub pr_number: Option<u64>,
+    /// Optional remote GitHub `owner/repo` slug when launched via `quark pr <github-url>`.
+    pub remote_repo: Option<quark_github::RepoSlug>,
 }
 
 /// Launches the native Quark GPUI window.

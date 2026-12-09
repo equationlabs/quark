@@ -16,7 +16,7 @@
   </p>
 
   <p>
-    <strong>Status:</strong> Active Development (<code>v0.6.0</code> · macOS-first / Apple Silicon)
+    <strong>Status:</strong> Active Development (macOS-first · Apple Silicon)
   </p>
 </div>
 
@@ -30,23 +30,25 @@ While your CLI agent handles code generation and refactoring, Quark lets you ins
 
 ---
 
-## Core MVP Features (`v0.1.0`)
+## Core Features
 
-* **3-View Right-Side Workspace:** One native window per repository (Zed-style) with **Files**, **Changes**, and **Pull Requests** in a right-side sidebar (configurable).
-* **Shared Diff + Inline Threads Engine:** Side-by-side and inline diff viewer powering both local working-tree/branch reviews and GitHub PR reviews.
-* **"Copy for Agent" Handoff:** Zero-config structured clipboard prompts (repo, PR `#`, comment ID/URL, file, line range, diff hunk, and your note) ready to paste into your external AI CLI.
-* **Native GitHub PR Integration:** List open PRs, view inline Markdown threads via `gh` CLI, reply/resolve manually, or delegate fixes to your agent.
-* **Fast Native Editing & Navigation:** Tree-sitter syntax highlighting, Nerd Font with ligatures by default, live file watching & auto-reload, embedded PTY terminal (`Ctrl+\``), Fuzzy Finder (`Cmd+P`), and `ripgrep` search (`Cmd+Shift+F`).
-* **Zero Repo Pollution:** Settings in `~/.config/quark/settings.json` (hot-reload) and local draft state in `~/.local/share/quark/workspaces/`.
+* **3-View Right-Side Workspace:** One native window per repository (Zed-style) with **Files**, **Changes**, and **Pull Requests** in a configurable right-side sidebar.
+* **Shared Diff + Inline Threads Engine:** Side-by-side and inline diff viewer powering both local working-tree/base-branch reviews and GitHub Pull Requests.
+* **Native & Remote GitHub PR Review:** Browse open PRs, review inline threads via `gh` CLI, reply/resolve manually, or open any GitHub PR/repository directly by URL (`quark pr <github-url>`) without a local clone.
+* **"Copy for Agent" Handoff:** Zero-config structured clipboard prompts (repo, PR `#`, comment URL, file, line range, diff hunk, and full thread) ready to paste into your external AI CLI.
+* **Review Triage & Closing Workflow *(Roadmap)*:** PR threads visible while editing, per-file `"Viewed"` progress, Humans vs. Bots filters (CodeRabbit, Qodo, Greptile, Copilot), native Markdown, CI checks + `"Ask My CLI to Review"`, and `Approve` / `Request Changes` + Quick Commit.
+* **Surgical Editing, Previews & Fast Navigation:** Tree-sitter syntax highlighting, Nerd Font with ligatures, live file watching & auto-reload, embedded 256-color PTY terminal (`Cmd+J` / `Ctrl+\``), Fuzzy Finder (`Cmd+P`), `ripgrep` search (`Cmd+Shift+F`), rich file previews (MD/SVG/images), and top-bar branch/worktree switcher *(Roadmap)*.
+* **Zero Repo Pollution:** Declarative settings in `~/.config/quark/settings.json` (hot-reload) and local draft state in `~/.local/share/quark/workspaces/`.
 
 ---
 
-## Planned CLI Usage
+## CLI Usage
 
 ```bash
-quark .           # Open repository workspace
-quark diff        # Open directly in Changes view
-quark pr [number] # Open directly in Pull Requests view
+quark .                 # Open repository workspace
+quark diff              # Open directly in Changes view
+quark pr [number]       # Open directly in Pull Requests view
+quark pr <github-url>   # Review any GitHub repo/PR remotely without cloning
 ```
 
 ---

@@ -27,7 +27,7 @@ use quark_git::{
     DiffHunk, DiffLine, DiffLineKind, DiffTarget, FileDiff, FileGitStatus, RepoSnapshot,
     compute_diff, detect_base_branch, inspect_repo,
 };
-use quark_github::{GhClient, PrReviewThread, PullRequestDetail, PullRequestSummary};
+use quark_github::{GhClient, PrReviewThread, PullRequestDetail, PullRequestSummary, RepoSlug};
 use quark_terminal::{TerminalConfig, TerminalSession};
 
 use crate::assets::{FileIcon, resolve_file_icon};
@@ -74,6 +74,7 @@ enum OverlayKind {
 pub struct WorkspaceView {
     repo_root: PathBuf,
     repo_name: String,
+    remote_repo: Option<RepoSlug>,
     settings_path: PathBuf,
     settings: Settings,
     palette: QuarkPalette,
@@ -127,12 +128,22 @@ pub struct WorkspaceView {
 impl WorkspaceView {
     /// Initializes the workspace state, file tree, watchers, and Tree-sitter editor.
     pub fn new(config: LaunchConfig, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let repo_root = fs::canonicalize(&config.repo_root).unwrap_or(config.repo_root);
-        let repo_name = repo_root
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or("quark")
-            .to_owned();
+        let remote_repo = config.remote_repo.clone();
+        let is_remote = remote_repo.is_some();
+        let repo_root = if is_remote {
+            config.repo_root
+        } else {
+            fs::canonicalize(&config.repo_root).unwrap_or(config.repo_root)
+        };
+        let repo_name = if let Some(slug) = &remote_repo {
+            format!("{}/{}", slug.owner, slug.name)
+        } else {
+            repo_root
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("quark")
+                .to_owned()
+        };
 
         let settings_path = Settings::default_path()
             .unwrap_or_else(|| PathBuf::from(".config/quark/settings.json"));
@@ -140,28 +151,55 @@ impl WorkspaceView {
         let palette = QuarkPalette::from_settings(&settings);
         sync_gpui_theme(&settings, Some(window), cx);
 
-        let state_dir = default_data_dir().map(|dir| workspace_state_dir(&dir, &repo_root));
+        let state_dir = if is_remote {
+            None
+        } else {
+            default_data_dir().map(|dir| workspace_state_dir(&dir, &repo_root))
+        };
         let persisted = state_dir
             .as_deref()
             .and_then(|dir| WorkspaceState::load(dir).ok())
             .unwrap_or_default();
 
-        let repo_snapshot = inspect_repo(&repo_root).ok().flatten();
+        let repo_snapshot = if is_remote {
+            None
+        } else {
+            inspect_repo(&repo_root).ok().flatten()
+        };
         let empty_statuses = BTreeMap::new();
         let statuses = repo_snapshot
             .as_ref()
             .map_or(&empty_statuses, |s| &s.statuses);
-        let file_tree = FileTree::scan(&repo_root, statuses).unwrap_or_else(|_| FileTree {
-            root: repo_root.clone(),
-            nodes: Vec::new(),
-        });
+        let file_tree = if is_remote {
+            FileTree {
+                root: repo_root.clone(),
+                nodes: Vec::new(),
+            }
+        } else {
+            FileTree::scan(&repo_root, statuses).unwrap_or_else(|_| FileTree {
+                root: repo_root.clone(),
+                nodes: Vec::new(),
+            })
+        };
 
-        let workspace_watcher = WorkspaceWatcher::new(&repo_root, 75).ok();
+        let workspace_watcher = if is_remote {
+            None
+        } else {
+            WorkspaceWatcher::new(&repo_root, 75).ok()
+        };
         let settings_watcher = SettingsWatcher::new(&settings_path).ok();
 
         let diff_target = DiffTarget::WorkingTree;
-        let base_branch = detect_base_branch(&repo_root);
-        let file_diffs = compute_diff(&repo_root, &diff_target).unwrap_or_default();
+        let base_branch = if is_remote {
+            None
+        } else {
+            detect_base_branch(&repo_root)
+        };
+        let file_diffs = if is_remote {
+            Vec::new()
+        } else {
+            compute_diff(&repo_root, &diff_target).unwrap_or_default()
+        };
         let selected_diff_path = file_diffs.first().map(|d| d.path.clone());
         let review_store = state_dir
             .as_deref()
@@ -242,6 +280,7 @@ impl WorkspaceView {
         let mut view = Self {
             repo_root,
             repo_name,
+            remote_repo,
             settings_path,
             settings,
             palette,
@@ -761,7 +800,11 @@ impl WorkspaceView {
                             .border_color(color(p.border_subtle))
                             .text_xs()
                             .text_color(color(p.text_muted))
-                            .child(format!("{branch} · {modified_count} changed")),
+                            .child(if self.remote_repo.is_some() {
+                                "Remote PR Review".to_owned()
+                            } else {
+                                format!("{branch} · {modified_count} changed")
+                            }),
                     ),
             )
             .child(
@@ -2918,6 +2961,13 @@ impl WorkspaceView {
 }
 
 impl WorkspaceView {
+    fn gh_client(&self) -> GhClient {
+        match &self.remote_repo {
+            Some(slug) => GhClient::for_remote(slug.clone()),
+            None => GhClient::new(self.repo_root.clone()),
+        }
+    }
+
     fn refresh_prs(
         &mut self,
         auto_select: Option<u64>,
@@ -2927,14 +2977,14 @@ impl WorkspaceView {
         self.pr_loading = true;
         self.pr_error = None;
         self.pr_loaded_once = true;
-        let repo_root = self.repo_root.clone();
+        let client = self.gh_client();
         let current_branch = self.repo_snapshot.as_ref().and_then(|s| s.branch.clone());
         let already_selected = self.selected_pr.as_ref().map(|d| d.summary.number);
 
         cx.spawn_in(window, async move |this, cx| {
             let result = cx
                 .background_executor()
-                .spawn(async move { GhClient::new(repo_root).list_open_prs() })
+                .spawn(async move { client.list_open_prs() })
                 .await;
 
             let _ = this.update_in(cx, |view, window, cx| {
@@ -2965,12 +3015,12 @@ impl WorkspaceView {
     fn load_pr_detail(&mut self, number: u64, window: &mut Window, cx: &mut Context<Self>) {
         self.pr_loading = true;
         self.pr_error = None;
-        let repo_root = self.repo_root.clone();
+        let client = self.gh_client();
 
         cx.spawn_in(window, async move |this, cx| {
             let result = cx
                 .background_executor()
-                .spawn(async move { GhClient::new(repo_root).fetch_pr_detail(number) })
+                .spawn(async move { client.fetch_pr_detail(number) })
                 .await;
 
             let _ = this.update_in(cx, |view, _window, cx| {
@@ -3009,12 +3059,12 @@ impl WorkspaceView {
             return;
         }
         self.pr_loading = true;
-        let repo_root = self.repo_root.clone();
+        let client = self.gh_client();
 
         cx.spawn_in(window, async move |this, cx| {
             let result = cx
                 .background_executor()
-                .spawn(async move { GhClient::new(repo_root).reply_to_thread(&thread_id, &body) })
+                .spawn(async move { client.reply_to_thread(&thread_id, &body) })
                 .await;
 
             let _ = this.update_in(cx, |view, window, cx| {
@@ -3046,15 +3096,13 @@ impl WorkspaceView {
         cx: &mut Context<Self>,
     ) {
         self.pr_loading = true;
-        let repo_root = self.repo_root.clone();
+        let client = self.gh_client();
 
         cx.spawn_in(window, async move |this, cx| {
-            let result =
-                cx.background_executor()
-                    .spawn(async move {
-                        GhClient::new(repo_root).set_thread_resolved(&thread_id, resolved)
-                    })
-                    .await;
+            let result = cx
+                .background_executor()
+                .spawn(async move { client.set_thread_resolved(&thread_id, resolved) })
+                .await;
 
             let _ = this.update_in(cx, |view, window, cx| {
                 view.pr_loading = false;
@@ -3091,20 +3139,15 @@ impl WorkspaceView {
             return;
         }
         self.pr_loading = true;
-        let repo_root = self.repo_root.clone();
+        let client = self.gh_client();
         let path_str = path.to_string_lossy().replace('\\', "/");
 
         cx.spawn_in(window, async move |this, cx| {
             let result = cx
                 .background_executor()
-                .spawn(async move {
-                    GhClient::new(repo_root).create_review_thread(
-                        &pr_node_id,
-                        &path_str,
-                        line,
-                        &body,
-                    )
-                })
+                .spawn(
+                    async move { client.create_review_thread(&pr_node_id, &path_str, line, &body) },
+                )
                 .await;
 
             let _ = this.update_in(cx, |view, window, cx| {
