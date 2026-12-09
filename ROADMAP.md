@@ -1,6 +1,6 @@
 # Quark IDE — Roadmap
 
-Quark IDE follows **SemVer** strictly, releasing each milestone incrementally (`v0.1.0` through `v0.6.0` for the macOS-first MVP, `v1.0.0+` for post-MVP enhancements and cross-platform support).
+Quark IDE follows **SemVer** strictly, releasing each milestone incrementally (`v0.1.0` through `v1.0.0`, one focused feature per milestone, with `v1.1.0+` for post-1.0 enhancements and cross-platform support).
 
 ---
 
@@ -41,16 +41,48 @@ Quark IDE follows **SemVer** strictly, releasing each milestone incrementally (`
 - [x] Manual GitHub actions: reply to comments, resolve threads, and post new review comments
 - [x] **"Copy for Agent"** delegation on any human or bot PR comment (including PR `#` and comment ID/URL)
 
-### `v0.6.0` — Milestone 5: macOS Packaging, Distribution & Landing Page
-- [ ] Native macOS `.app` bundle (`.icns` generated from `assets/quark_app_icon.svg`)
+### `v0.5.1` — Docs & Roadmap v2 Alignment
+- [x] Updated PRD v2, `ROADMAP.md`, and `AGENTS.md` defining Quark's positioning as a **Native Code Review Surface** and 1-feature-per-milestone roadmap (`v0.6.0` → `v1.0.0`)
+
+### `v0.6.0` — Milestone 5: Rebrand to "Quark"
+- [ ] Brand & tagline update (`Quark`, `Quark.app`, *"The native code review surface for AI coding CLIs."*)
+- [ ] Update CLI/UI strings, `Cargo.toml`, `README.md`, `ROADMAP.md`, `AGENTS.md`, and `CONTRIBUTING.md` (preparing repo rename to `equationlabs/quark`)
+
+### `v0.7.0` — Milestone 6: Remote PR Review (`quark pr <github-url>`)
+- [ ] Open and review any GitHub PR or repository by URL without cloning locally (diff, inline threads, reply, resolve, `"Copy for Agent"`)
+
+### `v0.8.0` — Milestone 7: PR Threads Visible While Editing
+- [ ] Display active PR review threads for the open file alongside the editor with jump-to-line, reply, resolve, and `"Copy for Agent"`
+
+### `v0.9.0` — Milestone 8: Review Triage (`Viewed`, Humans vs. Bots & Native Markdown)
+- [ ] Per-file `"Viewed"` progress tracking (`3/8 reviewed`)
+- [ ] Thread filters (`All / Unresolved / Humans / Bots`) with bot badges (CodeRabbit, Qodo, Greptile, Copilot)
+- [ ] Native Markdown rendering in PR review comments via `gpui-kit`
+
+### `v0.10.0` — Milestone 9: PR Summary, CI Checks & `"Ask My CLI to Review"`
+- [ ] PR description/summary header & CI checks status (`gh pr checks`)
+- [ ] One-click structured review prompt handoff to the user's local AI CLI
+
+### `v0.11.0` — Milestone 10: Closing Actions (`Approve` / `Request Changes` & Quick Commit)
+- [ ] Submit `Approve` / `Request Changes` reviews to GitHub from Quark
+- [ ] Stage & commit quick surgical edits without leaving the app
+
+### `v0.12.0` — Milestone 11: Editor Polish, Previews & Workspace Bar
+- [ ] Toggleable rich preview for Markdown (`.md`), SVG, and image files (`.png`, `.jpg`, `.webp`)
+- [ ] Richer Tree-sitter syntax highlighting & theme token coverage for TOML, Dockerfile, YAML, JSON, PHP, and more
+- [ ] Enriched status bar (cursor line/col, encoding, indentation, branch/PR status)
+- [ ] Top-bar Git branch / worktree switcher (Zed-style)
+
+### `v1.0.0` — Milestone 12: macOS Packaging, Distribution & Landing Page
+- [ ] Native macOS `.app` bundle (`Quark.app`, `.icns` generated from `assets/quark_app_icon.svg`)
 - [ ] `.dmg` distribution via GitHub Releases
-- [ ] `quark` CLI `PATH` installation (`quark .`, `quark diff`, `quark pr [number]`)
+- [ ] `quark` CLI `PATH` installation (`quark .`, `quark diff`, `quark pr [number|url]`)
 - [ ] Homebrew Cask & `curl` install script (`zed.dev/download` philosophy)
-- [ ] Lightweight landing & download page (e.g., `quark.equationlabs.io`, domain TBD)
+- [ ] Lightweight landing & download page (`quark.equationlabs.io`, domain TBD)
 
 ---
 
-## `v1.0.0+` — Post-MVP
+## `v1.1.0+` — Post-v1.0
 
 - [ ] **Mechanism B Handoff:** Local handoff queue + `quark handoff` CLI / `quark mcp` server for external agents
 - [ ] Lightweight **LSP** support (error diagnostics and *Go to Definition*)

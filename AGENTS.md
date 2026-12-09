@@ -73,12 +73,20 @@ make check-mac
 make test-ui
 ```
 
-Follow the milestone order in `docs/quark_ide_product_requirements_document.md` (Section 6):
-1. **Milestone 1:** App Shell, Right-Side File Tree, Live Watcher, Tree-sitter Editor, `settings.json`.
-2. **Milestone 2:** Unified Diff Viewer, Local Review Comments, `"Copy for Agent"` Handoff.
-3. **Milestone 3:** Embedded PTY Terminal, Fuzzy Finder (`Cmd+P`), Project Search (`Cmd+Shift+F`).
-4. **Milestone 4:** Pull Requests Sidebar, Inline GitHub PR Threads, Manual Reply/Resolve & Delegation.
-5. **Milestone 5:** macOS `.app`/`.dmg` packaging, CLI `PATH` install, Homebrew/curl distribution, and landing/download page (`quark.equationlabs.io`, TBD).
+Follow the milestone order in `ROADMAP.md` and `docs/quark_ide_product_requirements_document.md`:
+1. **Milestone 1 (`v0.1.0`–`v0.2.0`):** App Shell, Right-Side File Tree, Live Watcher, Tree-sitter Editor, `settings.json`.
+2. **Milestone 2 (`v0.3.0`):** Unified Diff Viewer, Local Review Comments, `"Copy for Agent"` Handoff.
+3. **Milestone 3 (`v0.4.0`–`v0.4.1`):** Embedded PTY Terminal, Fuzzy Finder (`Cmd+P`), Project Search (`Cmd+Shift+F`).
+4. **Milestone 4 (`v0.5.0`):** Pull Requests Sidebar, Inline GitHub PR Threads, Manual Reply/Resolve & Delegation.
+5. **Docs Alignment (`v0.5.1`):** Updated PRD v2, `ROADMAP.md`, and `AGENTS.md`.
+6. **Milestone 5 (`v0.6.0`):** Rebrand to **Quark** (`Quark.app`, `equationlabs/quark`).
+7. **Milestone 6 (`v0.7.0`):** Remote PR Review (`quark pr <github-url>`) without local clone.
+8. **Milestone 7 (`v0.8.0`):** PR Threads Visible While Editing.
+9. **Milestone 8 (`v0.9.0`):** Review Triage (`Viewed`, Humans vs. Bots & Native Markdown).
+10. **Milestone 9 (`v0.10.0`):** PR Summary, CI Checks & `"Ask My CLI to Review"`.
+11. **Milestone 10 (`v0.11.0`):** Closing Actions (`Approve` / `Request Changes` & Quick Commit).
+12. **Milestone 11 (`v0.12.0`):** Editor Polish, Rich Previews (MD/SVG/Images), Richer Syntax Highlighting, Enriched Status Bar & Top-Bar Branch/Worktree Switcher.
+13. **Milestone 12 (`v1.0.0`):** macOS `.app`/`.dmg` packaging, CLI `PATH` install, Homebrew/curl distribution, and landing page (`quark.equationlabs.io`).
 
 ---
 
