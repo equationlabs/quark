@@ -1,6 +1,6 @@
-# Quark IDE — Roadmap
+# Quark — Roadmap
 
-Quark IDE follows **SemVer** strictly, releasing each milestone incrementally (`v0.1.0` through `v1.0.0`, one focused feature per milestone, with `v1.1.0+` for post-1.0 enhancements and cross-platform support).
+Quark follows **SemVer** strictly, releasing each milestone incrementally (`v0.1.0` through `v1.0.0`, one focused feature per milestone, with `v1.1.0+` for post-1.0 enhancements and cross-platform support).
 
 ---
 
@@ -45,8 +45,8 @@ Quark IDE follows **SemVer** strictly, releasing each milestone incrementally (`
 - [x] Updated PRD v2, `ROADMAP.md`, and `AGENTS.md` defining Quark's positioning as a **Native Code Review Surface** and 1-feature-per-milestone roadmap (`v0.6.0` → `v1.0.0`)
 
 ### `v0.6.0` — Milestone 5: Rebrand to "Quark"
-- [ ] Brand & tagline update (`Quark`, `Quark.app`, *"The native code review surface for AI coding CLIs."*)
-- [ ] Update CLI/UI strings, `Cargo.toml`, `README.md`, `ROADMAP.md`, `AGENTS.md`, and `CONTRIBUTING.md` (preparing repo rename to `equationlabs/quark`)
+- [x] Brand & tagline update (`Quark`, `Quark.app`, *"The native code review surface for AI coding CLIs."*)
+- [x] Update CLI/UI strings, `Cargo.toml`, `README.md`, `ROADMAP.md`, `AGENTS.md`, and `CONTRIBUTING.md` (preparing repo rename to `equationlabs/quark`)
 
 ### `v0.7.0` — Milestone 6: Remote PR Review (`quark pr <github-url>`)
 - [ ] Open and review any GitHub PR or repository by URL without cloning locally (diff, inline threads, reply, resolve, `"Copy for Agent"`)

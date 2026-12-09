@@ -5,6 +5,11 @@ All notable changes to **Quark IDE** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.0] - 2026-12-09
+
+### Changed
+- **Rebrand to Quark:** Updated product name, tagline (*"The native code review surface for AI coding CLIs."*), CLI/UI strings, `Cargo.toml` metadata (`repository = "https://github.com/equationlabs/quark"`), `README.md`, `ROADMAP.md`, `AGENTS.md`, `CONTRIBUTING.md`, `Makefile`, `Dockerfile`, and `deny.toml`.
+
 ## [0.5.1] - 2026-12-09
 
 ### Changed

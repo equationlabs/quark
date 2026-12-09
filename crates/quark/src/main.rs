@@ -1,4 +1,4 @@
-//! Quark IDE CLI entrypoint (`quark .`, `quark diff`, `quark pr [number]`).
+//! Quark CLI entrypoint (`quark .`, `quark diff`, `quark pr [number]`).
 
 use std::path::PathBuf;
 
@@ -9,7 +9,7 @@ use quark_ui::{LaunchConfig, SidebarView};
 #[command(
     name = "quark",
     version,
-    about = "Lightweight native IDE & review companion for AI coding CLIs."
+    about = "The native code review surface for AI coding CLIs."
 )]
 struct Cli {
     /// Repository or directory path to open (defaults to current directory).

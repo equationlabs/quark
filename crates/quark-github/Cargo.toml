@@ -6,7 +6,7 @@ license.workspace = true
 publish = false
 authors.workspace = true
 repository.workspace = true
-description = "GitHub Pull Request integration for Quark IDE (Milestone 4)."
+description = "GitHub Pull Request integration for Quark (Milestone 4)."
 
 [dependencies]
 quark-git.workspace = true

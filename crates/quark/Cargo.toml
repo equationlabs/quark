@@ -6,7 +6,7 @@ license.workspace = true
 publish = false
 authors.workspace = true
 repository.workspace = true
-description = "Quark IDE CLI entrypoint."
+description = "Quark CLI entrypoint."
 
 [dependencies]
 quark-ui.workspace = true

@@ -1,4 +1,4 @@
-//! Embedded PTY terminal backend for Quark IDE powered by `alacritty_terminal`.
+//! Embedded PTY terminal backend for Quark powered by `alacritty_terminal`.
 
 use std::collections::HashMap;
 use std::path::PathBuf;

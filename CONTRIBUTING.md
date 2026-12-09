@@ -1,10 +1,10 @@
-# Contributing to Quark IDE
+# Contributing to Quark
 
-Thanks for your interest in contributing to **Quark IDE**!
+Thanks for your interest in contributing to **Quark**!
 
 ## 1. Scope & Roadmap
 
-Quark IDE is intentionally focused on being a fast, native diff/review companion for external AI coding CLIs. Before opening a PR, please check [ROADMAP.md](./ROADMAP.md) and [AGENTS.md](./AGENTS.md):
+Quark is intentionally focused on being a fast, native diff/review companion for external AI coding CLIs. Before opening a PR, please check [ROADMAP.md](./ROADMAP.md) and [AGENTS.md](./AGENTS.md):
 * **`v0.1.0` (MVP):** macOS-first, core editor, unified diff + inline threads, `"Copy for Agent"`, embedded PTY, fuzzy/project search, GitHub PR integration, and macOS packaging.
 * **`v0.2.0` (Post-MVP):** Features such as LSP, multi-cursor, code folding, Vim mode, visual Settings UI, and Linux/Windows support are deferred unless explicitly planned.
 
@@ -45,4 +45,4 @@ make test-ui
 ## 5. License & Dependency Guardrail
 
 * **Apache-2.0 / MIT only:** Do not add GPL-licensed dependencies and **never** copy GPL-3.0 code from Zed's editor crates.
-* By submitting a contribution to Quark IDE, you agree that your contribution is licensed under the **Apache License, Version 2.0** ([LICENSE](./LICENSE)).
+* By submitting a contribution to Quark, you agree that your contribution is licensed under the **Apache License, Version 2.0** ([LICENSE](./LICENSE)).

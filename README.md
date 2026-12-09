@@ -2,29 +2,29 @@
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="./assets/quark_logo.svg" />
     <source media="(prefers-color-scheme: light)" srcset="./assets/quark_logo_light.svg" />
-    <img src="./assets/quark_logo.svg" alt="Quark IDE Logo" width="88" />
+    <img src="./assets/quark_logo.svg" alt="Quark Logo" width="88" />
   </picture>
 
-  <h1>Quark IDE</h1>
-  <p><em>The lightweight native IDE &amp; Reviewer built to sit alongside your AI coding CLI.</em></p>
+  <h1>Quark</h1>
+  <p><em>The native code review surface for AI coding CLIs.</em></p>
 
   <p>
     <a href="./LICENSE"><img src="https://img.shields.io/badge/License-Apache--2.0-38BDF8?style=flat-square&amp;labelColor=181B22" alt="License: Apache-2.0" /></a>
-    <a href="https://github.com/equationlabs/quark-ide/releases"><img src="https://img.shields.io/github/v/release/equationlabs/quark-ide?style=flat-square&amp;labelColor=181B22&amp;color=38BDF8" alt="Release" /></a>
+    <a href="https://github.com/equationlabs/quark/releases"><img src="https://img.shields.io/github/v/release/equationlabs/quark?style=flat-square&amp;labelColor=181B22&amp;color=38BDF8" alt="Release" /></a>
     <img src="https://img.shields.io/badge/Built_with-Rust_%2B_GPUI-DEA584?style=flat-square&amp;labelColor=181B22&amp;logo=rust&amp;logoColor=white" alt="Built with Rust + GPUI" />
     <img src="https://img.shields.io/badge/Platform-macOS_(Apple_Silicon)-E6EAF2?style=flat-square&amp;labelColor=181B22&amp;logo=apple&amp;logoColor=white" alt="Platform: macOS Apple Silicon" />
   </p>
 
   <p>
-    <strong>Status:</strong> Early Development (<code>v0.1.0</code> MVP · macOS-first / Apple Silicon)
+    <strong>Status:</strong> Active Development (<code>v0.6.0</code> · macOS-first / Apple Silicon)
   </p>
 </div>
 
 ---
 
-## Why Quark IDE?
+## Why Quark?
 
-Quark IDE is not a heavyweight replacement for full-featured editors. It is a native, zero-latency visual control surface built in **Rust + GPUI** (`gpui-kit`)—with zero Electron and zero WebView—engineered to sit alongside external terminal-based AI coding agents (Antigravity CLI, Claude Code, etc.).
+Quark is not a heavyweight replacement for full-featured editors. It is a native, zero-latency code review surface built in **Rust + GPUI** (`gpui-kit`)—with zero Electron and zero WebView—engineered to sit alongside external terminal-based AI coding agents (Antigravity CLI, Claude Code, etc.).
 
 While your CLI agent handles code generation and refactoring, Quark lets you inspect diffs instantaneously, review GitHub Pull Request threads inline, leave annotations, and hand structured feedback right back to your agent.
 
@@ -66,7 +66,7 @@ make check-core  # Run full core pipeline (fmt + lint + audit + test-core)
 Native macOS UI targets (`quark-ui` and the `quark` binary) run on the macOS host via Metal/AppKit:
 
 ```bash
-make dev        # Run Quark IDE on macOS
+make dev        # Run Quark on macOS
 make build-mac  # Build release binary for macOS
 ```
 
@@ -74,7 +74,7 @@ make build-mac  # Build release binary for macOS
 
 ## Roadmap
 
-See [ROADMAP.md](./ROADMAP.md) for the full `v0.1.0` (MVP Milestones 1–5) and `v0.2.0` (Post-MVP) plan.
+See [ROADMAP.md](./ROADMAP.md) for the full `v0.1.0`–`v1.0.0` release roadmap and `v1.1.0+` plans.
 
 ---
 
@@ -86,7 +86,7 @@ Contributions are welcome! Please read [CONTRIBUTING.md](./CONTRIBUTING.md) for 
 
 ## License
 
-**Quark IDE** is licensed under the **Apache License, Version 2.0** — see [LICENSE](./LICENSE) for details.
+**Quark** is licensed under the **Apache License, Version 2.0** — see [LICENSE](./LICENSE) for details.
 Copyright 2026 Raul Castellanos / Equation Labs.
 
 ---

@@ -1,4 +1,4 @@
-# cargo-deny configuration for Quark IDE
+# cargo-deny configuration for Quark
 # Enforces Apache-2.0 / MIT compatible licenses and RustSec advisory checks.
 
 [advisories]

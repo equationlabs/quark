@@ -25,7 +25,7 @@ pub enum ThemeMode {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum SidebarPosition {
-    /// Right side (Quark IDE default).
+    /// Right side (Quark default).
     #[default]
     Right,
     /// Left side.

@@ -1,4 +1,4 @@
-//! Core non-UI services for Quark IDE.
+//! Core non-UI services for Quark.
 //!
 //! Provides declarative JSON settings with hot-reload, zero-pollution workspace
 //! state persistence, `.gitignore`-aware file tree scanning, and live filesystem watching.

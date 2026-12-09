@@ -317,7 +317,7 @@ mod tests {
         );
 
         let ctx = HandoffContext {
-            repo_name: "quark-ide",
+            repo_name: "quark",
             branch: Some("feat/diff"),
             pr_number: None,
             pr_url: None,
@@ -325,7 +325,7 @@ mod tests {
 
         let refs: Vec<&_> = vec![&c1, &c2];
         let prompt = format_comments_for_agent(&ctx, &refs);
-        assert!(prompt.contains("repository `quark-ide` (branch `feat/diff`)"));
+        assert!(prompt.contains("repository `quark` (branch `feat/diff`)"));
         assert!(prompt.contains("### 1. `crates/quark-core/src/tree.rs` (line 42)"));
         assert!(prompt.contains("```diff\n- sort_by\n+ sort_by_key\n```"));
         assert!(prompt.contains("**Comment:** Keep case-insensitive tie-breaking."));
@@ -342,15 +342,15 @@ mod pr_handoff_tests {
     #[test]
     fn format_pr_threads_includes_pr_metadata_and_comments() {
         let ctx = HandoffContext {
-            repo_name: "quark-ide",
+            repo_name: "quark",
             branch: Some("feat/prs"),
             pr_number: Some(42),
-            pr_url: Some("https://github.com/equationlabs/quark-ide/pull/42"),
+            pr_url: Some("https://github.com/equationlabs/quark/pull/42"),
         };
         let comments = [PrThreadComment {
             author: "coderabbitai",
             body: "Consider handling empty input.",
-            url: Some("https://github.com/equationlabs/quark-ide/pull/42#r1"),
+            url: Some("https://github.com/equationlabs/quark/pull/42#r1"),
         }];
         let threads = [PrThreadHandoff {
             file_path: Path::new("src/lib.rs"),

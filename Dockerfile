@@ -1,5 +1,5 @@
 # ==============================================================================
-# Quark IDE — Core Crates Build & Test Container (Zero Host Dependencies)
+# Quark — Core Crates Build & Test Container (Zero Host Dependencies)
 # ==============================================================================
 
 # Stage 1: Base toolchain & native build dependencies (for vendored libgit2)

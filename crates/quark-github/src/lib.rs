@@ -1,4 +1,4 @@
-//! GitHub Pull Request integration for Quark IDE via the local `gh` CLI / GraphQL API.
+//! GitHub Pull Request integration for Quark via the local `gh` CLI / GraphQL API.
 
 pub mod patch;
 
@@ -542,9 +542,9 @@ mod tests {
 
     #[test]
     fn parses_repo_slug_and_open_prs() {
-        let slug = parse_repo_slug(r#"{"nameWithOwner":"equationlabs/quark-ide"}"#).unwrap();
+        let slug = parse_repo_slug(r#"{"nameWithOwner":"equationlabs/quark"}"#).unwrap();
         assert_eq!(slug.owner, "equationlabs");
-        assert_eq!(slug.name, "quark-ide");
+        assert_eq!(slug.name, "quark");
 
         let prs_json = r#"{
           "data": {
@@ -555,7 +555,7 @@ mod tests {
                     "id": "PR_1",
                     "number": 42,
                     "title": "Add PR viewer",
-                    "url": "https://github.com/equationlabs/quark-ide/pull/42",
+                    "url": "https://github.com/equationlabs/quark/pull/42",
                     "isDraft": false,
                     "headRefName": "feat/prs",
                     "baseRefName": "main",
@@ -593,7 +593,7 @@ mod tests {
                 "id": "PR_1",
                 "number": 42,
                 "title": "Add PR viewer",
-                "url": "https://github.com/equationlabs/quark-ide/pull/42",
+                "url": "https://github.com/equationlabs/quark/pull/42",
                 "isDraft": false,
                 "headRefName": "feat/prs",
                 "baseRefName": "main",
@@ -614,7 +614,7 @@ mod tests {
                           {
                             "id": "C_1",
                             "body": "Please rename this helper.",
-                            "url": "https://github.com/equationlabs/quark-ide/pull/42#discussion_r1",
+                            "url": "https://github.com/equationlabs/quark/pull/42#discussion_r1",
                             "createdAt": "2026-12-09T12:00:00Z",
                             "author": { "login": "coderabbitai" }
                           }

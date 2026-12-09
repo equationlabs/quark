@@ -6,7 +6,7 @@ license.workspace = true
 publish = false
 authors.workspace = true
 repository.workspace = true
-description = "Embedded PTY terminal backend for Quark IDE (Milestone 3)."
+description = "Embedded PTY terminal backend for Quark (Milestone 3)."
 
 [dependencies]
 alacritty_terminal.workspace = true
