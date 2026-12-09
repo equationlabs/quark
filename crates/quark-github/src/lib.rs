@@ -41,6 +41,96 @@ pub struct RepoSlug {
     pub name: String,
 }
 
+/// Parsed remote GitHub target (`owner/repo` and optional PR number).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemotePrTarget {
+    pub slug: RepoSlug,
+    pub pr_number: Option<u64>,
+}
+
+/// Parses a GitHub repository or Pull Request URL / shorthand (`https://github.com/owner/repo/pull/42`,
+/// `https://github.com/owner/repo`, `owner/repo#42`, or `owner/repo`).
+pub fn parse_github_target(input: &str) -> Result<RemotePrTarget, GithubError> {
+    let trimmed = input.trim();
+    if trimmed.is_empty() {
+        return Err(GithubError::ParseError("empty GitHub target".to_owned()));
+    }
+
+    let is_url = trimmed.starts_with("https://")
+        || trimmed.starts_with("http://")
+        || trimmed.starts_with("github.com/");
+
+    if is_url {
+        let without_scheme = trimmed
+            .strip_prefix("https://")
+            .or_else(|| trimmed.strip_prefix("http://"))
+            .unwrap_or(trimmed);
+        let without_host = without_scheme
+            .strip_prefix("github.com/")
+            .ok_or_else(|| GithubError::ParseError(format!("unsupported host in `{trimmed}`")))?;
+        let clean = without_host
+            .split(['?', '#'])
+            .next()
+            .unwrap_or("")
+            .trim_matches('/');
+        let segments: Vec<&str> = clean.split('/').filter(|s| !s.is_empty()).collect();
+        if segments.len() < 2 {
+            return Err(GithubError::ParseError(format!(
+                "expected owner/repo in `{trimmed}`"
+            )));
+        }
+        let owner = segments[0].to_owned();
+        let name = segments[1].trim_end_matches(".git").to_owned();
+        if owner.is_empty() || name.is_empty() {
+            return Err(GithubError::ParseError(format!(
+                "invalid owner/repo in `{trimmed}`"
+            )));
+        }
+        let pr_number = if segments.len() >= 4 && segments[2] == "pull" {
+            let num = segments[3].parse::<u64>().map_err(|_| {
+                GithubError::ParseError(format!("invalid PR number in `{trimmed}`"))
+            })?;
+            Some(num)
+        } else {
+            None
+        };
+        return Ok(RemotePrTarget {
+            slug: RepoSlug { owner, name },
+            pr_number,
+        });
+    }
+
+    let (slug_part, pr_part) = match trimmed.split_once('#') {
+        Some((s, p)) => (s, Some(p)),
+        None => (trimmed, None),
+    };
+    let (owner, name) = slug_part
+        .split_once('/')
+        .ok_or_else(|| GithubError::ParseError(format!("expected owner/repo in `{trimmed}`")))?;
+    let owner = owner.trim();
+    let name = name.trim().trim_end_matches(".git");
+    if owner.is_empty() || name.is_empty() || name.contains('/') {
+        return Err(GithubError::ParseError(format!(
+            "invalid owner/repo in `{trimmed}`"
+        )));
+    }
+    let pr_number =
+        match pr_part {
+            Some(p) => Some(p.parse::<u64>().map_err(|_| {
+                GithubError::ParseError(format!("invalid PR number in `{trimmed}`"))
+            })?),
+            None => None,
+        };
+
+    Ok(RemotePrTarget {
+        slug: RepoSlug {
+            owner: owner.to_owned(),
+            name: name.to_owned(),
+        },
+        pr_number,
+    })
+}
+
 /// Summary of an open GitHub Pull Request.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PullRequestSummary {
@@ -91,13 +181,26 @@ pub struct PullRequestDetail {
 #[derive(Debug, Clone)]
 pub struct GhClient {
     repo_root: PathBuf,
+    remote_slug: Option<RepoSlug>,
 }
 
 impl GhClient {
-    /// Creates a new [`GhClient`] rooted at `repo_root`.
+    /// Creates a new [`GhClient`] rooted at a local `repo_root`.
     #[must_use]
     pub fn new(repo_root: PathBuf) -> Self {
-        Self { repo_root }
+        Self {
+            repo_root,
+            remote_slug: None,
+        }
+    }
+
+    /// Creates a new [`GhClient`] targeting a remote GitHub repository without a local clone.
+    #[must_use]
+    pub fn for_remote(slug: RepoSlug) -> Self {
+        Self {
+            repo_root: std::env::temp_dir(),
+            remote_slug: Some(slug),
+        }
     }
 
     fn run_gh(&self, args: &[&str]) -> Result<String, GithubError> {
@@ -134,6 +237,9 @@ impl GhClient {
 
     /// Detects the GitHub `owner/name` slug for the current repository.
     pub fn detect_repo(&self) -> Result<RepoSlug, GithubError> {
+        if let Some(slug) = &self.remote_slug {
+            return Ok(slug.clone());
+        }
         let json = self.run_gh(&["repo", "view", "--json", "nameWithOwner"])?;
         parse_repo_slug(&json)
     }
@@ -229,7 +335,8 @@ query($owner: String!, $name: String!, $number: Int!) {
             "-F",
             &format!("number={num_str}"),
         ])?;
-        let diff_text = self.run_gh(&["pr", "diff", &num_str])?;
+        let repo_flag = format!("{}/{}", slug.owner, slug.name);
+        let diff_text = self.run_gh(&["pr", "diff", &num_str, "-R", &repo_flag])?;
         parse_pr_detail_response(&json, &diff_text)
     }
 
@@ -538,6 +645,31 @@ mod tests {
     #[test]
     fn crate_name_is_set() {
         assert_eq!(CRATE_NAME, "quark-github");
+    }
+
+    #[test]
+    fn parses_github_urls_and_shorthands() {
+        let pr_url =
+            parse_github_target("https://github.com/php/web-php/pull/123/files#diff-abc").unwrap();
+        assert_eq!(pr_url.slug.owner, "php");
+        assert_eq!(pr_url.slug.name, "web-php");
+        assert_eq!(pr_url.pr_number, Some(123));
+
+        let repo_url = parse_github_target("https://github.com/php/web-php/").unwrap();
+        assert_eq!(repo_url.slug.owner, "php");
+        assert_eq!(repo_url.slug.name, "web-php");
+        assert_eq!(repo_url.pr_number, None);
+
+        let short_pr = parse_github_target("equationlabs/quark#42").unwrap();
+        assert_eq!(short_pr.slug.owner, "equationlabs");
+        assert_eq!(short_pr.slug.name, "quark");
+        assert_eq!(short_pr.pr_number, Some(42));
+
+        let short_repo = parse_github_target("equationlabs/quark").unwrap();
+        assert_eq!(short_repo.pr_number, None);
+
+        assert!(parse_github_target("not-a-repo").is_err());
+        assert!(parse_github_target("https://gitlab.com/a/b").is_err());
     }
 
     #[test]

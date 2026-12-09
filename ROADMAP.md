@@ -49,7 +49,7 @@ Quark follows **SemVer** strictly, releasing each milestone incrementally (`v0.1
 - [x] Update CLI/UI strings, `Cargo.toml`, `README.md`, `ROADMAP.md`, `AGENTS.md`, and `CONTRIBUTING.md` (preparing repo rename to `equationlabs/quark`)
 
 ### `v0.7.0` — Milestone 6: Remote PR Review (`quark pr <github-url>`)
-- [ ] Open and review any GitHub PR or repository by URL without cloning locally (diff, inline threads, reply, resolve, `"Copy for Agent"`)
+- [x] Open and review any GitHub PR or repository by URL without cloning locally (diff, inline threads, reply, resolve, `"Copy for Agent"`)
 
 ### `v0.8.0` — Milestone 7: PR Threads Visible While Editing
 - [ ] Display active PR review threads for the open file alongside the editor with jump-to-line, reply, resolve, and `"Copy for Agent"`
@@ -73,12 +73,19 @@ Quark follows **SemVer** strictly, releasing each milestone incrementally (`v0.1
 - [ ] Enriched status bar (cursor line/col, encoding, indentation, branch/PR status)
 - [ ] Top-bar Git branch / worktree switcher (Zed-style)
 
-### `v1.0.0` — Milestone 12: macOS Packaging, Distribution & Landing Page
+### `v0.13.0` — Milestone 12: Welcome Window & Recent Workspaces
+- [ ] Native Welcome / Launcher window when opening `Quark.app` without CLI arguments
+- [ ] Recent Repositories list persisted under `~/.local/share/quark/` for one-click reopen
+- [ ] Native macOS **Open Local Repository...** picker and quick **Open GitHub PR URL...** input
+
+### `v0.14.0` — Milestone 13: Landing Page, Installers & Publishing Pipeline
+- [ ] Lightweight landing & download page (`quark.equationlabs.io`, domain TBD) with automated publishing pipeline (e.g., Cloudflare Pages)
+- [ ] Homebrew Cask & `curl` install script (`zed.dev/download` philosophy) ready to point to GitHub Releases
+
+### `v1.0.0` — Milestone 14: Native macOS Packaging & Distribution
 - [ ] Native macOS `.app` bundle (`Quark.app`, `.icns` generated from `assets/quark_app_icon.svg`)
 - [ ] `.dmg` distribution via GitHub Releases
 - [ ] `quark` CLI `PATH` installation (`quark .`, `quark diff`, `quark pr [number|url]`)
-- [ ] Homebrew Cask & `curl` install script (`zed.dev/download` philosophy)
-- [ ] Lightweight landing & download page (`quark.equationlabs.io`, domain TBD)
 
 ---
 

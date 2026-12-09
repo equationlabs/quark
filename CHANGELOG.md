@@ -5,6 +5,12 @@ All notable changes to **Quark IDE** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.0] - 2026-12-09
+
+### Added
+- `crates/quark-github`: Remote GitHub URL & shorthand parser (`parse_github_target` supporting `https://github.com/owner/repo`, `https://github.com/owner/repo/pull/123`, `owner/repo#123`) and `GhClient::for_remote` (`gh pr diff -R owner/repo`) for reviewing any repository's PRs without a local clone.
+- `crates/quark` & `crates/quark-ui`: `quark pr <github-url>` CLI support and Remote PR Review workspace mode (skipping local Git/FileTree/Watcher initialization).
+
 ## [0.6.0] - 2026-12-09
 
 ### Changed
