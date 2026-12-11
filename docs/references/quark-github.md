@@ -1,0 +1,31 @@
+# `quark-github` — GitHub Pull Request Integration
+
+## Purpose & Boundaries
+`quark-github` integrates with GitHub Pull Requests by shelling out to the user's authenticated local `gh` CLI and GitHub GraphQL API. Quark stores **zero** GitHub tokens or OAuth credentials.
+
+**Must NOT depend on:** `gpui`, `gpui-kit`, or `quark-ui`. Reuses `quark_git::FileDiff` for unified diff representation. Must remain OS-agnostic and pass all tests inside Linux Docker.
+
+## Module Map & Public APIs
+- `src/lib.rs`:
+  - `GhClient::new(repo_root)` / `GhClient::for_remote(slug)` — local repo or remote-only (`quark pr <github-url>`) client.
+  - `parse_github_target(input)` — parses `https://github.com/owner/repo`, `https://github.com/owner/repo/pull/123`, `owner/repo#123`, or `owner/repo` into `RemotePrTarget`.
+  - `list_open_prs()` -> `Vec<PullRequestSummary>`
+  - `fetch_pr_detail(number)` -> `PullRequestDetail` (summary, parsed `files`, inline `threads`, and `viewed_files: HashSet<PathBuf>` from `viewerViewedState`).
+  - `reply_to_thread(thread_id, body)`
+  - `set_thread_resolved(thread_id, resolved)` (`resolveReviewThread` / `unresolveReviewThread`)
+  - `create_review_thread(pr_node_id, path, line, body)`
+  - `set_file_viewed(pr_node_id, path, viewed)` (`markFileAsViewed` / `unmarkFileAsViewed`)
+  - `is_bot_author(login, typename)` & `PrReviewThread::is_bot_thread()` — detects `__typename == "Bot"`, `[bot]` suffix, and known AI/CI bots (`coderabbitai`, `qodo-merge-pro`, `greptile-apps`, `copilot`, `dependabot`, etc.).
+- `src/patch.rs`:
+  - `parse_unified_diff(diff_text)` -> `Vec<quark_git::FileDiff>` — parses `gh pr diff` output into Quark's shared diff model.
+
+## Key Conventions & Pitfalls
+- **Remote PR mode:** Uses `gh pr diff <num> -R owner/repo` and `temp_dir()` as `current_dir` so no local clone is required.
+- **No network in unit tests:** Pure parsers (`parse_repo_slug`, `parse_open_prs_response`, `parse_pr_detail_response`, `parse_github_target`, `is_bot_author`, `parse_unified_diff`) are unit-tested with fixture JSON/diff strings.
+- **GraphQL query limits:** Currently fetches `files(first: 100)`, `reviewThreads(first: 100)`, and `comments(first: 50)`.
+
+## How to Verify
+```bash
+make fmt
+make check-core
+```

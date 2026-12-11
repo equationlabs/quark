@@ -1,0 +1,38 @@
+# `quark-core` — Core Non-UI Services
+
+## Purpose & Boundaries
+`quark-core` owns all OS-agnostic, non-UI domain logic for Quark: user settings, zero-pollution workspace state persistence, local review comments & AI handoff formatting, `.gitignore`-aware file tree scanning, debounced filesystem watching, and fuzzy/full-text search.
+
+**Must NOT depend on:** `gpui`, `gpui-kit`, `quark-ui`, or any macOS-specific frameworks. Must compile and pass all tests inside the Linux Docker container.
+
+## Module Map & Public APIs
+- `src/settings.rs`:
+  - `Settings`, `EditorSettings`, `SidebarPosition`, `ThemeMode` — declarative JSON config at `~/.config/quark/settings.json`.
+  - `SettingsWatcher` & `SettingsEvent` — live hot-reload via `notify` when `settings.json` changes.
+- `src/state.rs`:
+  - `WorkspaceState` — persisted open tabs, active file, sidebar visibility, and `modified_only_filter`.
+  - `default_data_dir()`, `workspace_hash()`, `workspace_state_dir()` — stores state under `~/.local/share/quark/workspaces/<repo-hash>/state.json` via atomic temp-file + rename.
+- `src/review.rs`:
+  - `ReviewStore`, `ReviewComment`, `HandoffContext` — local inline review comments persisted per workspace.
+  - `format_comments_for_agent()` — serializes local review comments into structured Markdown for AI CLIs.
+  - `format_pr_threads_for_agent()`, `PrThreadHandoff`, `PrThreadComment` — serializes GitHub PR threads (with PR `#`, comment URLs, and diff hunk context) for AI CLIs.
+- `src/tree.rs`:
+  - `FileTree`, `FileNode` — `.gitignore`-aware directory scanner backed by `ignore::WalkBuilder`, supporting **"Modified Files Only"** filtering.
+- `src/watcher.rs`:
+  - `WorkspaceWatcher`, `WorkspaceEvent` — debounced filesystem watcher for auto-reloading clean buffers and refreshing Git status.
+- `src/search.rs`:
+  - `fuzzy_find_files()` (`FuzzyMatch`) — `nucleo-matcher`-backed file finder (`Cmd+P`).
+  - `search_project()` (`SearchOptions`, `SearchResults`, `SearchMatch`) — `grep-searcher` + `grep-regex` + `grep-matcher` project search (`Cmd+Shift+F`).
+- `src/error.rs`:
+  - `CoreError` — unified error enum for core operations.
+
+## Key Conventions & Pitfalls
+- **Zero Repo Pollution:** Never write untracked files (comments, state, temp files) into the target repository. Everything lives under `~/.config/quark/` or `~/.local/share/quark/workspaces/<repo-hash>/`.
+- **`ignore::WalkBuilder` in tests:** Temp directories without `.git` require `.require_git(false)` on `WalkBuilder` so `.gitignore` rules are still honored in unit tests.
+- **`grep-matcher` trait:** Calling `RegexMatcher::find` requires `use grep_matcher::Matcher as _;` in scope.
+
+## How to Verify
+```bash
+make fmt
+make check-core
+```

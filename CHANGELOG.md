@@ -5,6 +5,13 @@ All notable changes to **Quark IDE** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.10.0] - 2026-12-11
+
+### Changed
+- **Modular Agent Context:** Reorganized internal product/design docs into `docs/internal/` and narrowed `.gitignore` to `docs/internal/` so `docs/references/` is tracked in Git.
+- **Per-Crate References:** Added bounded-context reference guides under `docs/references/` (`quark-core.md`, `quark-git.md`, `quark-github.md`, `quark-terminal.md`, `quark-ui.md`, `quark.md`).
+- **Guidelines & Release Docs:** Extracted `docs/rust-coding-guidelines.md` (with curated Rust/GPUI rules) and `docs/pr-driven-releases.md`, and refactored root `AGENTS.md` into a lean progressive-disclosure index.
+
 ## [0.9.0] - 2026-12-11
 
 ### Added
