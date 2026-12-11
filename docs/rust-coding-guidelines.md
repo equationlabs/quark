@@ -7,12 +7,12 @@
   * User config lives in `~/.config/quark/settings.json` (JSON, hot-reload).
   * Draft local review comments and workspace UI state live in `~/.local/share/quark/workspaces/<repo-hash>/`. Never write untracked files into the target repository.
 * **Layout & Visual Defaults:**
-  * One native window per repository/workspace (Zed-style).
+  * One native window per repository/workspace.
   * **3-View Sidebar** (*Files*, *Changes*, *Pull Requests*) + **Activity Rail** default to the **right** side (configurable).
   * **Nerd Font with ligatures** enabled by default (`FiraCode Nerd Font`, `CaskaydiaCove Nerd Font`, or `Google Sans Code`).
 * **Shared Diff + Inline Threads Engine:** Reuse the exact same diff + inline-card component for both local *Changes* and GitHub *Pull Requests*.
 * **Live Reload:** External disk edits from the user's CLI agent must auto-reload clean buffers and refresh Git status/diffs without losing scroll position or pending comments.
-* **License Guardrail:** Use Apache-2.0 / MIT / CC0 dependencies only. **Never** copy GPL-3.0 code or assets from Zed.
+* **License Guardrail:** Use Apache-2.0 / MIT / CC0 dependencies only. **Never** copy GPL-licensed code or assets.
 
 ---
 
