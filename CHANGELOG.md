@@ -15,6 +15,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - `ROADMAP.md`: Split Top-Bar Git Branch & Worktree Switcher (`v0.14.0`) and Inline PR Comment Cards (`v0.15.0`) into dedicated milestones.
 
+### Fixed
+- `crates/quark-ui`: Fixed **Split** diff mode in *Pull Requests* so it renders side-by-side left/right columns instead of collapsing to a single inline column.
+
 ## [0.12.0] - 2026-12-11
 
 ### Added

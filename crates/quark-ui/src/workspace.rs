@@ -5642,17 +5642,60 @@ impl WorkspaceView {
                 .into_any_element(),
         ));
 
-        let lines: Vec<Option<DiffLine>> = if self.diff_mode == DiffMode::Inline {
-            hunk.lines.iter().cloned().map(Some).collect()
-        } else {
-            build_split_rows(hunk)
-                .into_iter()
-                .map(|r| r.right.or(r.left))
-                .collect()
-        };
+        if self.diff_mode == DiffMode::Split {
+            for (r_idx, row) in build_split_rows(hunk).into_iter().enumerate() {
+                let right_new_line = row.right.as_ref().and_then(|l| l.new_lineno);
+                let split_row = div()
+                    .w_full()
+                    .flex()
+                    .flex_row()
+                    .child(self.render_pr_split_cell(
+                        file_path,
+                        hunk,
+                        row.left.as_ref(),
+                        (h_idx * 10_000) + r_idx * 2,
+                        false,
+                        cx,
+                    ))
+                    .child(self.render_pr_split_cell(
+                        file_path,
+                        hunk,
+                        row.right.as_ref(),
+                        (h_idx * 10_000) + r_idx * 2 + 1,
+                        true,
+                        cx,
+                    ));
+                items.push((None, split_row.into_any_element()));
 
-        for (l_idx, maybe_line) in lines.into_iter().enumerate() {
-            let Some(line) = maybe_line else { continue };
+                if let Some(new_line) = right_new_line {
+                    for thread in file_threads.iter().filter(|t| t.line == new_line) {
+                        items.push((
+                            Some(thread.id.clone()),
+                            self.render_pr_inline_thread(pr_number, thread, cx),
+                        ));
+                    }
+
+                    if let Some(draft) = &self.pr_new_comment
+                        && draft.file_path == file_path
+                        && draft.end_line == new_line
+                    {
+                        items.push((
+                            None,
+                            self.render_pr_new_comment_composer(
+                                pr_node_id,
+                                pr_number,
+                                &draft.file_path,
+                                draft.end_line,
+                                cx,
+                            ),
+                        ));
+                    }
+                }
+            }
+            return items;
+        }
+
+        for (l_idx, line) in hunk.lines.iter().enumerate() {
             let target_line = line.new_lineno.or(line.old_lineno).unwrap_or(0);
             let bg = match line.kind {
                 DiffLineKind::Addition => Some(rgba_color(p.diff_add_bg)),
@@ -5740,79 +5783,195 @@ impl WorkspaceView {
                 && draft.file_path == file_path
                 && draft.end_line == target_line
             {
-                let node_id = pr_node_id.to_owned();
-                let draft_path = draft.file_path.clone();
-                let draft_line = draft.end_line;
                 items.push((
                     None,
-                    div()
-                        .mx_4()
-                        .my_2()
-                        .p_3()
-                        .rounded_md()
-                        .bg(color(p.bg_surface))
-                        .border_1()
-                        .border_color(color(p.accent_brand))
-                        .flex()
-                        .flex_col()
-                        .gap_2()
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(color(p.text_muted))
-                                .child(format!("New PR review comment on line {draft_line}")),
-                        )
-                        .child(Textarea::new(&self.pr_input))
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap_2()
-                                .child(
-                                    div()
-                                        .id("pr-new-submit")
-                                        .px_3()
-                                        .py(px(4.))
-                                        .rounded_sm()
-                                        .cursor_pointer()
-                                        .bg(color(p.accent_brand))
-                                        .text_xs()
-                                        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                                        .text_color(color(p.bg_canvas))
-                                        .on_click(cx.listener(move |view, _, window, cx| {
-                                            view.submit_new_pr_thread(
-                                                node_id.clone(),
-                                                pr_number,
-                                                draft_path.clone(),
-                                                draft_line,
-                                                window,
-                                                cx,
-                                            );
-                                        }))
-                                        .child("Post Comment"),
-                                )
-                                .child(
-                                    div()
-                                        .id("pr-new-cancel")
-                                        .px_2()
-                                        .py(px(4.))
-                                        .rounded_sm()
-                                        .cursor_pointer()
-                                        .text_xs()
-                                        .text_color(color(p.text_muted))
-                                        .on_click(cx.listener(|view, _, _, cx| {
-                                            view.pr_new_comment = None;
-                                            cx.notify();
-                                        }))
-                                        .child("Cancel"),
-                                ),
-                        )
-                        .into_any_element(),
+                    self.render_pr_new_comment_composer(
+                        pr_node_id,
+                        pr_number,
+                        &draft.file_path,
+                        draft.end_line,
+                        cx,
+                    ),
                 ));
             }
         }
 
         items
+    }
+
+    fn render_pr_split_cell(
+        &self,
+        file_path: &Path,
+        hunk: &DiffHunk,
+        line: Option<&DiffLine>,
+        elem_id: usize,
+        allow_comment: bool,
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::AnyElement {
+        let p = self.palette;
+        let Some(line) = line else {
+            return div()
+                .flex_1()
+                .min_w_0()
+                .overflow_hidden()
+                .min_h(px(22.))
+                .bg(color(p.bg_surface))
+                .border_r_1()
+                .border_color(color(p.border_subtle))
+                .into_any_element();
+        };
+
+        let target_line = line.new_lineno.or(line.old_lineno).unwrap_or(0);
+        let num_str = format!("{target_line:>4}");
+        let (bg, prefix, prefix_fg) = match line.kind {
+            DiffLineKind::Addition => (rgba_color(p.diff_add_bg), "+", color(p.diff_add_fg)),
+            DiffLineKind::Deletion => (rgba_color(p.diff_del_bg), "-", color(p.diff_del_fg)),
+            DiffLineKind::Context => (color(p.bg_canvas), " ", color(p.text_muted)),
+        };
+
+        let path_clone = file_path.to_path_buf();
+        let hunk_ctx = extract_hunk_context(hunk, target_line, target_line);
+
+        div()
+            .flex_1()
+            .min_w_0()
+            .min_h(px(22.))
+            .flex()
+            .items_center()
+            .bg(bg)
+            .border_r_1()
+            .border_color(color(p.border_subtle))
+            .overflow_hidden()
+            .child(
+                div()
+                    .id(("pr-split-add-comment", elem_id))
+                    .w(px(20.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .cursor_pointer()
+                    .text_xs()
+                    .text_color(color(p.accent_brand))
+                    .when(
+                        allow_comment && line.new_lineno.is_some() && target_line > 0,
+                        |el| {
+                            el.on_click(cx.listener(move |view, _, window, cx| {
+                                view.pr_new_comment = Some(CommentDraft {
+                                    file_path: path_clone.clone(),
+                                    start_line: target_line,
+                                    end_line: target_line,
+                                    hunk_context: hunk_ctx.clone(),
+                                    editing_id: None,
+                                });
+                                view.pr_input
+                                    .update(cx, |s, cx| s.set_value("", window, cx));
+                                view.pr_input.update(cx, |s, cx| s.focus(window, cx));
+                                cx.notify();
+                            }))
+                            .child("+")
+                        },
+                    ),
+            )
+            .child(
+                div()
+                    .w(px(36.))
+                    .text_xs()
+                    .text_color(color(p.text_muted))
+                    .child(num_str),
+            )
+            .child(
+                div()
+                    .w(px(16.))
+                    .text_xs()
+                    .text_color(prefix_fg)
+                    .child(prefix),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .pr_3()
+                    .text_color(color(p.text_primary))
+                    .child(line.content.clone()),
+            )
+            .into_any_element()
+    }
+
+    fn render_pr_new_comment_composer(
+        &self,
+        pr_node_id: &str,
+        pr_number: u64,
+        draft_path: &Path,
+        draft_line: u32,
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::AnyElement {
+        let p = self.palette;
+        let node_id = pr_node_id.to_owned();
+        let draft_path = draft_path.to_path_buf();
+        div()
+            .mx_4()
+            .my_2()
+            .p_3()
+            .rounded_md()
+            .bg(color(p.bg_surface))
+            .border_1()
+            .border_color(color(p.accent_brand))
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(color(p.text_muted))
+                    .child(format!("New PR review comment on line {draft_line}")),
+            )
+            .child(Textarea::new(&self.pr_input))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        div()
+                            .id("pr-new-submit")
+                            .px_3()
+                            .py(px(4.))
+                            .rounded_sm()
+                            .cursor_pointer()
+                            .bg(color(p.accent_brand))
+                            .text_xs()
+                            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                            .text_color(color(p.bg_canvas))
+                            .on_click(cx.listener(move |view, _, window, cx| {
+                                view.submit_new_pr_thread(
+                                    node_id.clone(),
+                                    pr_number,
+                                    draft_path.clone(),
+                                    draft_line,
+                                    window,
+                                    cx,
+                                );
+                            }))
+                            .child("Post Comment"),
+                    )
+                    .child(
+                        div()
+                            .id("pr-new-cancel")
+                            .px_2()
+                            .py(px(4.))
+                            .rounded_sm()
+                            .cursor_pointer()
+                            .text_xs()
+                            .text_color(color(p.text_muted))
+                            .on_click(cx.listener(|view, _, _, cx| {
+                                view.pr_new_comment = None;
+                                cx.notify();
+                            }))
+                            .child("Cancel"),
+                    ),
+            )
+            .into_any_element()
     }
 
     fn render_pr_inline_thread(
