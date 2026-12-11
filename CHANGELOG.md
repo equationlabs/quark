@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - `README.md`: Simplified intro copy and removed redundant copyright line from the License section.
 - `README.md`, `CONTRIBUTING.md`, `ROADMAP.md`, `AGENTS.md`, `CHANGELOG.md`, `docs/rust-coding-guidelines.md`: Removed explicit third-party editor comparisons and tightened license guardrail wording.
+- `.github/workflows/security.yml`: Removed `paths-ignore` so `cargo-deny` always runs as a required status check on every PR.
 
 ## [0.13.1] - 2026-12-11
 

@@ -3,17 +3,7 @@ name: Security & Licenses
 on:
   push:
     branches: [main]
-    paths-ignore:
-      - "**/*.md"
-      - "LICENSE"
-      - ".gitignore"
-      - "assets/**"
   pull_request:
-    paths-ignore:
-      - "**/*.md"
-      - "LICENSE"
-      - ".gitignore"
-      - "assets/**"
   schedule:
     - cron: "0 6 * * 1"
   workflow_dispatch:
