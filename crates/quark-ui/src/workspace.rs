@@ -15,7 +15,7 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
     AppContext, ClipboardItem, Context, Entity, FocusHandle, InteractiveElement, IntoElement,
     KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Render,
-    SharedString, StatefulInteractiveElement, Styled, Window, div, px,
+    SharedString, StatefulInteractiveElement, Styled, Window, div, img, px,
 };
 use quark_core::{
     FileNode, FileTree, FuzzyMatch, HandoffContext, PrThreadComment, PrThreadHandoff,
@@ -38,7 +38,10 @@ use quark_terminal::{TerminalConfig, TerminalSession};
 
 use crate::assets::{FileIcon, resolve_file_icon};
 use crate::diff_view::{DiffMode, build_split_rows, extract_hunk_context};
-use crate::language::{FileContent, detect_language, read_file_for_editor};
+use crate::language::{
+    FileContent, IndentationInfo, PreviewKind, detect_indentation, detect_language,
+    detect_preview_kind, read_file_for_editor,
+};
 use crate::terminal_view::{keystroke_to_pty_bytes, resolve_terminal_colors};
 use crate::theme::{QuarkPalette, color, rgba_color, sync_gpui_theme};
 use crate::{
@@ -57,6 +60,14 @@ struct OpenTab {
     dirty: bool,
     /// Non-editable notice when the file is binary, too large, or unreadable.
     notice: Option<String>,
+    /// Rich preview kind when the file is Markdown, SVG, or a raster image.
+    preview_kind: Option<PreviewKind>,
+    /// Whether the tab is currently showing its rich preview instead of raw source.
+    preview_mode: bool,
+    /// Detected indentation style for the file.
+    indentation: IndentationInfo,
+    /// Byte size when displaying a raster image preview.
+    image_size_bytes: Option<u64>,
 }
 
 /// Draft state for a new or edited inline review comment.
@@ -266,6 +277,10 @@ impl WorkspaceView {
                 .line_number(true)
                 .soft_wrap(settings.editor.word_wrap)
         });
+        cx.observe(&editor_state, |_view, _editor, cx| {
+            cx.notify();
+        })
+        .detach();
         let comment_input = cx.new(|cx| {
             TextareaState::new(window, cx).placeholder("Write review feedback for your AI agent...")
         });
@@ -645,6 +660,14 @@ impl WorkspaceView {
                 });
                 self.status_message = Some("Reloaded from disk".to_owned());
             }
+            FileContent::Image { size_bytes } => {
+                if let Some(tab) = self.tabs.get_mut(idx) {
+                    tab.notice = None;
+                    tab.preview_mode = true;
+                    tab.image_size_bytes = Some(size_bytes);
+                }
+                self.status_message = Some("Reloaded from disk".to_owned());
+            }
             FileContent::Binary => {
                 if let Some(tab) = self.tabs.get_mut(idx) {
                     tab.notice = Some("Binary file — preview not supported.".to_owned());
@@ -678,11 +701,21 @@ impl WorkspaceView {
             .unwrap_or("untitled")
             .to_owned();
 
+        let preview_kind = detect_preview_kind(abs_path);
+        let preview_mode = matches!(preview_kind, Some(PreviewKind::RasterImage));
+
         self.tabs.push(OpenTab {
             abs_path: abs_path.to_path_buf(),
             title,
             dirty: false,
             notice: None,
+            preview_kind,
+            preview_mode,
+            indentation: IndentationInfo {
+                use_tabs: self.settings.editor.use_tabs,
+                width: self.settings.editor.tab_size,
+            },
+            image_size_bytes: None,
         });
         let idx = self.tabs.len() - 1;
         self.select_tab(idx, window, cx);
@@ -698,24 +731,36 @@ impl WorkspaceView {
         match read_file_for_editor(&path) {
             FileContent::Text(text) => {
                 self.tabs[idx].notice = None;
-                let lang = detect_language(&path).map(|l| l.id);
+                self.tabs[idx].image_size_bytes = None;
+                self.tabs[idx].indentation = detect_indentation(
+                    &text,
+                    self.settings.editor.use_tabs,
+                    self.settings.editor.tab_size,
+                );
+                let lang = detect_language(&path).map_or("plain", |l| l.id);
                 self.editor_state.update(cx, |editor, cx| {
-                    if let Some(lang_id) = lang {
-                        editor.set_highlighter(lang_id, cx);
-                    }
+                    editor.set_highlighter(lang, cx);
                     editor.set_value(text, window, cx);
                 });
             }
+            FileContent::Image { size_bytes } => {
+                self.tabs[idx].notice = None;
+                self.tabs[idx].preview_mode = true;
+                self.tabs[idx].image_size_bytes = Some(size_bytes);
+            }
             FileContent::Binary => {
+                self.tabs[idx].image_size_bytes = None;
                 self.tabs[idx].notice = Some("Binary file — preview not supported.".to_owned());
             }
             FileContent::TooLarge { size_bytes } => {
+                self.tabs[idx].image_size_bytes = None;
                 self.tabs[idx].notice = Some(format!(
                     "File too large ({:.1} MiB) — limit is 5.0 MiB.",
                     size_bytes as f64 / (1024.0 * 1024.0)
                 ));
             }
             FileContent::ReadError(err) => {
+                self.tabs[idx].image_size_bytes = None;
                 self.tabs[idx].notice = Some(format!("Unable to read file: {err}"));
             }
         }
@@ -930,10 +975,12 @@ impl WorkspaceView {
 
     fn render_editor_area(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let p = self.palette;
-        let active_notice = self
-            .active_tab
-            .and_then(|idx| self.tabs.get(idx))
-            .and_then(|t| t.notice.clone());
+        let active_tab_ref = self.active_tab.and_then(|idx| self.tabs.get(idx));
+        let active_notice = active_tab_ref.and_then(|t| t.notice.clone());
+        let active_preview_toggle = active_tab_ref.and_then(|t| match t.preview_kind {
+            Some(PreviewKind::Markdown | PreviewKind::Svg) => Some(t.preview_mode),
+            _ => None,
+        });
 
         let active_rel_path = self
             .active_tab
@@ -1017,6 +1064,38 @@ impl WorkspaceView {
                             )
                     })),
             )
+            .when_some(active_preview_toggle, |el, is_preview| {
+                el.child(
+                    div()
+                        .id("editor-toggle-preview")
+                        .mr_2()
+                        .px_2()
+                        .py(px(3.))
+                        .rounded_sm()
+                        .cursor_pointer()
+                        .flex_shrink_0()
+                        .text_xs()
+                        .bg(if is_preview {
+                            color(p.accent_brand)
+                        } else {
+                            color(p.bg_elevated)
+                        })
+                        .text_color(if is_preview {
+                            color(p.bg_canvas)
+                        } else {
+                            color(p.text_primary)
+                        })
+                        .on_click(cx.listener(|view, _, _, cx| {
+                            if let Some(idx) = view.active_tab
+                                && let Some(tab) = view.tabs.get_mut(idx)
+                            {
+                                tab.preview_mode = !tab.preview_mode;
+                                cx.notify();
+                            }
+                        }))
+                        .child(if is_preview { "Source" } else { "Preview" }),
+                )
+            })
             .when(!file_pr_threads.is_empty(), |el| {
                 let pr_num = pr_number_for_tab.unwrap_or(0);
                 let count = file_pr_threads.len();
@@ -1068,6 +1147,61 @@ impl WorkspaceView {
                 .text_color(color(p.text_muted))
                 .child(notice)
                 .into_any_element()
+        } else if let Some(tab) = self.active_tab.and_then(|idx| self.tabs.get(idx))
+            && tab.preview_mode
+            && let Some(kind) = tab.preview_kind
+        {
+            match kind {
+                PreviewKind::Markdown => {
+                    let md_text = self.editor_state.read(cx).value().to_string();
+                    let tab_idx = self.active_tab.unwrap_or(0);
+                    div()
+                        .id("editor-markdown-preview")
+                        .flex_1()
+                        .min_h_0()
+                        .size_full()
+                        .overflow_y_scroll()
+                        .p_6()
+                        .bg(color(p.bg_canvas))
+                        .child(TextView::markdown(
+                            SharedString::from(format!("editor-md-preview-{tab_idx}")),
+                            md_text,
+                        ))
+                        .into_any_element()
+                }
+                PreviewKind::Svg | PreviewKind::RasterImage => {
+                    let abs_path = tab.abs_path.clone();
+                    let title = tab.title.clone();
+                    let size_label = tab.image_size_bytes.map(format_byte_size);
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .size_full()
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .justify_center()
+                        .gap_3()
+                        .p_6()
+                        .bg(color(p.bg_canvas))
+                        .child(
+                            div()
+                                .p_4()
+                                .rounded_md()
+                                .bg(color(p.bg_elevated))
+                                .border_1()
+                                .border_color(color(p.border_subtle))
+                                .child(img(abs_path).max_w(px(760.)).max_h(px(540.))),
+                        )
+                        .child(div().text_xs().text_color(color(p.text_muted)).child(
+                            match size_label {
+                                Some(size) => format!("{title} · {size}"),
+                                None => title,
+                            },
+                        ))
+                        .into_any_element()
+                }
+            }
         } else {
             div()
                 .flex_1()
@@ -1515,12 +1649,37 @@ impl WorkspaceView {
             .as_ref()
             .and_then(|s| s.branch.as_deref())
             .unwrap_or("no-git");
-        let active_lang = self
-            .active_tab
-            .and_then(|idx| self.tabs.get(idx))
+        let active_tab = self.active_tab.and_then(|idx| self.tabs.get(idx));
+        let active_lang = active_tab
             .and_then(|t| detect_language(&t.abs_path))
             .map_or("Plain Text", |l| l.display_name);
         let status_note = self.status_message.as_deref().unwrap_or("");
+        let pr_badge = self.selected_pr.as_ref().map(|detail| {
+            let unresolved = detail.threads.iter().filter(|t| !t.is_resolved).count();
+            (detail.summary.number, unresolved)
+        });
+
+        let right_status = match active_tab {
+            Some(tab) if matches!(tab.preview_kind, Some(PreviewKind::RasterImage)) => {
+                let size_text = tab
+                    .image_size_bytes
+                    .map(format_byte_size)
+                    .unwrap_or_else(|| "Image".to_owned());
+                format!("Image · {size_text}")
+            }
+            Some(tab) if tab.notice.is_none() => {
+                let pos = self.editor_state.read(cx).cursor_position();
+                let line = pos.line + 1;
+                let col = pos.character + 1;
+                let indent = tab.indentation.label();
+                if tab.preview_mode {
+                    format!("Ln {line}, Col {col} · {indent} · UTF-8 · {active_lang} · Preview")
+                } else {
+                    format!("Ln {line}, Col {col} · {indent} · UTF-8 · {active_lang}")
+                }
+            }
+            _ => format!("{active_lang} · UTF-8"),
+        };
 
         div()
             .h(px(24.))
@@ -1539,7 +1698,34 @@ impl WorkspaceView {
                     .flex()
                     .items_center()
                     .gap_3()
-                    .child(format!("{branch}   {status_note}"))
+                    .child(branch.to_owned())
+                    .when_some(pr_badge, |el, (pr_num, unresolved)| {
+                        el.child(
+                            div()
+                                .id("status-pr-badge")
+                                .px_1p5()
+                                .py(px(1.))
+                                .rounded_sm()
+                                .cursor_pointer()
+                                .bg(color(p.bg_elevated))
+                                .border_1()
+                                .border_color(color(p.border_subtle))
+                                .text_color(if unresolved > 0 {
+                                    color(p.pr_unresolved)
+                                } else {
+                                    color(p.text_muted)
+                                })
+                                .on_click(cx.listener(|view, _, _, cx| {
+                                    view.active_view = SidebarView::PullRequests;
+                                    view.sidebar_visible = true;
+                                    cx.notify();
+                                }))
+                                .child(format!("PR #{pr_num} · {unresolved} unresolved")),
+                        )
+                    })
+                    .when(!status_note.is_empty(), |el| {
+                        el.child(status_note.to_owned())
+                    })
                     .child(
                         div()
                             .id("status-toggle-terminal")
@@ -1569,7 +1755,17 @@ impl WorkspaceView {
                             .child("Terminal (Cmd+J)"),
                     ),
             )
-            .child(format!("{active_lang} · UTF-8"))
+            .child(right_status)
+    }
+}
+
+fn format_byte_size(bytes: u64) -> String {
+    if bytes >= 1024 * 1024 {
+        format!("{:.1} MiB", bytes as f64 / (1024.0 * 1024.0))
+    } else if bytes >= 1024 {
+        format!("{:.1} KiB", bytes as f64 / 1024.0)
+    } else {
+        format!("{bytes} B")
     }
 }
 
