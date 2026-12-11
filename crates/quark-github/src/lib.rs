@@ -179,10 +179,94 @@ impl PrReviewThread {
     }
 }
 
-/// Full Pull Request detail including parsed diff files and inline review threads.
+/// Status bucket of a GitHub Pull Request CI check (`gh pr checks`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PrCheckStatus {
+    Pass,
+    Fail,
+    Pending,
+    Skipping,
+    Cancel,
+    Unknown,
+}
+
+/// A single CI check run associated with a GitHub Pull Request.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PrCheck {
+    pub name: String,
+    pub workflow: Option<String>,
+    pub status: PrCheckStatus,
+    pub state_label: String,
+    pub link: Option<String>,
+}
+
+/// Aggregate CI rollup state across all checks on a Pull Request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PrChecksRollupState {
+    Passing,
+    Failing,
+    Pending,
+    Empty,
+}
+
+/// Counts and rollup state for a Pull Request's CI checks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PrChecksSummary {
+    pub total: usize,
+    pub passed: usize,
+    pub failed: usize,
+    pub pending: usize,
+    pub state: PrChecksRollupState,
+}
+
+/// Computes aggregate CI check counts and rollup state.
+#[must_use]
+pub fn summarize_pr_checks(checks: &[PrCheck]) -> PrChecksSummary {
+    if checks.is_empty() {
+        return PrChecksSummary {
+            total: 0,
+            passed: 0,
+            failed: 0,
+            pending: 0,
+            state: PrChecksRollupState::Empty,
+        };
+    }
+
+    let mut passed = 0;
+    let mut failed = 0;
+    let mut pending = 0;
+    for check in checks {
+        match check.status {
+            PrCheckStatus::Pass | PrCheckStatus::Skipping => passed += 1,
+            PrCheckStatus::Fail | PrCheckStatus::Cancel => failed += 1,
+            PrCheckStatus::Pending => pending += 1,
+            PrCheckStatus::Unknown => {}
+        }
+    }
+
+    let state = if failed > 0 {
+        PrChecksRollupState::Failing
+    } else if pending > 0 {
+        PrChecksRollupState::Pending
+    } else {
+        PrChecksRollupState::Passing
+    };
+
+    PrChecksSummary {
+        total: checks.len(),
+        passed,
+        failed,
+        pending,
+        state,
+    }
+}
+
+/// Full Pull Request detail including description, CI checks, parsed diff files, and inline review threads.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PullRequestDetail {
     pub summary: PullRequestSummary,
+    pub body: String,
+    pub checks: Vec<PrCheck>,
     pub files: Vec<quark_git::FileDiff>,
     pub threads: Vec<PrReviewThread>,
     pub viewed_files: HashSet<PathBuf>,
@@ -276,6 +360,47 @@ impl GhClient {
         Ok(String::from_utf8_lossy(&output.stdout).into_owned())
     }
 
+    /// Runs `gh pr checks`, tolerating non-zero exit codes (1 = failing, 8 = pending) when stdout holds valid JSON.
+    fn run_gh_checks(&self, args: &[&str]) -> Result<String, GithubError> {
+        let output = Command::new("gh")
+            .args(args)
+            .current_dir(&self.repo_root)
+            .output()
+            .map_err(|err| {
+                if err.kind() == ErrorKind::NotFound {
+                    GithubError::GhNotFound
+                } else {
+                    GithubError::CommandFailed(err.to_string())
+                }
+            })?;
+
+        let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+        if stdout.trim_start().starts_with('[') {
+            return Ok(stdout);
+        }
+
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+            let lower = stderr.to_lowercase();
+            if lower.contains("not logged into")
+                || lower.contains("gh auth login")
+                || lower.contains("authentication")
+            {
+                return Err(GithubError::NotAuthenticated(stderr));
+            }
+            if lower.contains("no checks reported") {
+                return Ok("[]".to_owned());
+            }
+            return Err(GithubError::CommandFailed(if stderr.is_empty() {
+                format!("exit code {}", output.status)
+            } else {
+                stderr
+            }));
+        }
+
+        Ok(stdout)
+    }
+
     /// Detects the GitHub `owner/name` slug for the current repository.
     pub fn detect_repo(&self) -> Result<RepoSlug, GithubError> {
         if let Some(slug) = &self.remote_slug {
@@ -334,6 +459,7 @@ query($owner: String!, $name: String!, $number: Int!) {
       id
       number
       title
+      body
       url
       isDraft
       headRefName
@@ -384,7 +510,28 @@ query($owner: String!, $name: String!, $number: Int!) {
         ])?;
         let repo_flag = format!("{}/{}", slug.owner, slug.name);
         let diff_text = self.run_gh(&["pr", "diff", &num_str, "-R", &repo_flag])?;
-        parse_pr_detail_response(&json, &diff_text)
+        let mut detail = parse_pr_detail_response(&json, &diff_text)?;
+        if let Ok(checks) = self.fetch_pr_checks(number) {
+            detail.checks = checks;
+        }
+        Ok(detail)
+    }
+
+    /// Fetches CI check runs for Pull Request `number` via `gh pr checks`.
+    pub fn fetch_pr_checks(&self, number: u64) -> Result<Vec<PrCheck>, GithubError> {
+        let slug = self.detect_repo()?;
+        let repo_flag = format!("{}/{}", slug.owner, slug.name);
+        let num_str = number.to_string();
+        let json = self.run_gh_checks(&[
+            "pr",
+            "checks",
+            &num_str,
+            "-R",
+            &repo_flag,
+            "--json",
+            "name,state,bucket,link,workflow",
+        ])?;
+        parse_pr_checks_json(&json)
     }
 
     /// Posts a reply to an existing GitHub Pull Request review thread.
@@ -579,6 +726,8 @@ struct PrDetailNode {
     id: String,
     number: u64,
     title: String,
+    #[serde(default)]
+    body: Option<String>,
     url: String,
     is_draft: bool,
     head_ref_name: String,
@@ -745,10 +894,67 @@ pub fn parse_pr_detail_response(
 
     Ok(PullRequestDetail {
         summary,
+        body: pr.body.unwrap_or_default(),
+        checks: Vec::new(),
         files: parse_unified_diff(diff_text),
         threads,
         viewed_files,
     })
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PrCheckJson {
+    name: String,
+    #[serde(default)]
+    state: Option<String>,
+    #[serde(default)]
+    bucket: Option<String>,
+    #[serde(default)]
+    link: Option<String>,
+    #[serde(default)]
+    workflow: Option<String>,
+}
+
+/// Parses `gh pr checks --json name,state,bucket,link,workflow` output.
+pub fn parse_pr_checks_json(json: &str) -> Result<Vec<PrCheck>, GithubError> {
+    let items: Vec<PrCheckJson> =
+        serde_json::from_str(json).map_err(|e| GithubError::ParseError(e.to_string()))?;
+
+    Ok(items
+        .into_iter()
+        .map(|item| {
+            let bucket_lower = item
+                .bucket
+                .as_deref()
+                .unwrap_or_default()
+                .trim()
+                .to_ascii_lowercase();
+            let status = match bucket_lower.as_str() {
+                "pass" => PrCheckStatus::Pass,
+                "fail" => PrCheckStatus::Fail,
+                "pending" => PrCheckStatus::Pending,
+                "skipping" => PrCheckStatus::Skipping,
+                "cancel" => PrCheckStatus::Cancel,
+                _ => PrCheckStatus::Unknown,
+            };
+            let state_label = item
+                .state
+                .filter(|s| !s.trim().is_empty())
+                .or(item.bucket.filter(|b| !b.trim().is_empty()))
+                .unwrap_or_else(|| "UNKNOWN".to_owned());
+            let workflow = item.workflow.filter(|w| !w.trim().is_empty());
+            let link = item.link.filter(|l| !l.trim().is_empty());
+
+            PrCheck {
+                name: item.name,
+                workflow,
+                status,
+                state_label,
+                link,
+            }
+        })
+        .collect())
 }
 
 #[cfg(test)]
@@ -838,6 +1044,7 @@ mod tests {
                 "id": "PR_1",
                 "number": 42,
                 "title": "Add PR viewer",
+                "body": "Adds PR diff viewer.",
                 "url": "https://github.com/equationlabs/quark/pull/42",
                 "isDraft": false,
                 "headRefName": "feat/prs",
@@ -891,6 +1098,8 @@ diff --git a/src/lib.rs b/src/lib.rs
 ";
 
         let detail = parse_pr_detail_response(detail_json, diff).unwrap();
+        assert_eq!(detail.body, "Adds PR diff viewer.");
+        assert!(detail.checks.is_empty());
         assert_eq!(detail.summary.unresolved_threads, 1);
         assert_eq!(detail.files.len(), 1);
         assert_eq!(detail.threads.len(), 1);
@@ -914,5 +1123,46 @@ diff --git a/src/lib.rs b/src/lib.rs
         assert!(is_bot_author("copilot", None));
         assert!(!is_bot_author("racastellanosm", Some("User")));
         assert!(!is_bot_author("alice", None));
+    }
+
+    #[test]
+    fn parses_pr_checks_and_summarizes_rollup() {
+        let json = r#"[
+          { "name": "fmt", "state": "SUCCESS", "bucket": "pass", "link": "https://github.com/org/repo/runs/1", "workflow": "CI" },
+          { "name": "clippy", "state": "FAILURE", "bucket": "fail", "link": "https://github.com/org/repo/runs/2", "workflow": "CI" },
+          { "name": "test-mac", "state": "IN_PROGRESS", "bucket": "pending", "link": "", "workflow": "" },
+          { "name": "docs", "state": "SKIPPED", "bucket": "skipping", "link": null, "workflow": null },
+          { "name": "old", "state": "CANCELLED", "bucket": "cancel", "link": null, "workflow": "Nightly" }
+        ]"#;
+
+        let checks = parse_pr_checks_json(json).unwrap();
+        assert_eq!(checks.len(), 5);
+        assert_eq!(checks[0].status, PrCheckStatus::Pass);
+        assert_eq!(checks[0].workflow.as_deref(), Some("CI"));
+        assert_eq!(checks[1].status, PrCheckStatus::Fail);
+        assert_eq!(checks[2].status, PrCheckStatus::Pending);
+        assert_eq!(checks[2].link, None);
+        assert_eq!(checks[2].workflow, None);
+        assert_eq!(checks[3].status, PrCheckStatus::Skipping);
+        assert_eq!(checks[4].status, PrCheckStatus::Cancel);
+
+        let summary = summarize_pr_checks(&checks);
+        assert_eq!(summary.total, 5);
+        assert_eq!(summary.passed, 2);
+        assert_eq!(summary.failed, 2);
+        assert_eq!(summary.pending, 1);
+        assert_eq!(summary.state, PrChecksRollupState::Failing);
+
+        let empty = parse_pr_checks_json("[]").unwrap();
+        assert!(empty.is_empty());
+        assert_eq!(
+            summarize_pr_checks(&empty).state,
+            PrChecksRollupState::Empty
+        );
+
+        let passing = summarize_pr_checks(&checks[0..1]);
+        assert_eq!(passing.state, PrChecksRollupState::Passing);
+        let pending = summarize_pr_checks(&checks[2..3]);
+        assert_eq!(pending.state, PrChecksRollupState::Pending);
     }
 }

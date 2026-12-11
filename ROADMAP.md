@@ -65,8 +65,8 @@ Quark follows **SemVer** strictly, releasing each milestone incrementally (`v0.1
 - [x] Refactor root `AGENTS.md` into a lean index linking to each crate reference (*progressive disclosure*)
 
 ### `v0.11.0` — Milestone 10: PR Summary, CI Checks & `"Ask My CLI to Review"`
-- [ ] PR description/summary header & CI checks status (`gh pr checks`)
-- [ ] One-click structured review prompt handoff to the user's local AI CLI
+- [x] PR description/summary header & CI checks status (`gh pr checks`)
+- [x] One-click structured review prompt handoff to the user's local AI CLI
 
 ### `v0.12.0` — Milestone 11: Closing Actions (`Approve` / `Request Changes` & Quick Commit)
 - [ ] Submit `Approve` / `Request Changes` reviews to GitHub from Quark
@@ -88,15 +88,19 @@ Quark follows **SemVer** strictly, releasing each milestone incrementally (`v0.1
 - [ ] Standard macOS/editor shortcuts across Editor, Inputs/Textareas, Diff, and Terminal: Undo (`Cmd+Z`), Redo (`Cmd+Shift+Z`), Cut (`Cmd+X`), Copy (`Cmd+C`), Paste (`Cmd+V`), Select All (`Cmd+A`), Find in File (`Cmd+F`), Zoom (`Cmd+=` / `Cmd+-` / `Cmd+0`), Close Window (`Cmd+W`), and Quit (`Cmd+Q`)
 - [ ] Wired into the native macOS menu bar (*Edit*, *Selection*, *View*) so shortcuts and menu items stay in sync
 
-### `v0.16.0` — Milestone 15: Test Coverage Audit & Desktop UI E2E Testing
+### `v0.16.0` — Milestone 15: Quark Visual Identity & UI Polish
+- [ ] Audit and evolve Quark's visual language (`docs/internal/visual_design_spec.md` + `quark-ui`) so the desktop UI has a distinct Quark identity that is not confused with Zed (evolutionary refinement, not a full rewrite)
+- [ ] Refine chrome, surfaces, panel borders, button borders/variants, hover/active states, badges/pills, typography hierarchy, and spacing across Editor, Diff, Pull Requests, Sidebar, and Welcome Window
+
+### `v0.17.0` — Milestone 16: Test Coverage Audit & Desktop UI E2E Testing
 - [ ] Audit unit & integration test coverage across all crates (`cargo-llvm-cov`) and close critical coverage gaps
 - [ ] Automated Desktop UI E2E / regression test suite (GPUI headless `TestAppContext` / `#[gpui::test]` flows + macOS smoke tests) integrated into CI and locally with the Makefile when possible
 
-### `v0.17.0` — Milestone 16: Landing Page, Installers & Publishing Pipeline
+### `v0.18.0` — Milestone 17: Landing Page, Installers & Publishing Pipeline
 - [ ] Lightweight landing & download page (`quark.equationlabs.io`, domain TBD) with automated publishing pipeline (e.g., Cloudflare Pages)
 - [ ] Homebrew Cask & `curl` install script (`zed.dev/download` philosophy) ready to point to GitHub Releases
 
-### `v1.0.0` — Milestone 17: Native macOS Packaging & Distribution
+### `v1.0.0` — Milestone 18: Native macOS Packaging & Distribution
 - [ ] Native macOS `.app` bundle (`Quark.app`, `.icns` generated from `assets/quark_app_icon.svg`)
 - [ ] `.dmg` distribution via GitHub Releases
 - [ ] `quark` CLI `PATH` installation (`quark .`, `quark diff`, `quark pr [number|url]`)

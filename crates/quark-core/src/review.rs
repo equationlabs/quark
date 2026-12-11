@@ -255,6 +255,144 @@ pub fn format_pr_threads_for_agent(
     out
 }
 
+/// Summary of a changed file included in an `"Ask My CLI to Review"` prompt.
+#[derive(Debug, Clone, Copy)]
+pub struct ReviewRequestFile<'a> {
+    pub path: &'a Path,
+    pub additions: usize,
+    pub deletions: usize,
+}
+
+/// Summary of a failing CI check included in an `"Ask My CLI to Review"` prompt.
+#[derive(Debug, Clone, Copy)]
+pub struct ReviewRequestCheck<'a> {
+    pub name: &'a str,
+    pub status_label: &'a str,
+    pub link: Option<&'a str>,
+}
+
+/// Context for generating a structured `"Ask My CLI to Review"` prompt.
+#[derive(Debug, Clone, Copy)]
+pub struct ReviewRequestContext<'a> {
+    pub repo_name: &'a str,
+    pub branch: Option<&'a str>,
+    pub base_branch: Option<&'a str>,
+    pub pr_number: Option<u64>,
+    pub pr_title: Option<&'a str>,
+    pub pr_url: Option<&'a str>,
+    pub pr_body: Option<&'a str>,
+    pub files: &'a [ReviewRequestFile<'a>],
+    pub failing_checks: &'a [ReviewRequestCheck<'a>],
+    pub unresolved_thread_count: usize,
+    pub diff_command: Option<&'a str>,
+}
+
+const MAX_PR_BODY_CHARS: usize = 1500;
+
+fn truncate_chars(input: &str, max_chars: usize) -> (&str, bool) {
+    match input.char_indices().nth(max_chars) {
+        Some((idx, _)) => (&input[..idx], true),
+        None => (input, false),
+    }
+}
+
+/// Serializes a PR or local branch into a structured code-review prompt for external AI CLIs.
+#[must_use]
+pub fn format_review_request_for_agent(ctx: &ReviewRequestContext<'_>) -> String {
+    let mut out = String::new();
+    if let Some(pr_num) = ctx.pr_number {
+        let _ = write!(
+            out,
+            "Please perform a thorough code review of Pull Request #{pr_num} in repository `{}`",
+            ctx.repo_name
+        );
+    } else {
+        let _ = write!(
+            out,
+            "Please perform a thorough code review of the current changes in repository `{}`",
+            ctx.repo_name
+        );
+    }
+
+    match (ctx.branch, ctx.base_branch) {
+        (Some(head), Some(base)) => {
+            let _ = write!(out, " (`{head}` -> `{base}`)");
+        }
+        (Some(head), None) => {
+            let _ = write!(out, " (branch `{head}`)");
+        }
+        _ => {}
+    }
+    out.push_str(".\n");
+
+    if let Some(title) = ctx.pr_title.map(str::trim).filter(|t| !t.is_empty()) {
+        let _ = writeln!(out, "Title: {title}");
+    }
+    if let Some(url) = ctx.pr_url.map(str::trim).filter(|u| !u.is_empty()) {
+        let _ = writeln!(out, "PR: {url}");
+    }
+
+    if let Some(body) = ctx.pr_body.map(str::trim).filter(|b| !b.is_empty()) {
+        let (snippet, truncated) = truncate_chars(body, MAX_PR_BODY_CHARS);
+        out.push_str("\n## PR Description\n");
+        out.push_str(snippet.trim_end());
+        if truncated {
+            out.push_str("\n... (truncated)");
+        }
+        out.push('\n');
+    }
+
+    if !ctx.failing_checks.is_empty() {
+        out.push_str("\n## Failing CI Checks\n");
+        for check in ctx.failing_checks {
+            if let Some(link) = check.link.filter(|l| !l.trim().is_empty()) {
+                let _ = writeln!(
+                    out,
+                    "- **{}** ({}) — {link}",
+                    check.name, check.status_label
+                );
+            } else {
+                let _ = writeln!(out, "- **{}** ({})", check.name, check.status_label);
+            }
+        }
+    }
+
+    if !ctx.files.is_empty() {
+        let _ = writeln!(out, "\n## Changed Files ({})", ctx.files.len());
+        for file in ctx.files {
+            let _ = writeln!(
+                out,
+                "- `{}` (+{} / -{})",
+                file.path.display(),
+                file.additions,
+                file.deletions
+            );
+        }
+    }
+
+    if ctx.unresolved_thread_count > 0 {
+        let _ = writeln!(
+            out,
+            "\nNote: There are currently {} unresolved PR review thread(s).",
+            ctx.unresolved_thread_count
+        );
+    }
+
+    if let Some(cmd) = ctx.diff_command.map(str::trim).filter(|c| !c.is_empty()) {
+        out.push_str("\n## Inspect Full Diff\n```bash\n");
+        out.push_str(cmd);
+        out.push_str("\n```\n");
+    }
+
+    out.push_str(
+        "\n## Review Instructions\n\
+         - Focus on correctness, edge cases, error handling, security, regressions, and test coverage.\n\
+         - Report actionable findings grouped by `file:line` with concrete fix suggestions.\n",
+    );
+
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::{Path, PathBuf};
@@ -365,5 +503,77 @@ mod pr_handoff_tests {
         assert!(md.contains("@coderabbitai"));
         assert!(md.contains("lines 10-12, unresolved"));
         assert!(md.contains("Consider handling empty input."));
+    }
+
+    #[test]
+    fn format_review_request_for_pr_and_local_changes() {
+        use super::{
+            ReviewRequestCheck, ReviewRequestContext, ReviewRequestFile,
+            format_review_request_for_agent,
+        };
+
+        let files = [
+            ReviewRequestFile {
+                path: Path::new("crates/quark-github/src/lib.rs"),
+                additions: 42,
+                deletions: 3,
+            },
+            ReviewRequestFile {
+                path: Path::new("crates/quark-ui/src/workspace.rs"),
+                additions: 18,
+                deletions: 1,
+            },
+        ];
+        let failing = [ReviewRequestCheck {
+            name: "clippy",
+            status_label: "FAILURE",
+            link: Some("https://github.com/equationlabs/quark/runs/99"),
+        }];
+        let pr_ctx = ReviewRequestContext {
+            repo_name: "quark",
+            branch: Some("feat/m10"),
+            base_branch: Some("main"),
+            pr_number: Some(15),
+            pr_title: Some("Add PR summary & CI checks"),
+            pr_url: Some("https://github.com/equationlabs/quark/pull/15"),
+            pr_body: Some("Implements PR summary header and `gh pr checks` integration."),
+            files: &files,
+            failing_checks: &failing,
+            unresolved_thread_count: 2,
+            diff_command: Some("gh pr diff 15"),
+        };
+        let pr_prompt = format_review_request_for_agent(&pr_ctx);
+        assert!(
+            pr_prompt.contains("Pull Request #15 in repository `quark` (`feat/m10` -> `main`)")
+        );
+        assert!(pr_prompt.contains("## PR Description"));
+        assert!(pr_prompt.contains("## Failing CI Checks"));
+        assert!(pr_prompt.contains("**clippy** (FAILURE)"));
+        assert!(pr_prompt.contains("## Changed Files (2)"));
+        assert!(pr_prompt.contains("2 unresolved PR review thread(s)"));
+        assert!(pr_prompt.contains("gh pr diff 15"));
+        assert!(pr_prompt.contains("## Review Instructions"));
+
+        let long_body = "á".repeat(1600);
+        let local_ctx = ReviewRequestContext {
+            repo_name: "quark",
+            branch: Some("feat/local"),
+            base_branch: None,
+            pr_number: None,
+            pr_title: None,
+            pr_url: None,
+            pr_body: Some(&long_body),
+            files: &files[..1],
+            failing_checks: &[],
+            unresolved_thread_count: 0,
+            diff_command: Some("git diff"),
+        };
+        let local_prompt = format_review_request_for_agent(&local_ctx);
+        assert!(
+            local_prompt.contains("current changes in repository `quark` (branch `feat/local`)")
+        );
+        assert!(local_prompt.contains("... (truncated)"));
+        assert!(!local_prompt.contains("## Failing CI Checks"));
+        assert!(local_prompt.contains("git diff"));
     }
 }

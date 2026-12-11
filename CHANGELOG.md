@@ -5,6 +5,13 @@ All notable changes to **Quark IDE** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.11.0] - 2026-12-11
+
+### Added
+- `crates/quark-github`: PR Markdown description (`PullRequestDetail.body`) and CI checks integration via `gh pr checks` (`PrCheck`, `PrCheckStatus`, `PrChecksSummary`, `summarize_pr_checks`, `parse_pr_checks_json`, `GhClient::fetch_pr_checks`).
+- `crates/quark-core`: `"Ask My CLI to Review"` structured prompt serializer (`format_review_request_for_agent`, `ReviewRequestContext`, `ReviewRequestFile`, `ReviewRequestCheck`).
+- `crates/quark-ui`: Collapsible PR Summary header with native Markdown (`TextView::markdown`), CI Checks rollup pill with refresh & expandable check links, and one-click `"Ask CLI to Review"` handoff in both *Pull Requests* and *Changes*.
+
 ## [0.10.0] - 2026-12-11
 
 ### Changed

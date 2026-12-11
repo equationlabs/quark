@@ -13,8 +13,9 @@ pub mod watcher;
 
 pub use error::CoreError;
 pub use review::{
-    HandoffContext, PrThreadComment, PrThreadHandoff, ReviewComment, ReviewStore,
-    format_comments_for_agent, format_pr_threads_for_agent,
+    HandoffContext, PrThreadComment, PrThreadHandoff, ReviewComment, ReviewRequestCheck,
+    ReviewRequestContext, ReviewRequestFile, ReviewStore, format_comments_for_agent,
+    format_pr_threads_for_agent, format_review_request_for_agent,
 };
 pub use search::{
     FuzzyMatch, SearchMatch, SearchOptions, SearchResults, fuzzy_find_files, search_project,
