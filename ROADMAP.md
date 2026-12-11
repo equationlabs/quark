@@ -69,8 +69,8 @@ Quark follows **SemVer** strictly, releasing each milestone incrementally (`v0.1
 - [x] One-click structured review prompt handoff to the user's local AI CLI
 
 ### `v0.12.0` — Milestone 11: Closing Actions (`Approve` / `Request Changes` & Quick Commit)
-- [ ] Submit `Approve` / `Request Changes` reviews to GitHub from Quark
-- [ ] Stage & commit quick surgical edits without leaving the app
+- [x] Submit `Approve` / `Request Changes` reviews to GitHub from Quark
+- [x] Stage & commit quick surgical edits without leaving the app
 
 ### `v0.13.0` — Milestone 12: Editor Polish, Previews & Workspace Bar
 - [ ] Toggleable rich preview for Markdown (`.md`), SVG, and image files (`.png`, `.jpg`, `.webp`)

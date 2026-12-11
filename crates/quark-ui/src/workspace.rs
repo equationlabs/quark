@@ -27,10 +27,11 @@ use quark_core::{
 };
 use quark_git::{
     DiffHunk, DiffLine, DiffLineKind, DiffTarget, FileDiff, FileGitStatus, RepoSnapshot,
-    compute_diff, detect_base_branch, inspect_repo,
+    commit_staged, compute_diff, detect_base_branch, inspect_repo, stage_all, stage_file,
+    unstage_all, unstage_file,
 };
 use quark_github::{
-    GhClient, PrCheckStatus, PrChecksRollupState, PrReviewThread, PullRequestDetail,
+    GhClient, PrCheckStatus, PrChecksRollupState, PrReviewEvent, PrReviewThread, PullRequestDetail,
     PullRequestSummary, RepoSlug, summarize_pr_checks,
 };
 use quark_terminal::{TerminalConfig, TerminalSession};
@@ -162,8 +163,16 @@ pub struct WorkspaceView {
     pr_summary_expanded: bool,
     pr_summary_height: f32,
     pr_summary_resize_drag: Option<(f32, f32)>,
+    sidebar_width: f32,
+    sidebar_resize_drag: Option<(f32, f32)>,
     pr_checks_expanded: bool,
     pr_checks_loading: bool,
+    pr_review_composer_open: bool,
+    pr_review_event: PrReviewEvent,
+    pr_review_input: Entity<TextareaState>,
+    pr_review_submitting: bool,
+    commit_message_input: Entity<TextareaState>,
+    committing: bool,
     pr_diff_scroll: gpui_kit::ScrollHandle,
     pending_pr_scroll_thread: Option<String>,
     status_message: Option<String>,
@@ -267,6 +276,12 @@ impl WorkspaceView {
         let pr_input = cx.new(|cx| {
             TextareaState::new(window, cx).placeholder("Write a reply or review comment...")
         });
+        let pr_review_input = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .placeholder("Review summary (required for Request Changes / Comment)...")
+        });
+        let commit_message_input =
+            cx.new(|cx| TextareaState::new(window, cx).placeholder("Commit message..."));
         let terminal_focus = cx.focus_handle();
 
         cx.subscribe_in(
@@ -378,8 +393,16 @@ impl WorkspaceView {
             pr_summary_expanded: true,
             pr_summary_height: 220.0,
             pr_summary_resize_drag: None,
+            sidebar_width: 280.0,
+            sidebar_resize_drag: None,
             pr_checks_expanded: false,
             pr_checks_loading: false,
+            pr_review_composer_open: false,
+            pr_review_event: PrReviewEvent::Approve,
+            pr_review_input,
+            pr_review_submitting: false,
+            commit_message_input,
+            committing: false,
             pr_diff_scroll: gpui_kit::ScrollHandle::new(),
             pending_pr_scroll_thread: None,
             status_message: None,
@@ -1310,7 +1333,7 @@ impl WorkspaceView {
         };
 
         div()
-            .w(px(260.))
+            .w(px(self.sidebar_width))
             .flex_shrink_0()
             .h_full()
             .flex()
@@ -1321,6 +1344,31 @@ impl WorkspaceView {
             .border_color(color(p.border_subtle))
             .child(header)
             .child(content)
+    }
+
+    fn render_sidebar_resize_handle(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = self.palette;
+        let is_dragging = self.sidebar_resize_drag.is_some();
+
+        div()
+            .id("sidebar-resize-handle")
+            .w(px(4.))
+            .h_full()
+            .flex_shrink_0()
+            .cursor_col_resize()
+            .bg(if is_dragging {
+                color(p.accent_brand)
+            } else {
+                color(p.bg_canvas)
+            })
+            .hover(|s| s.bg(color(p.bg_elevated)))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|view, ev: &MouseDownEvent, _, cx| {
+                    view.sidebar_resize_drag = Some((f32::from(ev.position.x), view.sidebar_width));
+                    cx.notify();
+                }),
+            )
     }
 
     fn render_activity_rail(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -1559,14 +1607,18 @@ impl Render for WorkspaceView {
             SidebarPosition::Right => {
                 body = body.child(center);
                 if self.sidebar_visible {
-                    body = body.child(self.render_sidebar(cx));
+                    body = body
+                        .child(self.render_sidebar_resize_handle(cx))
+                        .child(self.render_sidebar(cx));
                 }
                 body = body.child(self.render_activity_rail(cx));
             }
             SidebarPosition::Left => {
                 body = body.child(self.render_activity_rail(cx));
                 if self.sidebar_visible {
-                    body = body.child(self.render_sidebar(cx));
+                    body = body
+                        .child(self.render_sidebar(cx))
+                        .child(self.render_sidebar_resize_handle(cx));
                 }
                 body = body.child(center);
             }
@@ -1584,11 +1636,22 @@ impl Render for WorkspaceView {
                     view.pr_summary_height = (start_h + dy).clamp(80.0, 600.0);
                     cx.notify();
                 }
+                if let Some((start_x, start_w)) = view.sidebar_resize_drag {
+                    let dx = f32::from(ev.position.x) - start_x;
+                    let new_w = match view.settings.sidebar_position {
+                        SidebarPosition::Right => start_w - dx,
+                        SidebarPosition::Left => start_w + dx,
+                    };
+                    view.sidebar_width = new_w.clamp(200.0, 640.0);
+                    cx.notify();
+                }
             }))
             .on_mouse_up(
                 MouseButton::Left,
                 cx.listener(|view, _: &MouseUpEvent, _, cx| {
-                    if view.pr_summary_resize_drag.take().is_some() {
+                    let changed = view.pr_summary_resize_drag.take().is_some()
+                        || view.sidebar_resize_drag.take().is_some();
+                    if changed {
                         cx.notify();
                     }
                 }),
@@ -1596,7 +1659,9 @@ impl Render for WorkspaceView {
             .on_mouse_up_out(
                 MouseButton::Left,
                 cx.listener(|view, _: &MouseUpEvent, _, cx| {
-                    if view.pr_summary_resize_drag.take().is_some() {
+                    let changed = view.pr_summary_resize_drag.take().is_some()
+                        || view.sidebar_resize_drag.take().is_some();
+                    if changed {
                         cx.notify();
                     }
                 }),
@@ -1714,85 +1779,161 @@ impl WorkspaceView {
                 )
             });
 
-        let diff_list = div()
-            .id("changes-file-list")
-            .flex_1()
-            .overflow_y_scroll()
-            .py_1()
-            .children(self.file_diffs.iter().enumerate().map(|(idx, diff)| {
-                let is_selected = self
-                    .selected_diff_path
-                    .as_ref()
-                    .is_some_and(|sel| sel == &diff.path);
-                let path = diff.path.clone();
-                let comment_count = self.review_store.count_for_file(&diff.path);
-                let badge_fg = status_color(p, diff.status);
+        let can_stage_and_commit = self.remote_repo.is_none() && is_working_tree;
+        let staged_count = self
+            .repo_snapshot
+            .as_ref()
+            .map_or(0, |s| s.staged_paths.len());
 
-                div()
-                    .id(("diff-file", idx))
-                    .h(px(26.))
-                    .px_3()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap_2()
-                    .cursor_pointer()
-                    .bg(if is_selected {
-                        color(p.bg_elevated)
-                    } else {
-                        color(p.bg_surface)
-                    })
-                    .text_xs()
-                    .on_click(cx.listener(move |view, _, _, cx| {
-                        view.selected_diff_path = Some(path.clone());
-                        cx.notify();
-                    }))
-                    .child(
+        let diff_list = if can_stage_and_commit {
+            let staged_diffs: Vec<&FileDiff> = self
+                .file_diffs
+                .iter()
+                .filter(|d| {
+                    self.repo_snapshot
+                        .as_ref()
+                        .is_some_and(|s| s.staged_paths.contains(&d.path))
+                })
+                .collect();
+            let unstaged_diffs: Vec<&FileDiff> = self
+                .file_diffs
+                .iter()
+                .filter(|d| {
+                    self.repo_snapshot
+                        .as_ref()
+                        .is_none_or(|s| s.unstaged_paths.contains(&d.path))
+                })
+                .collect();
+
+            let mut staged_rows = Vec::with_capacity(staged_diffs.len());
+            for (idx, diff) in staged_diffs.iter().enumerate() {
+                staged_rows.push(self.render_change_file_row(
+                    "diff-file-staged",
+                    "diff-toggle-staged",
+                    idx,
+                    diff,
+                    true,
+                    true,
+                    cx,
+                ));
+            }
+            let mut unstaged_rows = Vec::with_capacity(unstaged_diffs.len());
+            for (idx, diff) in unstaged_diffs.iter().enumerate() {
+                unstaged_rows.push(self.render_change_file_row(
+                    "diff-file-unstaged",
+                    "diff-toggle-unstaged",
+                    idx,
+                    diff,
+                    false,
+                    true,
+                    cx,
+                ));
+            }
+            let staged_len = staged_diffs.len();
+            let unstaged_len = unstaged_diffs.len();
+
+            div()
+                .id("changes-file-list")
+                .flex_1()
+                .overflow_y_scroll()
+                .py_1()
+                .when(staged_len == 0 && unstaged_len == 0, |el| {
+                    el.child(
                         div()
-                            .flex()
-                            .flex_wrap()
-                            .items_center()
-                            .gap_1()
+                            .px_3()
+                            .py_2()
                             .text_xs()
-                            .overflow_hidden()
+                            .text_color(color(p.text_muted))
+                            .child("Working tree clean"),
+                    )
+                })
+                .when(staged_len > 0, |el| {
+                    el.child(
+                        div()
+                            .px_3()
+                            .py(px(4.))
+                            .flex()
+                            .items_center()
+                            .justify_between()
                             .child(
                                 div()
+                                    .text_xs()
                                     .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                                    .text_color(color(badge_fg))
-                                    .child(diff.status.badge()),
+                                    .text_color(color(0x22C55E))
+                                    .child(format!("STAGED CHANGES ({staged_len})")),
                             )
                             .child(
                                 div()
-                                    .truncate()
-                                    .text_color(color(p.text_primary))
-                                    .child(diff.path.display().to_string()),
+                                    .id("changes-unstage-all")
+                                    .px_2()
+                                    .py(px(1.))
+                                    .rounded_sm()
+                                    .cursor_pointer()
+                                    .bg(color(p.bg_elevated))
+                                    .text_xs()
+                                    .text_color(color(p.text_muted))
+                                    .on_click(cx.listener(|view, _, _, cx| {
+                                        view.unstage_all_files(cx);
+                                    }))
+                                    .child("Unstage All"),
                             ),
                     )
-                    .child(
+                    .children(staged_rows)
+                })
+                .when(unstaged_len > 0, |el| {
+                    el.child(
                         div()
+                            .px_3()
+                            .py(px(4.))
+                            .mt_1()
                             .flex()
-                            .flex_wrap()
                             .items_center()
-                            .gap_1()
-                            .text_xs()
-                            .when(comment_count > 0, |el| {
-                                el.child(
-                                    div()
-                                        .px_1()
-                                        .rounded_sm()
-                                        .bg(color(p.accent_brand))
-                                        .text_color(color(p.bg_canvas))
-                                        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                                        .child(format!("{comment_count}")),
-                                )
-                            })
+                            .justify_between()
                             .child(
                                 div()
+                                    .text_xs()
+                                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                                     .text_color(color(p.text_muted))
-                                    .child(format!("+{} -{}", diff.additions, diff.deletions)),
+                                    .child(format!("UNSTAGED CHANGES ({unstaged_len})")),
+                            )
+                            .child(
+                                div()
+                                    .id("changes-stage-all")
+                                    .px_2()
+                                    .py(px(1.))
+                                    .rounded_sm()
+                                    .cursor_pointer()
+                                    .bg(color(p.bg_elevated))
+                                    .text_xs()
+                                    .text_color(color(p.text_primary))
+                                    .on_click(cx.listener(|view, _, _, cx| {
+                                        view.stage_all_files(cx);
+                                    }))
+                                    .child("Stage All"),
                             ),
                     )
-            }));
+                    .children(unstaged_rows)
+                })
+        } else {
+            let mut rows = Vec::with_capacity(self.file_diffs.len());
+            for (idx, diff) in self.file_diffs.iter().enumerate() {
+                rows.push(self.render_change_file_row(
+                    "diff-file",
+                    "diff-toggle",
+                    idx,
+                    diff,
+                    false,
+                    false,
+                    cx,
+                ));
+            }
+            div()
+                .id("changes-file-list")
+                .flex_1()
+                .overflow_y_scroll()
+                .py_1()
+                .children(rows)
+        };
 
         let pending_count = self.review_store.comments.len();
         let summary_panel =
@@ -1884,6 +2025,59 @@ impl WorkspaceView {
                         ),
                 );
 
+        let quick_commit_panel = can_stage_and_commit.then(|| {
+            let can_commit = staged_count > 0 && !self.committing;
+            let commit_label = if self.committing {
+                "Committing...".to_owned()
+            } else {
+                format!("Commit ({staged_count} staged)")
+            };
+            div()
+                .p_2()
+                .border_t_1()
+                .border_color(color(p.border_subtle))
+                .flex()
+                .flex_col()
+                .gap_1()
+                .child(
+                    div()
+                        .h(px(58.))
+                        .rounded_sm()
+                        .border_1()
+                        .border_color(color(p.border_subtle))
+                        .child(Textarea::new(&self.commit_message_input).h_full()),
+                )
+                .child(
+                    div()
+                        .id("changes-quick-commit")
+                        .w_full()
+                        .py(px(5.))
+                        .rounded_sm()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_xs()
+                        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                        .bg(if can_commit {
+                            color(p.accent_brand)
+                        } else {
+                            color(p.bg_elevated)
+                        })
+                        .text_color(if can_commit {
+                            color(p.bg_canvas)
+                        } else {
+                            color(p.text_muted)
+                        })
+                        .when(can_commit, |el| {
+                            el.cursor_pointer()
+                                .on_click(cx.listener(|view, _, window, cx| {
+                                    view.commit_staged_changes(window, cx);
+                                }))
+                        })
+                        .child(commit_label),
+                )
+        });
+
         div()
             .flex_1()
             .flex()
@@ -1891,8 +2085,126 @@ impl WorkspaceView {
             .overflow_hidden()
             .child(target_bar)
             .child(diff_list)
+            .when_some(quick_commit_panel, |el, panel| el.child(panel))
             .child(summary_panel)
             .into_any_element()
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn render_change_file_row(
+        &self,
+        row_id_prefix: &'static str,
+        toggle_id_prefix: &'static str,
+        idx: usize,
+        diff: &FileDiff,
+        is_staged_section: bool,
+        show_stage_toggle: bool,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let p = self.palette;
+        let is_selected = self
+            .selected_diff_path
+            .as_ref()
+            .is_some_and(|sel| sel == &diff.path);
+        let path = diff.path.clone();
+        let stage_path = diff.path.clone();
+        let comment_count = self.review_store.count_for_file(&diff.path);
+        let badge_fg = status_color(p, diff.status);
+
+        div()
+            .id((row_id_prefix, idx))
+            .h(px(26.))
+            .flex_shrink_0()
+            .px_3()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap_2()
+            .cursor_pointer()
+            .bg(if is_selected {
+                color(p.bg_elevated)
+            } else {
+                color(p.bg_surface)
+            })
+            .text_xs()
+            .on_click(cx.listener(move |view, _, _, cx| {
+                view.selected_diff_path = Some(path.clone());
+                cx.notify();
+            }))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .text_xs()
+                    .overflow_hidden()
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                            .text_color(color(badge_fg))
+                            .child(diff.status.badge()),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_color(color(p.text_primary))
+                            .child(diff.path.display().to_string()),
+                    ),
+            )
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .text_xs()
+                    .when(comment_count > 0, |el| {
+                        el.child(
+                            div()
+                                .px_1()
+                                .rounded_sm()
+                                .bg(color(p.accent_brand))
+                                .text_color(color(p.bg_canvas))
+                                .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                                .child(format!("{comment_count}")),
+                        )
+                    })
+                    .child(
+                        div()
+                            .text_color(color(p.text_muted))
+                            .child(format!("+{} -{}", diff.additions, diff.deletions)),
+                    )
+                    .when(show_stage_toggle, |el| {
+                        el.child(
+                            div()
+                                .id((toggle_id_prefix, idx))
+                                .px_1()
+                                .rounded_sm()
+                                .cursor_pointer()
+                                .bg(color(p.bg_elevated))
+                                .text_color(if is_staged_section {
+                                    color(p.text_muted)
+                                } else {
+                                    color(0x22C55E)
+                                })
+                                .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                                .on_click(cx.listener(move |view, _, _, cx| {
+                                    cx.stop_propagation();
+                                    view.toggle_stage_file(
+                                        stage_path.clone(),
+                                        is_staged_section,
+                                        cx,
+                                    );
+                                }))
+                                .child(if is_staged_section { "−" } else { "+" }),
+                        )
+                    }),
+            )
     }
 
     fn render_diff_viewer(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -2171,7 +2483,7 @@ impl WorkspaceView {
         line: &DiffLine,
         elem_id: usize,
         cx: &mut Context<Self>,
-    ) -> impl IntoElement {
+    ) -> impl IntoElement + use<> {
         let p = self.palette;
         let line_no = line.new_lineno.or(line.old_lineno).unwrap_or(0);
         let old_str = line
@@ -2251,7 +2563,7 @@ impl WorkspaceView {
         line: Option<&DiffLine>,
         elem_id: usize,
         cx: &mut Context<Self>,
-    ) -> impl IntoElement {
+    ) -> impl IntoElement + use<> {
         let p = self.palette;
         let Some(line) = line else {
             return div()
@@ -3706,6 +4018,173 @@ impl WorkspaceView {
         cx.notify();
     }
 
+    fn submit_pr_review(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.pr_review_submitting {
+            return;
+        }
+        let Some(detail) = &self.selected_pr else {
+            return;
+        };
+
+        let body = self.pr_review_input.read(cx).value().to_string();
+        if body.trim().is_empty()
+            && matches!(
+                self.pr_review_event,
+                PrReviewEvent::RequestChanges | PrReviewEvent::Comment
+            )
+        {
+            self.status_message = Some("Please enter a comment before submitting.".to_owned());
+            cx.notify();
+            return;
+        }
+
+        let pr_node_id = detail.summary.node_id.clone();
+        let pr_number = detail.summary.number;
+        let event = self.pr_review_event;
+        let client = self.gh_client();
+        self.pr_review_submitting = true;
+        cx.notify();
+
+        cx.spawn_in(window, async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    let body_opt = (!body.trim().is_empty()).then_some(body.as_str());
+                    client.submit_pr_review(&pr_node_id, event, body_opt)
+                })
+                .await;
+
+            let _ = this.update_in(cx, |view, window, cx| {
+                view.pr_review_submitting = false;
+                match result {
+                    Ok(()) => {
+                        view.pr_review_composer_open = false;
+                        view.pr_review_input
+                            .update(cx, |state, cx| state.set_value("", window, cx));
+                        view.status_message = Some(format!(
+                            "Submitted {} review on PR #{pr_number}",
+                            event.label()
+                        ));
+                        view.load_pr_detail(pr_number, window, cx);
+                    }
+                    Err(err) => {
+                        view.status_message = Some(format!("Failed to submit review: {err}"));
+                        cx.notify();
+                    }
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn toggle_stage_file(
+        &mut self,
+        rel_path: PathBuf,
+        currently_staged: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let result = if currently_staged {
+            unstage_file(&self.repo_root, &rel_path)
+        } else {
+            stage_file(&self.repo_root, &rel_path)
+        };
+
+        match result {
+            Ok(()) => {
+                self.refresh_repo_and_tree();
+                self.status_message = Some(format!(
+                    "{} {}",
+                    if currently_staged {
+                        "Unstaged"
+                    } else {
+                        "Staged"
+                    },
+                    rel_path.display()
+                ));
+            }
+            Err(err) => {
+                self.status_message = Some(format!("Git stage failed: {err}"));
+            }
+        }
+        cx.notify();
+    }
+
+    fn stage_all_files(&mut self, cx: &mut Context<Self>) {
+        match stage_all(&self.repo_root) {
+            Ok(()) => {
+                self.refresh_repo_and_tree();
+                self.status_message = Some("Staged all changes".to_owned());
+            }
+            Err(err) => {
+                self.status_message = Some(format!("Stage all failed: {err}"));
+            }
+        }
+        cx.notify();
+    }
+
+    fn unstage_all_files(&mut self, cx: &mut Context<Self>) {
+        match unstage_all(&self.repo_root) {
+            Ok(()) => {
+                self.refresh_repo_and_tree();
+                self.status_message = Some("Unstaged all changes".to_owned());
+            }
+            Err(err) => {
+                self.status_message = Some(format!("Unstage all failed: {err}"));
+            }
+        }
+        cx.notify();
+    }
+
+    fn commit_staged_changes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.committing || self.remote_repo.is_some() {
+            return;
+        }
+        let staged_count = self
+            .repo_snapshot
+            .as_ref()
+            .map_or(0, |s| s.staged_paths.len());
+        if staged_count == 0 {
+            self.status_message = Some("Stage at least one file before committing.".to_owned());
+            cx.notify();
+            return;
+        }
+        let message = self.commit_message_input.read(cx).value().to_string();
+        if message.trim().is_empty() {
+            self.status_message = Some("Enter a commit message first.".to_owned());
+            cx.notify();
+            return;
+        }
+
+        let root = self.repo_root.clone();
+        self.committing = true;
+        cx.notify();
+
+        cx.spawn_in(window, async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move { commit_staged(&root, &message) })
+                .await;
+
+            let _ = this.update_in(cx, |view, window, cx| {
+                view.committing = false;
+                match result {
+                    Ok(res) => {
+                        view.commit_message_input
+                            .update(cx, |state, cx| state.set_value("", window, cx));
+                        view.refresh_repo_and_tree();
+                        view.status_message =
+                            Some(format!("Committed {}: {}", res.short_oid, res.summary));
+                    }
+                    Err(err) => {
+                        view.status_message = Some(format!("Commit failed: {err}"));
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     fn render_prs_sidebar(&self, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
         let p = self.palette;
 
@@ -3736,6 +4215,8 @@ impl WorkspaceView {
                             view.selected_pr_file = None;
                             view.replying_thread_id = None;
                             view.pr_new_comment = None;
+                            view.pr_review_composer_open = false;
+                            view.pr_review_submitting = false;
                             cx.notify();
                         }))
                         .child("← PRs"),
@@ -3982,6 +4463,27 @@ impl WorkspaceView {
                             )
                         })
                 })
+                .when_some(detail.summary.review_decision.clone(), |el, decision| {
+                    let (label, fg) = match decision.as_str() {
+                        "APPROVED" => ("Approved", 0x22C55E),
+                        "CHANGES_REQUESTED" => ("Changes Requested", 0xEF4444),
+                        "REVIEW_REQUIRED" => ("Review Required", 0xEAB308),
+                        other => (other, p.text_muted),
+                    };
+                    el.child(
+                        div().flex().items_center().child(
+                            div()
+                                .px_2()
+                                .py(px(1.))
+                                .rounded_sm()
+                                .bg(color(p.bg_elevated))
+                                .text_xs()
+                                .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                                .text_color(color(fg))
+                                .child(label.to_owned()),
+                        ),
+                    )
+                })
                 .child(
                     div()
                         .mt_1()
@@ -4006,6 +4508,37 @@ impl WorkspaceView {
                                     view.copy_pr_review_request_for_agent(cx);
                                 }))
                                 .child("Ask CLI to Review"),
+                        )
+                        .child(
+                            div()
+                                .id("pr-toggle-review-composer")
+                                .px_2()
+                                .py(px(4.))
+                                .rounded_sm()
+                                .cursor_pointer()
+                                .bg(if self.pr_review_composer_open {
+                                    color(p.accent_brand)
+                                } else {
+                                    color(p.bg_elevated)
+                                })
+                                .border_1()
+                                .border_color(color(p.border_subtle))
+                                .text_xs()
+                                .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                                .text_color(if self.pr_review_composer_open {
+                                    color(p.bg_canvas)
+                                } else {
+                                    color(p.text_primary)
+                                })
+                                .on_click(cx.listener(|view, _, _, cx| {
+                                    view.pr_review_composer_open = !view.pr_review_composer_open;
+                                    cx.notify();
+                                }))
+                                .child(if self.pr_review_composer_open {
+                                    "Review ▴"
+                                } else {
+                                    "Review ▾"
+                                }),
                         )
                         .when(unresolved_count > 0, |el| {
                             el.child(
@@ -4035,7 +4568,128 @@ impl WorkspaceView {
                                     .child(format!("Copy Unresolved ({unresolved_count})")),
                             )
                         }),
-                );
+                )
+                .when(self.pr_review_composer_open, |el| {
+                    let submit_label = if self.pr_review_submitting {
+                        "Submitting..."
+                    } else {
+                        match self.pr_review_event {
+                            PrReviewEvent::Approve => "Approve PR",
+                            PrReviewEvent::RequestChanges => "Request Changes",
+                            PrReviewEvent::Comment => "Post Comment",
+                        }
+                    };
+                    let submit_bg = match self.pr_review_event {
+                        PrReviewEvent::Approve => 0x22C55E,
+                        PrReviewEvent::RequestChanges => 0xEF4444,
+                        PrReviewEvent::Comment => p.accent_brand,
+                    };
+                    el.child(
+                        div()
+                            .mt_1()
+                            .p_2()
+                            .rounded_sm()
+                            .bg(color(p.bg_elevated))
+                            .border_1()
+                            .border_color(color(p.border_subtle))
+                            .flex()
+                            .flex_col()
+                            .gap_2()
+                            .child(
+                                div().flex().items_center().gap_1().children(
+                                    [
+                                        (PrReviewEvent::Approve, "Approve", 0x22C55E),
+                                        (
+                                            PrReviewEvent::RequestChanges,
+                                            "Request Changes",
+                                            0xEF4444,
+                                        ),
+                                        (PrReviewEvent::Comment, "Comment", p.accent_brand),
+                                    ]
+                                    .into_iter()
+                                    .enumerate()
+                                    .map(
+                                        |(idx, (event, label, active_bg))| {
+                                            let is_active = self.pr_review_event == event;
+                                            div()
+                                                .id(("pr-review-event", idx))
+                                                .flex_1()
+                                                .py(px(3.))
+                                                .rounded_sm()
+                                                .cursor_pointer()
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
+                                                .text_xs()
+                                                .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                                                .bg(if is_active {
+                                                    color(active_bg)
+                                                } else {
+                                                    color(p.bg_surface)
+                                                })
+                                                .text_color(if is_active {
+                                                    color(p.bg_canvas)
+                                                } else {
+                                                    color(p.text_muted)
+                                                })
+                                                .on_click(cx.listener(move |view, _, _, cx| {
+                                                    view.pr_review_event = event;
+                                                    cx.notify();
+                                                }))
+                                                .child(label)
+                                        },
+                                    ),
+                                ),
+                            )
+                            .child(
+                                div()
+                                    .h(px(72.))
+                                    .rounded_sm()
+                                    .border_1()
+                                    .border_color(color(p.border_subtle))
+                                    .child(Textarea::new(&self.pr_review_input).h_full()),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .justify_end()
+                                    .gap_1()
+                                    .child(
+                                        div()
+                                            .id("pr-review-cancel")
+                                            .px_2()
+                                            .py(px(3.))
+                                            .rounded_sm()
+                                            .cursor_pointer()
+                                            .bg(color(p.bg_surface))
+                                            .text_xs()
+                                            .text_color(color(p.text_muted))
+                                            .on_click(cx.listener(|view, _, _, cx| {
+                                                view.pr_review_composer_open = false;
+                                                cx.notify();
+                                            }))
+                                            .child("Cancel"),
+                                    )
+                                    .child(
+                                        div()
+                                            .id("pr-review-submit")
+                                            .px_2()
+                                            .py(px(3.))
+                                            .rounded_sm()
+                                            .cursor_pointer()
+                                            .bg(color(submit_bg))
+                                            .text_xs()
+                                            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                                            .text_color(color(p.bg_canvas))
+                                            .on_click(cx.listener(|view, _, window, cx| {
+                                                view.submit_pr_review(window, cx);
+                                            }))
+                                            .child(submit_label),
+                                    ),
+                            ),
+                    )
+                });
 
             let file_list = div()
                 .id("pr-files-scroll")

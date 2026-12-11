@@ -5,6 +5,13 @@ All notable changes to **Quark IDE** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.12.0] - 2026-12-11
+
+### Added
+- `crates/quark-github`: `PrReviewEvent` (`Approve`, `RequestChanges`, `Comment`), `GhClient::submit_pr_review` (`addPullRequestReview` GraphQL mutation), `validate_pr_review_input`, and `PullRequestSummary.review_decision`.
+- `crates/quark-git`: `RepoSnapshot.staged_paths` / `unstaged_paths`, plus `stage_file`, `unstage_file`, `stage_all`, `unstage_all`, and `commit_staged` (`CommitResult`) supporting both SHA-1 and SHA-256 repositories.
+- `crates/quark-ui`: Inline PR Review composer (`Approve` / `Request Changes` / `Comment`) with review decision badges in *Pull Requests*; split *STAGED CHANGES* / *UNSTAGED CHANGES* sections, per-file stage/unstage toggles, and Quick Commit panel in *Changes*; resizable sidebar across all sections (*Files*, *Changes*, *Pull Requests*).
+
 ## [0.11.0] - 2026-12-11
 
 ### Added
