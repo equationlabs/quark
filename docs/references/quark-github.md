@@ -10,7 +10,8 @@
   - `GhClient::new(repo_root)` / `GhClient::for_remote(slug)` — local repo or remote-only (`quark pr <github-url>`) client.
   - `parse_github_target(input)` — parses `https://github.com/owner/repo`, `https://github.com/owner/repo/pull/123`, `owner/repo#123`, or `owner/repo` into `RemotePrTarget`.
   - `list_open_prs()` -> `Vec<PullRequestSummary>`
-  - `fetch_pr_detail(number)` -> `PullRequestDetail` (summary, parsed `files`, inline `threads`, and `viewed_files: HashSet<PathBuf>` from `viewerViewedState`).
+  - `fetch_pr_detail(number)` -> `PullRequestDetail` (summary, `body` Markdown description, `checks` CI runs, parsed `files`, inline `threads`, and `viewed_files: HashSet<PathBuf>` from `viewerViewedState`).
+  - `fetch_pr_checks(number)` / `parse_pr_checks_json(json)` -> `Vec<PrCheck>` (`PrCheckStatus`: `Pass`, `Fail`, `Pending`, `Skipping`, `Cancel`, `Unknown`), plus `summarize_pr_checks(&[PrCheck])` -> `PrChecksSummary` (`PrChecksRollupState`).
   - `reply_to_thread(thread_id, body)`
   - `set_thread_resolved(thread_id, resolved)` (`resolveReviewThread` / `unresolveReviewThread`)
   - `create_review_thread(pr_node_id, path, line, body)`
@@ -21,7 +22,8 @@
 
 ## Key Conventions & Pitfalls
 - **Remote PR mode:** Uses `gh pr diff <num> -R owner/repo` and `temp_dir()` as `current_dir` so no local clone is required.
-- **No network in unit tests:** Pure parsers (`parse_repo_slug`, `parse_open_prs_response`, `parse_pr_detail_response`, `parse_github_target`, `is_bot_author`, `parse_unified_diff`) are unit-tested with fixture JSON/diff strings.
+- **No network in unit tests:** Pure parsers (`parse_repo_slug`, `parse_open_prs_response`, `parse_pr_detail_response`, `parse_pr_checks_json`, `parse_github_target`, `is_bot_author`, `parse_unified_diff`) are unit-tested with fixture JSON/diff strings.
+- **`gh pr checks` exit codes:** `gh pr checks` exits with `1` when checks fail and `8` when checks are pending even while emitting valid JSON to `stdout`. `run_gh_checks` accepts non-zero exits whenever `stdout` contains a JSON array, and treats `"no checks reported"` as `[]`.
 - **GraphQL query limits:** Currently fetches `files(first: 100)`, `reviewThreads(first: 100)`, and `comments(first: 50)`.
 
 ## How to Verify

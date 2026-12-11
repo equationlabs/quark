@@ -16,6 +16,7 @@
   - `ReviewStore`, `ReviewComment`, `HandoffContext` — local inline review comments persisted per workspace.
   - `format_comments_for_agent()` — serializes local review comments into structured Markdown for AI CLIs.
   - `format_pr_threads_for_agent()`, `PrThreadHandoff`, `PrThreadComment` — serializes GitHub PR threads (with PR `#`, comment URLs, and diff hunk context) for AI CLIs.
+  - `format_review_request_for_agent()`, `ReviewRequestContext`, `ReviewRequestFile`, `ReviewRequestCheck` — serializes a PR or local branch diff into a structured `"Ask My CLI to Review"` prompt.
 - `src/tree.rs`:
   - `FileTree`, `FileNode` — `.gitignore`-aware directory scanner backed by `ignore::WalkBuilder`, supporting **"Modified Files Only"** filtering.
 - `src/watcher.rs`:

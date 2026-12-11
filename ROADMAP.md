@@ -65,8 +65,8 @@ Quark follows **SemVer** strictly, releasing each milestone incrementally (`v0.1
 - [x] Refactor root `AGENTS.md` into a lean index linking to each crate reference (*progressive disclosure*)
 
 ### `v0.11.0` — Milestone 10: PR Summary, CI Checks & `"Ask My CLI to Review"`
-- [ ] PR description/summary header & CI checks status (`gh pr checks`)
-- [ ] One-click structured review prompt handoff to the user's local AI CLI
+- [x] PR description/summary header & CI checks status (`gh pr checks`)
+- [x] One-click structured review prompt handoff to the user's local AI CLI
 
 ### `v0.12.0` — Milestone 11: Closing Actions (`Approve` / `Request Changes` & Quick Commit)
 - [ ] Submit `Approve` / `Request Changes` reviews to GitHub from Quark
