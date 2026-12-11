@@ -46,7 +46,7 @@ Read [docs/rust-coding-guidelines.md](docs/rust-coding-guidelines.md) before wri
 
 Follow the **`docker-and-orchestration`** workflow: expose all build, lint, test, and dev actions through a unified root `Makefile` so contributors only need **Docker + GNU Make** to work on all core crates.
 
-* **100% Dockerized Core (Zero Host Dependencies):** All OS-agnostic core crates (`quark-core`, `quark-git`, `quark-github`, `quark-terminal`) must build, format, lint, and test inside Docker (`make fmt`, `make lint`, `make test-core`, `make check-core`). Never assume host-installed Rust/Cargo for core checks.
+* **100% Dockerized Core (Zero Host Dependencies):** All OS-agnostic core crates (`quark-core`, `quark-git`, `quark-github`, `quark-terminal`) must build, format, lint, and test inside Docker (`make fmt`, `make lint`, `make audit`, `make test-core`, `make check-core`). Never assume host-installed Rust/Cargo for core checks.
 * **Native macOS Host (`quark-ui` & `quark` binary):** Because Docker on macOS runs a Linux VM without Apple Metal, CoreText, or AppKit, compiling and launching the native GPUI desktop window (`make dev`, `make build-mac`, `make test-ui`) runs via the host macOS Rust toolchain + Xcode Command Line Tools (invoked through the same `Makefile`). This same split naturally extends to Linux/Windows builds in `v1.1.0+`.
 
 ---
