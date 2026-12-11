@@ -33,6 +33,10 @@ pub enum GithubError {
     /// Failed to parse JSON returned by `gh`.
     #[error("failed to parse GitHub response: {0}")]
     ParseError(String),
+
+    /// Caller supplied invalid input before invoking `gh`.
+    #[error("invalid GitHub input: {0}")]
+    InvalidInput(String),
 }
 
 /// GitHub repository `owner/name` slug.
@@ -147,6 +151,37 @@ pub struct PullRequestSummary {
     pub deletions: usize,
     pub changed_files: usize,
     pub unresolved_threads: usize,
+    pub review_decision: Option<String>,
+}
+
+/// Review decision event submitted via `addPullRequestReview`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PrReviewEvent {
+    Approve,
+    RequestChanges,
+    Comment,
+}
+
+impl PrReviewEvent {
+    /// Returns the GraphQL `PullRequestReviewEvent` enum string.
+    #[must_use]
+    pub const fn as_graphql_event(self) -> &'static str {
+        match self {
+            Self::Approve => "APPROVE",
+            Self::RequestChanges => "REQUEST_CHANGES",
+            Self::Comment => "COMMENT",
+        }
+    }
+
+    /// Returns a human-readable label for UI display and status messages.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Approve => "Approve",
+            Self::RequestChanges => "Request Changes",
+            Self::Comment => "Comment",
+        }
+    }
 }
 
 /// A single comment inside a GitHub Pull Request review thread.
@@ -428,6 +463,7 @@ query($owner: String!, $name: String!) {
         additions
         deletions
         changedFiles
+        reviewDecision
         author { login }
         reviewThreads(first: 50) {
           nodes { isResolved }
@@ -467,6 +503,7 @@ query($owner: String!, $name: String!, $number: Int!) {
       additions
       deletions
       changedFiles
+      reviewDecision
       author { login }
       files(first: 100) {
         nodes {
@@ -648,6 +685,58 @@ mutation($prId: ID!, $path: String!) {
         ])?;
         Ok(())
     }
+
+    /// Submits a Pull Request review (`Approve`, `RequestChanges`, or `Comment`).
+    pub fn submit_pr_review(
+        &self,
+        pr_node_id: &str,
+        event: PrReviewEvent,
+        body: Option<&str>,
+    ) -> Result<(), GithubError> {
+        let trimmed_body = validate_pr_review_input(pr_node_id, event, body)?;
+        let pr_id = pr_node_id.trim();
+        let event_str = event.as_graphql_event();
+
+        if let Some(comment_body) = trimmed_body {
+            let mutation = r"
+mutation($prId: ID!, $event: PullRequestReviewEvent!, $body: String!) {
+  addPullRequestReview(input: {pullRequestId: $prId, event: $event, body: $body}) {
+    pullRequestReview { id state }
+  }
+}";
+            let _ = self.run_gh(&[
+                "api",
+                "graphql",
+                "-f",
+                &format!("query={mutation}"),
+                "-f",
+                &format!("prId={pr_id}"),
+                "-f",
+                &format!("event={event_str}"),
+                "-f",
+                &format!("body={comment_body}"),
+            ])?;
+        } else {
+            let mutation = r"
+mutation($prId: ID!, $event: PullRequestReviewEvent!) {
+  addPullRequestReview(input: {pullRequestId: $prId, event: $event}) {
+    pullRequestReview { id state }
+  }
+}";
+            let _ = self.run_gh(&[
+                "api",
+                "graphql",
+                "-f",
+                &format!("query={mutation}"),
+                "-f",
+                &format!("prId={pr_id}"),
+                "-f",
+                &format!("event={event_str}"),
+            ])?;
+        }
+
+        Ok(())
+    }
 }
 
 #[derive(Deserialize)]
@@ -716,6 +805,8 @@ struct PrNode {
     additions: usize,
     deletions: usize,
     changed_files: usize,
+    #[serde(default)]
+    review_decision: Option<String>,
     author: Option<AuthorNode>,
     review_threads: Nodes<ThreadStatusNode>,
 }
@@ -735,6 +826,8 @@ struct PrDetailNode {
     additions: usize,
     deletions: usize,
     changed_files: usize,
+    #[serde(default)]
+    review_decision: Option<String>,
     author: Option<AuthorNode>,
     #[serde(default)]
     files: Option<Nodes<PrFileNode>>,
@@ -805,6 +898,7 @@ pub fn parse_open_prs_response(json: &str) -> Result<Vec<PullRequestSummary>, Gi
                 .iter()
                 .filter(|t| !t.is_resolved)
                 .count(),
+            review_decision: pr.review_decision.filter(|d| !d.trim().is_empty()),
         })
         .collect())
 }
@@ -842,6 +936,7 @@ pub fn parse_pr_detail_response(
         deletions: pr.deletions,
         changed_files: pr.changed_files,
         unresolved_threads,
+        review_decision: pr.review_decision.filter(|d| !d.trim().is_empty()),
     };
 
     let viewed_files: HashSet<PathBuf> = pr
@@ -955,6 +1050,33 @@ pub fn parse_pr_checks_json(json: &str) -> Result<Vec<PrCheck>, GithubError> {
             }
         })
         .collect())
+}
+
+/// Validates inputs for [`GhClient::submit_pr_review`] before invoking `gh`.
+pub fn validate_pr_review_input(
+    pr_node_id: &str,
+    event: PrReviewEvent,
+    body: Option<&str>,
+) -> Result<Option<String>, GithubError> {
+    if pr_node_id.trim().is_empty() {
+        return Err(GithubError::InvalidInput(
+            "Pull Request node ID cannot be empty".to_owned(),
+        ));
+    }
+
+    let trimmed = body.map(str::trim).filter(|s| !s.is_empty());
+    if trimmed.is_none()
+        && matches!(
+            event,
+            PrReviewEvent::RequestChanges | PrReviewEvent::Comment
+        )
+    {
+        return Err(GithubError::InvalidInput(
+            "a review comment is required for Request Changes and Comment".to_owned(),
+        ));
+    }
+
+    Ok(trimmed.map(str::to_owned))
 }
 
 #[cfg(test)]
@@ -1164,5 +1286,91 @@ diff --git a/src/lib.rs b/src/lib.rs
         assert_eq!(passing.state, PrChecksRollupState::Passing);
         let pending = summarize_pr_checks(&checks[2..3]);
         assert_eq!(pending.state, PrChecksRollupState::Pending);
+    }
+
+    #[test]
+    fn pr_review_event_and_validation_rules() {
+        assert_eq!(PrReviewEvent::Approve.as_graphql_event(), "APPROVE");
+        assert_eq!(
+            PrReviewEvent::RequestChanges.as_graphql_event(),
+            "REQUEST_CHANGES"
+        );
+        assert_eq!(PrReviewEvent::Comment.as_graphql_event(), "COMMENT");
+
+        assert!(matches!(
+            validate_pr_review_input("  ", PrReviewEvent::Approve, None),
+            Err(GithubError::InvalidInput(_))
+        ));
+        assert!(matches!(
+            validate_pr_review_input("PR_123", PrReviewEvent::RequestChanges, None),
+            Err(GithubError::InvalidInput(_))
+        ));
+        assert!(matches!(
+            validate_pr_review_input("PR_123", PrReviewEvent::Comment, Some("   ")),
+            Err(GithubError::InvalidInput(_))
+        ));
+
+        assert_eq!(
+            validate_pr_review_input("PR_123", PrReviewEvent::Approve, None).unwrap(),
+            None
+        );
+        assert_eq!(
+            validate_pr_review_input("PR_123", PrReviewEvent::Approve, Some("  LGTM!  ")).unwrap(),
+            Some("LGTM!".to_owned())
+        );
+        assert_eq!(
+            validate_pr_review_input("PR_123", PrReviewEvent::RequestChanges, Some(" Fix bug "))
+                .unwrap(),
+            Some("Fix bug".to_owned())
+        );
+    }
+
+    #[test]
+    fn parses_review_decision_in_open_prs_and_detail() {
+        let open_prs_json = r#"{
+          "data": {
+            "repository": {
+              "pullRequests": {
+                "nodes": [
+                  {
+                    "id": "PR_1",
+                    "number": 42,
+                    "title": "Add closing actions",
+                    "url": "https://github.com/org/repo/pull/42",
+                    "isDraft": false,
+                    "headRefName": "feat/closing",
+                    "baseRefName": "main",
+                    "additions": 10,
+                    "deletions": 2,
+                    "changedFiles": 1,
+                    "reviewDecision": "APPROVED",
+                    "author": { "login": "alice" },
+                    "reviewThreads": { "nodes": [] }
+                  },
+                  {
+                    "id": "PR_2",
+                    "number": 43,
+                    "title": "WIP",
+                    "url": "https://github.com/org/repo/pull/43",
+                    "isDraft": true,
+                    "headRefName": "wip",
+                    "baseRefName": "main",
+                    "additions": 1,
+                    "deletions": 0,
+                    "changedFiles": 1,
+                    "reviewDecision": null,
+                    "author": { "login": "bob" },
+                    "reviewThreads": { "nodes": [] }
+                  }
+                ]
+              }
+            }
+          }
+        }"#;
+
+        let prs = parse_open_prs_response(open_prs_json).unwrap();
+        assert_eq!(prs.len(), 2);
+        assert_eq!(prs[0].review_decision.as_deref(), Some("APPROVED"));
+        assert_eq!(prs[1].review_decision, None);
     }
 }

@@ -16,6 +16,8 @@
   - `set_thread_resolved(thread_id, resolved)` (`resolveReviewThread` / `unresolveReviewThread`)
   - `create_review_thread(pr_node_id, path, line, body)`
   - `set_file_viewed(pr_node_id, path, viewed)` (`markFileAsViewed` / `unmarkFileAsViewed`)
+  - `submit_pr_review(pr_node_id, event, body)` (`addPullRequestReview` with `PrReviewEvent::{Approve, RequestChanges, Comment}`) & `validate_pr_review_input(...)`
+  - `PullRequestSummary.review_decision` (`APPROVED`, `CHANGES_REQUESTED`, `REVIEW_REQUIRED`)
   - `is_bot_author(login, typename)` & `PrReviewThread::is_bot_thread()` — detects `__typename == "Bot"`, `[bot]` suffix, and known AI/CI bots (`coderabbitai`, `qodo-merge-pro`, `greptile-apps`, `copilot`, `dependabot`, etc.).
 - `src/patch.rs`:
   - `parse_unified_diff(diff_text)` -> `Vec<quark_git::FileDiff>` — parses `gh pr diff` output into Quark's shared diff model.

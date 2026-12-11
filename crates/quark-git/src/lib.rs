@@ -2,15 +2,17 @@
 //!
 //! Supports both SHA-1 and SHA-256 object-format repositories via `git2`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use git2::{ErrorCode, Repository, Status, StatusOptions};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+pub mod commit;
 pub mod diff;
 
+pub use commit::{CommitResult, commit_staged, stage_all, stage_file, unstage_all, unstage_file};
 pub use diff::{
     DiffHunk, DiffLine, DiffLineKind, DiffTarget, FileDiff, MAX_DIFF_LINES_PER_FILE, compute_diff,
     detect_base_branch,
@@ -38,6 +40,26 @@ pub enum GitError {
     /// Repository path entry was not valid UTF-8 or lacked a workdir.
     #[error("repository entry has an invalid path")]
     InvalidPath,
+
+    /// Failed to stage or unstage changes in the index.
+    #[error("failed to update git index: {0}")]
+    StageError(git2::Error),
+
+    /// Failed to create a Git commit.
+    #[error("failed to create git commit: {0}")]
+    CommitError(git2::Error),
+
+    /// Commit message was empty or whitespace-only.
+    #[error("commit message cannot be empty")]
+    EmptyCommitMessage,
+
+    /// No staged changes were present in the index.
+    #[error("no staged changes to commit")]
+    NothingStaged,
+
+    /// Git author/committer signature could not be resolved.
+    #[error("{0}")]
+    MissingSignature(String),
 }
 
 /// Normalized Git status for a file in the workspace.
@@ -79,6 +101,10 @@ pub struct RepoSnapshot {
     pub branch: Option<String>,
     /// Map of repository-relative file paths to their Git status.
     pub statuses: BTreeMap<PathBuf, FileGitStatus>,
+    /// Repository-relative paths that have staged changes in the index.
+    pub staged_paths: BTreeSet<PathBuf>,
+    /// Repository-relative paths that have unstaged changes in the working tree.
+    pub unstaged_paths: BTreeSet<PathBuf>,
 }
 
 /// Inspects `root` for Git status and current branch.
@@ -102,15 +128,47 @@ pub fn inspect_repo(root: &Path) -> Result<Option<RepoSnapshot>, GitError> {
         .statuses(Some(&mut opts))
         .map_err(GitError::StatusQuery)?;
     let mut statuses = BTreeMap::new();
+    let mut staged_paths = BTreeSet::new();
+    let mut unstaged_paths = BTreeSet::new();
 
     for entry in entries.iter() {
         let rel_path = entry.path().map_err(|_| GitError::InvalidPath)?;
-        if let Some(mapped) = map_status(entry.status()) {
-            statuses.insert(PathBuf::from(rel_path), mapped);
+        let status = entry.status();
+        let path_buf = PathBuf::from(rel_path);
+        if is_staged_status(status) {
+            staged_paths.insert(path_buf.clone());
+        }
+        if is_unstaged_status(status) {
+            unstaged_paths.insert(path_buf.clone());
+        }
+        if let Some(mapped) = map_status(status) {
+            statuses.insert(path_buf, mapped);
         }
     }
 
-    Ok(Some(RepoSnapshot { branch, statuses }))
+    Ok(Some(RepoSnapshot {
+        branch,
+        statuses,
+        staged_paths,
+        unstaged_paths,
+    }))
+}
+
+fn is_staged_status(status: Status) -> bool {
+    status.is_index_new()
+        || status.is_index_modified()
+        || status.is_index_deleted()
+        || status.is_index_renamed()
+        || status.is_index_typechange()
+}
+
+fn is_unstaged_status(status: Status) -> bool {
+    status.is_wt_new()
+        || status.is_wt_modified()
+        || status.is_wt_deleted()
+        || status.is_wt_renamed()
+        || status.is_wt_typechange()
+        || status.is_conflicted()
 }
 
 fn read_branch_name(repo: &Repository) -> Result<Option<String>, GitError> {
