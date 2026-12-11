@@ -5,6 +5,19 @@ All notable changes to **Quark IDE** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.13.0] - 2026-12-11
+
+### Added
+- `Cargo.toml` & `crates/quark-ui`: Expanded `gpui-kit` Tree-sitter grammars (`tsx`, `markdown-inline`, `html`, `css`, `make`, `diff`, `c`, `cpp`, `ruby`, `java`, `kotlin`, `swift`, `graphql`, `proto`, `lua`, `zig`, `cmake`, `svelte`, `astro`), filename/extension detection (`Dockerfile`, `Makefile`, `Cargo.lock`, `.env*`, etc.), and full 41-scope `quark-dark`/`quark-light` `HighlightTheme` syntax token coverage.
+- `crates/quark-ui`: Toggleable `Preview` / `Source` mode for Markdown (`TextView::markdown`) and SVG files, plus native raster image preview (`.png`, `.jpg`, `.jpeg`, `.webp`, `.gif`).
+- `crates/quark-ui`: Enriched status bar showing cursor `Ln/Col`, detected indentation (`Spaces`/`Tabs`), `UTF-8`, language, Git branch, and clickable active PR unresolved badge.
+
+### Changed
+- `ROADMAP.md`: Split Top-Bar Git Branch & Worktree Switcher (`v0.14.0`) and Inline PR Comment Cards (`v0.15.0`) into dedicated milestones.
+
+### Fixed
+- `crates/quark-ui`: Fixed **Split** diff mode in *Pull Requests* so it renders side-by-side left/right columns instead of collapsing to a single inline column.
+
 ## [0.12.0] - 2026-12-11
 
 ### Added
