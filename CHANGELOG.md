@@ -7,9 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.13.1] - 2026-12-11
 
+### Added
+- `crates/quark-core`: Added `markdown_preview_max_width` setting (default `1000`px, `0` = full width) with hot-reload support.
+
 ### Changed
 - `README.md`: Removed the `Development (Hybrid Docker + GNU Make)` section (already covered in `AGENTS.md` and `CONTRIBUTING.md`).
 - `AGENTS.md`: Added `make audit` to the Dockerized core targets list in section 5.
+
+### Fixed
+- `crates/quark-ui`: Polished Markdown preview with Zed-style layout respecting user `font_family`/`font_size`, uniform left alignment, theme-aware `<picture>` logo & inline badge row normalization, relative image resolution, and a lightweight `QuarkHttpClient` for remote badges/images.
 
 ## [0.13.0] - 2026-12-11
 

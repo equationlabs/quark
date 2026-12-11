@@ -10,12 +10,14 @@ use gpui_kit::component::Icon;
 use gpui_kit::component::input::{
     Editor, EditorState, Input, InputEvent, InputState, Position, Textarea, TextareaState,
 };
-use gpui_kit::component::text::TextView;
+use gpui_kit::component::text::{TextView, TextViewStyle};
+use gpui_kit::component::theme::ActiveTheme;
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
-    AppContext, ClipboardItem, Context, Entity, FocusHandle, InteractiveElement, IntoElement,
-    KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Render,
-    SharedString, StatefulInteractiveElement, Styled, Window, div, img, px,
+    AppContext, ClipboardItem, Context, Entity, FocusHandle, HighlightStyle, InteractiveElement,
+    IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+    ParentElement, Render, SharedString, StatefulInteractiveElement, StyleRefinement, Styled,
+    Window, div, img, px, rems,
 };
 use quark_core::{
     FileNode, FileTree, FuzzyMatch, HandoffContext, PrThreadComment, PrThreadHandoff,
@@ -42,8 +44,9 @@ use crate::language::{
     FileContent, IndentationInfo, PreviewKind, detect_indentation, detect_language,
     detect_preview_kind, read_file_for_editor,
 };
+use crate::markdown::{normalize_markdown_for_preview, resolve_markdown_image_source};
 use crate::terminal_view::{keystroke_to_pty_bytes, resolve_terminal_colors};
-use crate::theme::{QuarkPalette, color, rgba_color, sync_gpui_theme};
+use crate::theme::{QuarkPalette, color, hsla_color, rgba_color, sync_gpui_theme};
 use crate::{
     CloseActiveTab, DismissOverlay, LaunchConfig, OpenFuzzyFinder, OpenProjectSearch, OpenSettings,
     SaveActiveFile, SidebarView, ToggleSidebar, ToggleTerminal,
@@ -1154,19 +1157,77 @@ impl WorkspaceView {
             match kind {
                 PreviewKind::Markdown => {
                     let md_text = self.editor_state.read(cx).value().to_string();
+                    let is_dark = matches!(self.settings.theme, quark_core::ThemeMode::QuarkDark);
+                    let normalized_md = normalize_markdown_for_preview(&md_text, is_dark);
                     let tab_idx = self.active_tab.unwrap_or(0);
+                    let base_dir = tab
+                        .abs_path
+                        .parent()
+                        .map(Path::to_path_buf)
+                        .unwrap_or_else(|| self.repo_root.clone());
+                    let base_font_size = f32::from(self.settings.font_size);
+
+                    let code_block = StyleRefinement::default()
+                        .bg(color(p.bg_surface))
+                        .border_1()
+                        .border_color(color(p.border_subtle))
+                        .rounded_md()
+                        .p_4()
+                        .text_left();
+
+                    let mut md_style = TextViewStyle::default()
+                        .paragraph_gap(rems(0.9))
+                        .code_block(code_block)
+                        .inline_code(HighlightStyle {
+                            background_color: Some(hsla_color(p.bg_elevated)),
+                            ..Default::default()
+                        })
+                        .heading_font_size(move |level, base| match level {
+                            1 => px((base_font_size * 1.65).round()),
+                            2 => px((base_font_size * 1.30).round()),
+                            3 => px((base_font_size * 1.15).round()),
+                            4 => px((base_font_size * 1.05).round()),
+                            _ => base,
+                        });
+                    md_style.heading_base_font_size = px(base_font_size);
+                    md_style.highlight_theme = cx.theme().highlight_theme.clone();
+                    md_style.is_dark = is_dark;
+
                     div()
                         .id("editor-markdown-preview")
                         .flex_1()
                         .min_h_0()
                         .size_full()
                         .overflow_y_scroll()
-                        .p_6()
                         .bg(color(p.bg_canvas))
-                        .child(TextView::markdown(
-                            SharedString::from(format!("editor-md-preview-{tab_idx}")),
-                            md_text,
-                        ))
+                        .child(
+                            div()
+                                .w_full()
+                                .when(self.settings.markdown_preview_max_width > 0, |el| {
+                                    let width = f32::from(
+                                        self.settings.markdown_preview_max_width.max(480),
+                                    );
+                                    el.max_w(px(width))
+                                })
+                                .mx_auto()
+                                .px(px(40.))
+                                .py(px(32.))
+                                .font_family(SharedString::from(self.settings.font_family.clone()))
+                                .text_size(px(base_font_size))
+                                .text_color(color(p.text_primary))
+                                .text_left()
+                                .child(
+                                    TextView::markdown(
+                                        SharedString::from(format!("editor-md-preview-{tab_idx}")),
+                                        normalized_md,
+                                    )
+                                    .selectable(true)
+                                    .style(md_style)
+                                    .image_source(move |uri| {
+                                        resolve_markdown_image_source(&base_dir, uri.as_ref())
+                                    }),
+                                ),
+                        )
                         .into_any_element()
                 }
                 PreviewKind::Svg | PreviewKind::RasterImage => {
