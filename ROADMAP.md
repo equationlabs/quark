@@ -55,9 +55,9 @@ Quark follows **SemVer** strictly, releasing each milestone incrementally (`v0.1
 - [x] Display active PR review threads for the open file alongside the editor with jump-to-line, reply, resolve, and `"Copy for Agent"`
 
 ### `v0.9.0` — Milestone 8: Review Triage (`Viewed`, Humans vs. Bots & Native Markdown)
-- [ ] Per-file `"Viewed"` progress tracking (`3/8 reviewed`)
-- [ ] Thread filters (`All / Unresolved / Humans / Bots`) with bot badges (CodeRabbit, Qodo, Greptile, Copilot)
-- [ ] Native Markdown rendering in PR review comments via `gpui-kit`
+- [x] Per-file `"Viewed"` progress tracking (`3/8 reviewed`)
+- [x] Thread filters (`All / Unresolved / Humans / Bots`) with bot badges (CodeRabbit, Qodo, Greptile, Copilot)
+- [x] Native Markdown rendering in PR review comments via `gpui-kit`
 
 ### `v0.10.0` — Milestone 9: PR Summary, CI Checks & `"Ask My CLI to Review"`
 - [ ] PR description/summary header & CI checks status (`gh pr checks`)
@@ -79,11 +79,15 @@ Quark follows **SemVer** strictly, releasing each milestone incrementally (`v0.1
 - [ ] Recent Repositories list persisted under `~/.local/share/quark/` for one-click reopen
 - [ ] Native macOS **Open Local Repository...** picker and quick **Open GitHub PR URL...** input
 
-### `v0.14.0` — Milestone 13: Landing Page, Installers & Publishing Pipeline
+### `v0.14.0` — Milestone 13: Test Coverage Audit & Desktop UI E2E Testing
+- [ ] Audit unit & integration test coverage across all crates (`cargo-llvm-cov`) and close critical coverage gaps
+- [ ] Automated Desktop UI E2E / regression test suite (GPUI headless `TestAppContext` / `#[gpui::test]` flows + macOS smoke tests) integrated into CI and locally with the Makefile when possible
+
+### `v0.15.0` — Milestone 14: Landing Page, Installers & Publishing Pipeline
 - [ ] Lightweight landing & download page (`quark.equationlabs.io`, domain TBD) with automated publishing pipeline (e.g., Cloudflare Pages)
 - [ ] Homebrew Cask & `curl` install script (`zed.dev/download` philosophy) ready to point to GitHub Releases
 
-### `v1.0.0` — Milestone 14: Native macOS Packaging & Distribution
+### `v1.0.0` — Milestone 15: Native macOS Packaging & Distribution
 - [ ] Native macOS `.app` bundle (`Quark.app`, `.icns` generated from `assets/quark_app_icon.svg`)
 - [ ] `.dmg` distribution via GitHub Releases
 - [ ] `quark` CLI `PATH` installation (`quark .`, `quark diff`, `quark pr [number|url]`)

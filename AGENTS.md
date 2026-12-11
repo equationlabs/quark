@@ -87,8 +87,9 @@ Follow the milestone order in `ROADMAP.md` and `docs/quark_ide_product_requireme
 11. **Milestone 10 (`v0.11.0`):** Closing Actions (`Approve` / `Request Changes` & Quick Commit).
 12. **Milestone 11 (`v0.12.0`):** Editor Polish, Rich Previews (MD/SVG/Images), Richer Syntax Highlighting, Enriched Status Bar & Top-Bar Branch/Worktree Switcher.
 13. **Milestone 12 (`v0.13.0`):** Welcome Window & Recent Workspaces (native launcher, recent repos, Open Local Repository, quick GitHub PR URL input).
-14. **Milestone 13 (`v0.14.0`):** Lightweight landing & download page (`quark.equationlabs.io`), Cloudflare Pages publishing pipeline, and Homebrew Cask / `curl` installer.
-15. **Milestone 14 (`v1.0.0`):** Native macOS `.app` (`Quark.app`) & `.dmg` packaging via GitHub Releases, plus `quark` CLI `PATH` installation.
+14. **Milestone 13 (`v0.14.0`):** Test Coverage Audit (`cargo-llvm-cov`) & Desktop UI E2E Regression Testing (GPUI headless `TestAppContext` + CI).
+15. **Milestone 14 (`v0.15.0`):** Lightweight landing & download page (`quark.equationlabs.io`), Cloudflare Pages publishing pipeline, and Homebrew Cask / `curl` installer.
+16. **Milestone 15 (`v1.0.0`):** Native macOS `.app` (`Quark.app`) & `.dmg` packaging via GitHub Releases, plus `quark` CLI `PATH` installation.
 
 ---
 

@@ -10,6 +10,7 @@ use gpui_kit::component::Icon;
 use gpui_kit::component::input::{
     Editor, EditorState, Input, InputEvent, InputState, Position, Textarea, TextareaState,
 };
+use gpui_kit::component::text::TextView;
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
     AppContext, ClipboardItem, Context, Entity, FocusHandle, InteractiveElement, IntoElement,
@@ -70,6 +71,37 @@ enum OverlayKind {
     ProjectSearch,
 }
 
+/// Filter applied to Pull Request review threads in sidebars and diff views.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PrThreadFilter {
+    All,
+    Unresolved,
+    Humans,
+    Bots,
+}
+
+impl PrThreadFilter {
+    const ALL: [Self; 4] = [Self::All, Self::Unresolved, Self::Humans, Self::Bots];
+
+    const fn label(self) -> &'static str {
+        match self {
+            Self::All => "All",
+            Self::Unresolved => "Unresolved",
+            Self::Humans => "Humans",
+            Self::Bots => "Bots",
+        }
+    }
+
+    fn matches(self, thread: &PrReviewThread) -> bool {
+        match self {
+            Self::All => true,
+            Self::Unresolved => !thread.is_resolved,
+            Self::Humans => !thread.is_bot_thread(),
+            Self::Bots => thread.is_bot_thread(),
+        }
+    }
+}
+
 /// Root GPUI view for a single Quark repository window.
 pub struct WorkspaceView {
     repo_root: PathBuf,
@@ -122,6 +154,7 @@ pub struct WorkspaceView {
     pr_input: Entity<TextareaState>,
     editor_pr_threads_visible: bool,
     expanded_comment_files: HashSet<PathBuf>,
+    pr_thread_filter: PrThreadFilter,
     pr_diff_scroll: gpui_kit::ScrollHandle,
     pending_pr_scroll_thread: Option<String>,
     status_message: Option<String>,
@@ -332,6 +365,7 @@ impl WorkspaceView {
             pr_input,
             editor_pr_threads_visible: true,
             expanded_comment_files: HashSet::new(),
+            pr_thread_filter: PrThreadFilter::All,
             pr_diff_scroll: gpui_kit::ScrollHandle::new(),
             pending_pr_scroll_thread: None,
             status_message: None,
@@ -3167,6 +3201,94 @@ impl WorkspaceView {
         .detach();
     }
 
+    fn toggle_pr_file_viewed(
+        &mut self,
+        path: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(detail) = &mut self.selected_pr else {
+            return;
+        };
+        let was_viewed = detail.viewed_files.contains(&path);
+        let next_viewed = !was_viewed;
+        let pr_node_id = detail.summary.node_id.clone();
+
+        if next_viewed {
+            detail.viewed_files.insert(path.clone());
+        } else {
+            detail.viewed_files.remove(&path);
+        }
+        cx.notify();
+
+        let client = self.gh_client();
+        let path_str = path.to_string_lossy().to_string();
+        cx.spawn_in(window, async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move { client.set_file_viewed(&pr_node_id, &path_str, next_viewed) })
+                .await;
+
+            let _ = this.update_in(cx, |view, _, cx| {
+                if let Err(err) = result {
+                    if let Some(detail) = &mut view.selected_pr {
+                        if was_viewed {
+                            detail.viewed_files.insert(path);
+                        } else {
+                            detail.viewed_files.remove(&path);
+                        }
+                    }
+                    view.status_message = Some(format!("Failed to update viewed state: {err}"));
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn render_pr_thread_filter_bar(
+        &self,
+        id_prefix: &'static str,
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::AnyElement {
+        let p = self.palette;
+        div()
+            .flex()
+            .items_center()
+            .gap_1()
+            .children(
+                PrThreadFilter::ALL
+                    .into_iter()
+                    .enumerate()
+                    .map(|(idx, filter)| {
+                        let is_active = self.pr_thread_filter == filter;
+                        div()
+                            .id((id_prefix, idx))
+                            .px_2()
+                            .py(px(2.))
+                            .rounded_sm()
+                            .cursor_pointer()
+                            .text_xs()
+                            .bg(if is_active {
+                                color(p.accent_brand)
+                            } else {
+                                color(p.bg_elevated)
+                            })
+                            .text_color(if is_active {
+                                color(p.bg_canvas)
+                            } else {
+                                color(p.text_muted)
+                            })
+                            .on_click(cx.listener(move |view, _, _, cx| {
+                                view.pr_thread_filter = filter;
+                                cx.notify();
+                            }))
+                            .child(filter.label())
+                    }),
+            )
+            .into_any_element()
+    }
+
     fn load_pr_detail(&mut self, number: u64, window: &mut Window, cx: &mut Context<Self>) {
         self.pr_loading = true;
         self.pr_error = None;
@@ -3472,6 +3594,52 @@ impl WorkspaceView {
                             detail.summary.author, detail.summary.head_ref, detail.summary.base_ref
                         )),
                 )
+                .child({
+                    let total_files = detail.files.len();
+                    let viewed_count = detail
+                        .files
+                        .iter()
+                        .filter(|f| detail.viewed_files.contains(&f.path))
+                        .count();
+                    let pct = if total_files == 0 {
+                        0.0
+                    } else {
+                        viewed_count as f32 / total_files as f32
+                    };
+                    div()
+                        .mt_1()
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .text_xs()
+                                .text_color(color(p.text_muted))
+                                .child(format!("{viewed_count}/{total_files} reviewed")),
+                        )
+                        .child(
+                            div()
+                                .w_full()
+                                .h(px(4.))
+                                .rounded_sm()
+                                .bg(color(p.bg_elevated))
+                                .overflow_hidden()
+                                .child(
+                                    div()
+                                        .h_full()
+                                        .w(gpui_kit::relative(pct))
+                                        .bg(color(0x22C55E)),
+                                ),
+                        )
+                })
+                .child(
+                    div()
+                        .mt_1()
+                        .child(self.render_pr_thread_filter_bar("pr-sidebar-filter", cx)),
+                )
                 .when(unresolved_count > 0, |el| {
                     el.child(
                         div()
@@ -3516,9 +3684,11 @@ impl WorkspaceView {
                     let file_threads: Vec<PrReviewThread> = detail
                         .threads
                         .iter()
-                        .filter(|t| t.path == diff.path)
+                        .filter(|t| t.path == diff.path && self.pr_thread_filter.matches(t))
                         .cloned()
                         .collect();
+                    let is_viewed = detail.viewed_files.contains(&diff.path);
+                    let viewed_path = diff.path.clone();
                     let thread_count = file_threads.len();
                     let unresolved_file_count =
                         file_threads.iter().filter(|t| !t.is_resolved).count();
@@ -3562,16 +3732,60 @@ impl WorkspaceView {
                                 }))
                                 .child(
                                     div()
+                                        .flex()
+                                        .items_center()
+                                        .gap_2()
                                         .flex_1()
                                         .min_w_0()
-                                        .truncate()
-                                        .text_xs()
-                                        .text_color(if is_selected {
-                                            color(p.text_primary)
-                                        } else {
-                                            color(p.text_muted)
-                                        })
-                                        .child(label),
+                                        .child(
+                                            div()
+                                                .id(("pr-file-viewed", idx))
+                                                .w(px(14.))
+                                                .h(px(14.))
+                                                .flex_shrink_0()
+                                                .rounded_sm()
+                                                .border_1()
+                                                .border_color(if is_viewed {
+                                                    color(0x22C55E)
+                                                } else {
+                                                    color(p.border_subtle)
+                                                })
+                                                .bg(if is_viewed {
+                                                    color(0x22C55E)
+                                                } else {
+                                                    color(p.bg_canvas)
+                                                })
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
+                                                .text_xs()
+                                                .text_color(color(p.bg_canvas))
+                                                .cursor_pointer()
+                                                .on_click(cx.listener(
+                                                    move |view, _, window, cx| {
+                                                        view.toggle_pr_file_viewed(
+                                                            viewed_path.clone(),
+                                                            window,
+                                                            cx,
+                                                        );
+                                                        cx.stop_propagation();
+                                                    },
+                                                ))
+                                                .when(is_viewed, |el| el.child("✓")),
+                                        )
+                                        .child(
+                                            div()
+                                                .flex_1()
+                                                .min_w_0()
+                                                .truncate()
+                                                .text_xs()
+                                                .text_color(if is_selected {
+                                                    color(p.text_primary)
+                                                } else {
+                                                    color(p.text_muted)
+                                                })
+                                                .child(label),
+                                        ),
                                 )
                                 .child(
                                     div()
@@ -3951,6 +4165,37 @@ impl WorkspaceView {
                                 }))
                                 .child("Edit File"),
                         )
+                    })
+                    .child({
+                        let is_viewed = detail.viewed_files.contains(&diff.path);
+                        let viewed_path = diff.path.clone();
+                        div()
+                            .id("pr-diff-toggle-viewed")
+                            .px_2()
+                            .py(px(2.))
+                            .rounded_sm()
+                            .cursor_pointer()
+                            .border_1()
+                            .border_color(if is_viewed {
+                                color(0x22C55E)
+                            } else {
+                                color(p.border_subtle)
+                            })
+                            .bg(if is_viewed {
+                                color(0x22C55E)
+                            } else {
+                                color(p.bg_elevated)
+                            })
+                            .text_xs()
+                            .text_color(if is_viewed {
+                                color(p.bg_canvas)
+                            } else {
+                                color(p.text_primary)
+                            })
+                            .on_click(cx.listener(move |view, _, window, cx| {
+                                view.toggle_pr_file_viewed(viewed_path.clone(), window, cx);
+                            }))
+                            .child(if is_viewed { "✓ Viewed" } else { "Viewed" })
                     }),
             );
 
@@ -3968,7 +4213,7 @@ impl WorkspaceView {
             let file_threads: Vec<PrReviewThread> = detail
                 .threads
                 .iter()
-                .filter(|t| t.path == diff.path)
+                .filter(|t| t.path == diff.path && self.pr_thread_filter.matches(t))
                 .cloned()
                 .collect();
             let pr_number = detail.summary.number;
@@ -4374,15 +4619,45 @@ impl WorkspaceView {
                     .border_color(color(p.border_subtle))
                     .child(
                         div()
-                            .text_xs()
-                            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                            .text_color(color(p.text_primary))
-                            .child(format!("@{}", c.author)),
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                                    .text_color(color(p.text_primary))
+                                    .child(format!("@{}", c.author)),
+                            )
+                            .when(c.author_is_bot, |el| {
+                                el.child(
+                                    div()
+                                        .px(px(4.))
+                                        .py(px(1.))
+                                        .rounded_sm()
+                                        .bg(color(p.bg_elevated))
+                                        .border_1()
+                                        .border_color(color(p.border_subtle))
+                                        .text_xs()
+                                        .text_color(color(p.accent_brand))
+                                        .child("BOT"),
+                                )
+                            }),
                     )
                     .child(
                         div()
-                            .text_color(color(p.text_primary))
-                            .child(c.body.clone()),
+                            .w_full()
+                            .min_w_0()
+                            .on_mouse_down(gpui_kit::MouseButton::Left, |_, _, cx| {
+                                cx.stop_propagation();
+                            })
+                            .child(
+                                TextView::markdown(
+                                    SharedString::from(format!("pr-md-{}", c.id)),
+                                    c.body.clone(),
+                                )
+                                .selectable(true),
+                            ),
                     )
             }))
             .when(is_replying, |el| {
@@ -4502,47 +4777,76 @@ impl WorkspaceView {
                     ),
             );
 
-        let body = div()
-            .id("editor-pr-threads-scroll")
-            .flex_1()
-            .overflow_y_scroll()
-            .py_2()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .children(threads.iter().enumerate().map(|(idx, thread)| {
-                let target_line = thread.line.max(1);
-                let line_label = if thread.start_line == thread.line {
-                    format!("Line {}", thread.line)
-                } else {
-                    format!("Lines {}-{}", thread.start_line, thread.line)
-                };
+        let filtered_threads: Vec<&PrReviewThread> = threads
+            .iter()
+            .filter(|t| self.pr_thread_filter.matches(t))
+            .collect();
 
-                div()
-                    .flex()
-                    .flex_col()
-                    .child(
-                        div().px_4().flex().items_center().justify_between().child(
+        let filter_bar = div()
+            .px_3()
+            .py_2()
+            .border_b_1()
+            .border_color(color(p.border_subtle))
+            .child(self.render_pr_thread_filter_bar("editor-pr-filter", cx));
+
+        let body = if filtered_threads.is_empty() {
+            div()
+                .flex_1()
+                .p_4()
+                .text_xs()
+                .text_color(color(p.text_muted))
+                .child("No threads match this filter.")
+                .into_any_element()
+        } else {
+            div()
+                .id("editor-pr-threads-scroll")
+                .flex_1()
+                .overflow_y_scroll()
+                .py_2()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .children(
+                    filtered_threads
+                        .into_iter()
+                        .enumerate()
+                        .map(|(idx, thread)| {
+                            let target_line = thread.line.max(1);
+                            let line_label = if thread.start_line == thread.line {
+                                format!("Line {}", thread.line)
+                            } else {
+                                format!("Lines {}-{}", thread.start_line, thread.line)
+                            };
+
                             div()
-                                .id(("editor-pr-jump-line", idx))
-                                .px_2()
-                                .py(px(2.))
-                                .rounded_sm()
-                                .cursor_pointer()
-                                .bg(color(p.bg_elevated))
-                                .text_xs()
-                                .text_color(color(p.accent_brand))
-                                .on_click(cx.listener(move |view, _, window, cx| {
-                                    let pos = Position::new(target_line.saturating_sub(1), 0);
-                                    view.editor_state.update(cx, |state, cx| {
-                                        state.set_cursor_position(pos, window, cx);
-                                    });
-                                }))
-                                .child(line_label),
-                        ),
-                    )
-                    .child(self.render_pr_inline_thread(pr_number, thread, cx))
-            }));
+                                .flex()
+                                .flex_col()
+                                .child(
+                                    div().px_4().flex().items_center().justify_between().child(
+                                        div()
+                                            .id(("editor-pr-jump-line", idx))
+                                            .px_2()
+                                            .py(px(2.))
+                                            .rounded_sm()
+                                            .cursor_pointer()
+                                            .bg(color(p.bg_elevated))
+                                            .text_xs()
+                                            .text_color(color(p.accent_brand))
+                                            .on_click(cx.listener(move |view, _, window, cx| {
+                                                let pos =
+                                                    Position::new(target_line.saturating_sub(1), 0);
+                                                view.editor_state.update(cx, |state, cx| {
+                                                    state.set_cursor_position(pos, window, cx);
+                                                });
+                                            }))
+                                            .child(line_label),
+                                    ),
+                                )
+                                .child(self.render_pr_inline_thread(pr_number, thread, cx))
+                        }),
+                )
+                .into_any_element()
+        };
 
         div()
             .w(px(340.))
@@ -4554,6 +4858,7 @@ impl WorkspaceView {
             .flex()
             .flex_col()
             .child(header)
+            .child(filter_bar)
             .child(body)
             .into_any_element()
     }

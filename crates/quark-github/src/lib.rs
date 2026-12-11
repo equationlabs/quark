@@ -2,6 +2,7 @@
 
 pub mod patch;
 
+use std::collections::HashSet;
 use std::io::ErrorKind;
 use std::path::PathBuf;
 use std::process::Command;
@@ -153,6 +154,7 @@ pub struct PullRequestSummary {
 pub struct PrReviewComment {
     pub id: String,
     pub author: String,
+    pub author_is_bot: bool,
     pub body: String,
     pub url: String,
     pub created_at: String,
@@ -169,12 +171,51 @@ pub struct PrReviewThread {
     pub comments: Vec<PrReviewComment>,
 }
 
+impl PrReviewThread {
+    /// Returns `true` if the thread was started by a bot author.
+    #[must_use]
+    pub fn is_bot_thread(&self) -> bool {
+        self.comments.first().is_some_and(|c| c.author_is_bot)
+    }
+}
+
 /// Full Pull Request detail including parsed diff files and inline review threads.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PullRequestDetail {
     pub summary: PullRequestSummary,
     pub files: Vec<quark_git::FileDiff>,
     pub threads: Vec<PrReviewThread>,
+    pub viewed_files: HashSet<PathBuf>,
+}
+
+/// Returns `true` when a GitHub comment author is a bot account.
+#[must_use]
+pub fn is_bot_author(login: &str, typename: Option<&str>) -> bool {
+    if typename.is_some_and(|t| t.eq_ignore_ascii_case("Bot")) {
+        return true;
+    }
+    let lower = login.trim().to_ascii_lowercase();
+    if lower.ends_with("[bot]") {
+        return true;
+    }
+    matches!(
+        lower.as_str(),
+        "coderabbitai"
+            | "qodo-merge-pro"
+            | "qodo-code-review"
+            | "greptile-apps"
+            | "copilot"
+            | "copilot-pull-request-reviewer"
+            | "github-actions"
+            | "dependabot"
+            | "renovate"
+            | "sonarcloud"
+            | "codecov"
+            | "cursor"
+            | "ellipsis-dev"
+            | "sourcery-ai"
+            | "graphite-app"
+    )
 }
 
 /// Client wrapping the local `gh` CLI for GitHub Pull Request operations.
@@ -301,6 +342,12 @@ query($owner: String!, $name: String!, $number: Int!) {
       deletions
       changedFiles
       author { login }
+      files(first: 100) {
+        nodes {
+          path
+          viewerViewedState
+        }
+      }
       reviewThreads(first: 100) {
         nodes {
           id
@@ -314,7 +361,7 @@ query($owner: String!, $name: String!, $number: Int!) {
               body
               url
               createdAt
-              author { login }
+              author { __typename login }
             }
           }
         }
@@ -419,6 +466,41 @@ mutation($prId: ID!, $path: String!, $line: Int!, $body: String!) {
         ])?;
         Ok(())
     }
+
+    /// Marks or unmarks a file as viewed in a Pull Request.
+    pub fn set_file_viewed(
+        &self,
+        pr_node_id: &str,
+        path: &str,
+        viewed: bool,
+    ) -> Result<(), GithubError> {
+        let mutation = if viewed {
+            r"
+mutation($prId: ID!, $path: String!) {
+  markFileAsViewed(input: {pullRequestId: $prId, path: $path}) {
+    pullRequest { id }
+  }
+}"
+        } else {
+            r"
+mutation($prId: ID!, $path: String!) {
+  unmarkFileAsViewed(input: {pullRequestId: $prId, path: $path}) {
+    pullRequest { id }
+  }
+}"
+        };
+        let _ = self.run_gh(&[
+            "api",
+            "graphql",
+            "-f",
+            &format!("query={mutation}"),
+            "-f",
+            &format!("prId={pr_node_id}"),
+            "-f",
+            &format!("path={path}"),
+        ])?;
+        Ok(())
+    }
 }
 
 #[derive(Deserialize)]
@@ -456,7 +538,16 @@ struct Nodes<T> {
 
 #[derive(Deserialize)]
 struct AuthorNode {
+    #[serde(rename = "__typename", default)]
+    typename: Option<String>,
     login: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PrFileNode {
+    path: String,
+    viewer_viewed_state: String,
 }
 
 #[derive(Deserialize)]
@@ -496,6 +587,8 @@ struct PrDetailNode {
     deletions: usize,
     changed_files: usize,
     author: Option<AuthorNode>,
+    #[serde(default)]
+    files: Option<Nodes<PrFileNode>>,
     review_threads: Nodes<ReviewThreadNode>,
 }
 
@@ -602,6 +695,17 @@ pub fn parse_pr_detail_response(
         unresolved_threads,
     };
 
+    let viewed_files: HashSet<PathBuf> = pr
+        .files
+        .map(|f| {
+            f.nodes
+                .into_iter()
+                .filter(|node| node.viewer_viewed_state == "VIEWED")
+                .map(|node| PathBuf::from(node.path))
+                .collect()
+        })
+        .unwrap_or_default();
+
     let threads = pr
         .review_threads
         .nodes
@@ -619,12 +723,20 @@ pub fn parse_pr_detail_response(
                     .comments
                     .nodes
                     .into_iter()
-                    .map(|c| PrReviewComment {
-                        id: c.id,
-                        author: c.author.map_or_else(|| "ghost".to_owned(), |a| a.login),
-                        body: c.body,
-                        url: c.url,
-                        created_at: c.created_at,
+                    .map(|c| {
+                        let (author, typename) = match c.author {
+                            Some(a) => (a.login, a.typename),
+                            None => ("ghost".to_owned(), None),
+                        };
+                        let author_is_bot = is_bot_author(&author, typename.as_deref());
+                        PrReviewComment {
+                            id: c.id,
+                            author,
+                            author_is_bot,
+                            body: c.body,
+                            url: c.url,
+                            created_at: c.created_at,
+                        }
                     })
                     .collect(),
             }
@@ -635,6 +747,7 @@ pub fn parse_pr_detail_response(
         summary,
         files: parse_unified_diff(diff_text),
         threads,
+        viewed_files,
     })
 }
 
@@ -733,6 +846,13 @@ mod tests {
                 "deletions": 2,
                 "changedFiles": 1,
                 "author": { "login": "racastellanosm" },
+                "files": {
+                  "nodes": [
+                    { "path": "src/lib.rs", "viewerViewedState": "VIEWED" },
+                    { "path": "src/main.rs", "viewerViewedState": "UNVIEWED" },
+                    { "path": "README.md", "viewerViewedState": "DISMISSED" }
+                  ]
+                },
                 "reviewThreads": {
                   "nodes": [
                     {
@@ -748,7 +868,7 @@ mod tests {
                             "body": "Please rename this helper.",
                             "url": "https://github.com/equationlabs/quark/pull/42#discussion_r1",
                             "createdAt": "2026-12-09T12:00:00Z",
-                            "author": { "login": "coderabbitai" }
+                            "author": { "__typename": "Bot", "login": "coderabbitai" }
                           }
                         ]
                       }
@@ -775,6 +895,24 @@ diff --git a/src/lib.rs b/src/lib.rs
         assert_eq!(detail.files.len(), 1);
         assert_eq!(detail.threads.len(), 1);
         assert_eq!(detail.threads[0].comments[0].author, "coderabbitai");
+        assert!(detail.threads[0].comments[0].author_is_bot);
+        assert!(detail.threads[0].is_bot_thread());
         assert_eq!(detail.threads[0].line, 2);
+        assert!(detail.viewed_files.contains(&PathBuf::from("src/lib.rs")));
+        assert!(!detail.viewed_files.contains(&PathBuf::from("src/main.rs")));
+        assert!(!detail.viewed_files.contains(&PathBuf::from("README.md")));
+    }
+
+    #[test]
+    fn detects_bot_authors() {
+        assert!(is_bot_author("dependabot[bot]", Some("Bot")));
+        assert!(is_bot_author("custom-ci[bot]", None));
+        assert!(is_bot_author("some-app", Some("Bot")));
+        assert!(is_bot_author("coderabbitai", Some("User")));
+        assert!(is_bot_author("qodo-merge-pro", None));
+        assert!(is_bot_author("greptile-apps", None));
+        assert!(is_bot_author("copilot", None));
+        assert!(!is_bot_author("racastellanosm", Some("User")));
+        assert!(!is_bot_author("alice", None));
     }
 }

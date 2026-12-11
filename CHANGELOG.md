@@ -5,6 +5,13 @@ All notable changes to **Quark IDE** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.9.0] - 2026-12-11
+
+### Added
+- `crates/quark-github`: GitHub `viewerViewedState` file tracking (`PullRequestDetail.viewed_files`), `markFileAsViewed` / `unmarkFileAsViewed` GraphQL mutations (`GhClient::set_file_viewed`), and bot author detection (`is_bot_author`, `PrReviewComment.author_is_bot`, `PrReviewThread::is_bot_thread`).
+- `crates/quark-ui`: Per-file `"Viewed"` checkboxes & diff header toggle with `X/Y reviewed` progress bar, thread filters (`All / Unresolved / Humans / Bots`), `BOT` author badges, and native Markdown rendering in PR review comments via `gpui-kit` (`TextView::markdown`).
+- `ROADMAP.md` & `AGENTS.md`: Added Milestone 13 (`v0.14.0` Test Coverage Audit & Desktop UI E2E Testing) and updated subsequent milestone numbers.
+
 ## [0.8.0] - 2026-12-09
 
 ### Added
