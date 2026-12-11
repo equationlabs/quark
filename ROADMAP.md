@@ -59,35 +59,44 @@ Quark follows **SemVer** strictly, releasing each milestone incrementally (`v0.1
 - [x] Thread filters (`All / Unresolved / Humans / Bots`) with bot badges (CodeRabbit, Qodo, Greptile, Copilot)
 - [x] Native Markdown rendering in PR review comments via `gpui-kit`
 
-### `v0.10.0` — Milestone 9: PR Summary, CI Checks & `"Ask My CLI to Review"`
+### `v0.10.0` — Milestone 9: Modular Agent Context & Per-Crate References (`docs/references/`)
+- [ ] Move internal PRD, visual design spec, and assets into `docs/internal/` and narrow `.gitignore` from `docs/` to `docs/internal/` so `docs/references/` is tracked in Git
+- [ ] Create `docs/references/` with one focused Markdown reference per crate / Bounded Context (`quark-core.md`, `quark-git.md`, `quark-github.md`, `quark-terminal.md`, `quark-ui.md`, `quark.md`) documenting responsibilities, architecture, public APIs, pitfalls, and testing
+- [ ] Refactor root `AGENTS.md` into a lean index linking to each crate reference (*progressive disclosure*)
+
+### `v0.11.0` — Milestone 10: PR Summary, CI Checks & `"Ask My CLI to Review"`
 - [ ] PR description/summary header & CI checks status (`gh pr checks`)
 - [ ] One-click structured review prompt handoff to the user's local AI CLI
 
-### `v0.11.0` — Milestone 10: Closing Actions (`Approve` / `Request Changes` & Quick Commit)
+### `v0.12.0` — Milestone 11: Closing Actions (`Approve` / `Request Changes` & Quick Commit)
 - [ ] Submit `Approve` / `Request Changes` reviews to GitHub from Quark
 - [ ] Stage & commit quick surgical edits without leaving the app
 
-### `v0.12.0` — Milestone 11: Editor Polish, Previews & Workspace Bar
+### `v0.13.0` — Milestone 12: Editor Polish, Previews & Workspace Bar
 - [ ] Toggleable rich preview for Markdown (`.md`), SVG, and image files (`.png`, `.jpg`, `.webp`)
 - [ ] Richer Tree-sitter syntax highlighting & theme token coverage for TOML, Dockerfile, YAML, JSON, PHP, and more
 - [ ] Enriched status bar (cursor line/col, encoding, indentation, branch/PR status)
 - [ ] Top-bar Git branch / worktree switcher (Zed-style)
 - [ ] Optional inline PR comment cards directly between lines of the Tree-sitter editor (via `gpui-base` `SpacerProvider`)
 
-### `v0.13.0` — Milestone 12: Welcome Window & Recent Workspaces
+### `v0.14.0` — Milestone 13: Welcome Window & Recent Workspaces
 - [ ] Native Welcome / Launcher window when opening `Quark.app` without CLI arguments
 - [ ] Recent Repositories list persisted under `~/.local/share/quark/` for one-click reopen
 - [ ] Native macOS **Open Local Repository...** picker and quick **Open GitHub PR URL...** input
 
-### `v0.14.0` — Milestone 13: Test Coverage Audit & Desktop UI E2E Testing
+### `v0.15.0` — Milestone 14: Standard Keyboard Shortcuts & App Ergonomics
+- [ ] Standard macOS/editor shortcuts across Editor, Inputs/Textareas, Diff, and Terminal: Undo (`Cmd+Z`), Redo (`Cmd+Shift+Z`), Cut (`Cmd+X`), Copy (`Cmd+C`), Paste (`Cmd+V`), Select All (`Cmd+A`), Find in File (`Cmd+F`), Zoom (`Cmd+=` / `Cmd+-` / `Cmd+0`), Close Window (`Cmd+W`), and Quit (`Cmd+Q`)
+- [ ] Wired into the native macOS menu bar (*Edit*, *Selection*, *View*) so shortcuts and menu items stay in sync
+
+### `v0.16.0` — Milestone 15: Test Coverage Audit & Desktop UI E2E Testing
 - [ ] Audit unit & integration test coverage across all crates (`cargo-llvm-cov`) and close critical coverage gaps
 - [ ] Automated Desktop UI E2E / regression test suite (GPUI headless `TestAppContext` / `#[gpui::test]` flows + macOS smoke tests) integrated into CI and locally with the Makefile when possible
 
-### `v0.15.0` — Milestone 14: Landing Page, Installers & Publishing Pipeline
+### `v0.17.0` — Milestone 16: Landing Page, Installers & Publishing Pipeline
 - [ ] Lightweight landing & download page (`quark.equationlabs.io`, domain TBD) with automated publishing pipeline (e.g., Cloudflare Pages)
 - [ ] Homebrew Cask & `curl` install script (`zed.dev/download` philosophy) ready to point to GitHub Releases
 
-### `v1.0.0` — Milestone 15: Native macOS Packaging & Distribution
+### `v1.0.0` — Milestone 17: Native macOS Packaging & Distribution
 - [ ] Native macOS `.app` bundle (`Quark.app`, `.icns` generated from `assets/quark_app_icon.svg`)
 - [ ] `.dmg` distribution via GitHub Releases
 - [ ] `quark` CLI `PATH` installation (`quark .`, `quark diff`, `quark pr [number|url]`)
