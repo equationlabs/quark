@@ -2,7 +2,9 @@
 
 pub mod assets;
 pub mod diff_view;
+pub mod http_client;
 pub mod language;
+pub mod markdown;
 pub mod terminal_view;
 pub mod theme;
 pub mod workspace;
@@ -55,6 +57,9 @@ pub struct LaunchConfig {
 pub fn run(config: LaunchConfig) {
     gpui_kit::application()
         .with_assets(crate::assets::QuarkAssets)
+        .with_http_client(std::sync::Arc::new(
+            crate::http_client::QuarkHttpClient::new(),
+        ))
         .run(move |cx| {
             gpui_kit::init(cx);
             cx.activate(true);

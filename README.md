@@ -53,27 +53,6 @@ quark pr <github-url>   # Review any GitHub repo/PR remotely without cloning
 
 ---
 
-## Development (Hybrid Docker + GNU Make)
-
-Core crates (`quark-core`, `quark-git`, `quark-github`, `quark-terminal`) run 100% inside Docker—no host Rust installation required:
-
-```bash
-make fmt         # Format check inside Docker
-make lint        # Clippy lints inside Docker
-make audit       # Security & license audit (cargo-deny) inside Docker
-make test-core   # Run core crate tests inside Docker
-make check-core  # Run full core pipeline (fmt + lint + audit + test-core)
-```
-
-Native macOS UI targets (`quark-ui` and the `quark` binary) run on the macOS host via Metal/AppKit:
-
-```bash
-make dev        # Run Quark on macOS
-make build-mac  # Build release binary for macOS
-```
-
----
-
 ## Roadmap
 
 See [ROADMAP.md](./ROADMAP.md) for the full `v0.1.0`–`v1.0.0` release roadmap and `v1.1.0+` plans.

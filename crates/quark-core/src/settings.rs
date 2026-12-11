@@ -78,6 +78,8 @@ pub struct Settings {
     pub font_size: u16,
     /// Line-height multiplier for code and diffs.
     pub line_height: f32,
+    /// Maximum width in pixels for Markdown preview content (`0` = full width).
+    pub markdown_preview_max_width: u16,
     /// Editor behavior settings.
     pub editor: EditorSettings,
 }
@@ -92,6 +94,7 @@ impl Default for Settings {
             font_ligatures: true,
             font_size: 13,
             line_height: 1.5,
+            markdown_preview_max_width: 1000,
             editor: EditorSettings::default(),
         }
     }
@@ -277,5 +280,19 @@ mod tests {
             got_invalid,
             "expected SettingsEvent::Invalid on malformed JSON"
         );
+    }
+
+    #[test]
+    fn markdown_preview_max_width_defaults_and_overrides() {
+        let defaults = Settings::default();
+        assert_eq!(defaults.markdown_preview_max_width, 1000);
+
+        let custom: Settings =
+            serde_json::from_str(r#"{"markdown_preview_max_width": 1200}"#).expect("parse 1200");
+        assert_eq!(custom.markdown_preview_max_width, 1200);
+
+        let full_width: Settings =
+            serde_json::from_str(r#"{"markdown_preview_max_width": 0}"#).expect("parse 0");
+        assert_eq!(full_width.markdown_preview_max_width, 0);
     }
 }
