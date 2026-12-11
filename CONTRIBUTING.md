@@ -44,5 +44,5 @@ make test-ui
 
 ## 5. License & Dependency Guardrail
 
-* **Apache-2.0 / MIT only:** Do not add GPL-licensed dependencies and **never** copy GPL-3.0 code from Zed's editor crates.
+* **Permissive dependencies only:** New dependencies must use Apache-2.0, MIT, or compatible licenses (no GPL-licensed crates).
 * By submitting a contribution to Quark, you agree that your contribution is licensed under the **Apache License, Version 2.0** ([LICENSE](./LICENSE)).

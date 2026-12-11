@@ -24,7 +24,7 @@
 
 ## Why Quark?
 
-Quark is not a heavyweight replacement for full-featured editors. It is a native, zero-latency code review surface built in **Rust + GPUI** (`gpui-kit`)—with zero Electron and zero WebView—engineered to sit alongside external terminal-based AI coding agents (Antigravity CLI, Claude Code, etc.).
+Quark is not a heavyweight replacement for full-featured editors. It is a native, zero-latency code review surface built in **Rust**, engineered to sit alongside external terminal-based AI coding agents (Antigravity CLI, Claude Code, etc.).
 
 While your CLI agent handles code generation and refactoring, Quark lets you inspect diffs instantaneously, review GitHub Pull Request threads inline, leave annotations, and hand structured feedback right back to your agent.
 
@@ -32,7 +32,7 @@ While your CLI agent handles code generation and refactoring, Quark lets you ins
 
 ## Core Features
 
-* **3-View Right-Side Workspace:** One native window per repository (Zed-style) with **Files**, **Changes**, and **Pull Requests** in a configurable right-side sidebar.
+* **3-View Right-Side Workspace:** One native window per repository with **Files**, **Changes**, and **Pull Requests** in a configurable right-side sidebar.
 * **Shared Diff + Inline Threads Engine:** Side-by-side and inline diff viewer powering both local working-tree/base-branch reviews and GitHub Pull Requests.
 * **Native & Remote GitHub PR Review:** Browse open PRs, review inline threads via `gh` CLI, reply/resolve manually, or open any GitHub PR/repository directly by URL (`quark pr <github-url>`) without a local clone.
 * **"Copy for Agent" Handoff:** Zero-config structured clipboard prompts (repo, PR `#`, comment URL, file, line range, diff hunk, and full thread) ready to paste into your external AI CLI.
@@ -68,7 +68,6 @@ Contributions are welcome! Please read [CONTRIBUTING.md](./CONTRIBUTING.md) for 
 ## License
 
 **Quark** is licensed under the **Apache License, Version 2.0** — see [LICENSE](./LICENSE) for details.
-Copyright 2026 Raul Castellanos / Equation Labs.
 
 ---
 

@@ -17,7 +17,7 @@ Follow **SemVer** strictly (`v0.1.0`–`v1.0.0` for MVP milestones, `v1.1.0+` fo
 * **Language & UI:** Rust + **GPUI** via **`gpui-kit`** (`longbridge/gpui-kit`, Apache-2.0). Zero Electron, zero WebView. Pin `gpui-kit` / `gpui` versions in `Cargo.toml`.
 * **Platform (`v0.1.0`–`v1.0.0`):** **macOS-first** (Apple Silicon / Metal). Keep non-UI crates OS-agnostic so Linux/Windows support can be added in `v1.1.0+`.
 * **Core Ecosystem Crates:** `ropey` (text buffer), `tree-sitter` (syntax highlighting), `alacritty_terminal` (PTY), `git2` (Git), `ignore` + `grep-searcher` + `grep-regex` + `grep-matcher` (ripgrep search), `nucleo-matcher` (fuzzy matching), `notify` (file watcher), `serde` / `serde_json` (settings & state).
-* **License Guardrail:** Use Apache-2.0 / MIT dependencies only. **Never** copy GPL-3.0 code from Zed's editor crates.
+* **License Guardrail:** Use Apache-2.0 / MIT dependencies only. **Never** copy GPL-licensed code.
 
 ---
 

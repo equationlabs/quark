@@ -78,7 +78,7 @@ Quark follows **SemVer** strictly, releasing each milestone incrementally (`v0.1
 - [x] Enriched status bar (cursor line/col, encoding, indentation, branch/PR status)
 
 ### `v0.14.0` — Milestone 13: Top-Bar Git Branch & Worktree Switcher
-- [ ] Top-bar Git branch / worktree switcher (Zed-style) with local branch checkout and worktree switching
+- [ ] Top-bar Git branch / worktree switcher with local branch checkout and worktree switching
 
 ### `v0.15.0` — Milestone 14: Inline PR Comment Cards in Editor
 - [ ] Optional inline PR comment cards directly between lines of the Tree-sitter editor (via `gpui-base` `SpacerProvider`)
@@ -93,7 +93,7 @@ Quark follows **SemVer** strictly, releasing each milestone incrementally (`v0.1
 - [ ] Wired into the native macOS menu bar (*Edit*, *Selection*, *View*) so shortcuts and menu items stay in sync
 
 ### `v0.18.0` — Milestone 17: Quark Visual Identity & UI Polish
-- [ ] Audit and evolve Quark's visual language (`docs/internal/visual_design_spec.md` + `quark-ui`) so the desktop UI has a distinct Quark identity that is not confused with Zed (evolutionary refinement, not a full rewrite)
+- [ ] Audit and evolve Quark's visual language (`docs/internal/visual_design_spec.md` + `quark-ui`) so the desktop UI has a distinct, unmistakable Quark identity (evolutionary refinement, not a full rewrite)
 - [ ] Refine chrome, surfaces, panel borders, button borders/variants, hover/active states, badges/pills, typography hierarchy, and spacing across Editor, Diff, Pull Requests, Sidebar, and Welcome Window
 
 ### `v0.19.0` — Milestone 18: Test Coverage Audit & Desktop UI E2E Testing
@@ -102,7 +102,7 @@ Quark follows **SemVer** strictly, releasing each milestone incrementally (`v0.1
 
 ### `v0.20.0` — Milestone 19: Landing Page, Installers & Publishing Pipeline
 - [ ] Lightweight landing & download page (`quark.equationlabs.io`, domain TBD) with automated publishing pipeline (e.g., Cloudflare Pages)
-- [ ] Homebrew Cask & `curl` install script (`zed.dev/download` philosophy) ready to point to GitHub Releases
+- [ ] Homebrew Cask & single-command `curl` install script ready to point to GitHub Releases
 
 ### `v1.0.0` — Milestone 20: Native macOS Packaging & Distribution
 - [ ] Native macOS `.app` bundle (`Quark.app`, `.icns` generated from `assets/quark_app_icon.svg`)
