@@ -60,9 +60,9 @@ Quark follows **SemVer** strictly, releasing each milestone incrementally (`v0.1
 - [x] Native Markdown rendering in PR review comments via `gpui-kit`
 
 ### `v0.10.0` — Milestone 9: Modular Agent Context & Per-Crate References (`docs/references/`)
-- [ ] Move internal PRD, visual design spec, and assets into `docs/internal/` and narrow `.gitignore` from `docs/` to `docs/internal/` so `docs/references/` is tracked in Git
-- [ ] Create `docs/references/` with one focused Markdown reference per crate / Bounded Context (`quark-core.md`, `quark-git.md`, `quark-github.md`, `quark-terminal.md`, `quark-ui.md`, `quark.md`) documenting responsibilities, architecture, public APIs, pitfalls, and testing
-- [ ] Refactor root `AGENTS.md` into a lean index linking to each crate reference (*progressive disclosure*)
+- [x] Move internal PRD, visual design spec, and assets into `docs/internal/` and narrow `.gitignore` from `docs/` to `docs/internal/` so `docs/references/` is tracked in Git
+- [x] Create `docs/references/` with one focused Markdown reference per crate / Bounded Context (`quark-core.md`, `quark-git.md`, `quark-github.md`, `quark-terminal.md`, `quark-ui.md`, `quark.md`) documenting responsibilities, architecture, public APIs, pitfalls, and testing
+- [x] Refactor root `AGENTS.md` into a lean index linking to each crate reference (*progressive disclosure*)
 
 ### `v0.11.0` — Milestone 10: PR Summary, CI Checks & `"Ask My CLI to Review"`
 - [ ] PR description/summary header & CI checks status (`gh pr checks`)
