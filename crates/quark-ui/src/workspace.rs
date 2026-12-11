@@ -14,8 +14,8 @@ use gpui_kit::component::text::TextView;
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
     AppContext, ClipboardItem, Context, Entity, FocusHandle, InteractiveElement, IntoElement,
-    KeyDownEvent, ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Window,
-    div, px,
+    KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Render,
+    SharedString, StatefulInteractiveElement, Styled, Window, div, px,
 };
 use quark_core::{
     FileNode, FileTree, FuzzyMatch, HandoffContext, PrThreadComment, PrThreadHandoff,
@@ -160,6 +160,8 @@ pub struct WorkspaceView {
     expanded_comment_files: HashSet<PathBuf>,
     pr_thread_filter: PrThreadFilter,
     pr_summary_expanded: bool,
+    pr_summary_height: f32,
+    pr_summary_resize_drag: Option<(f32, f32)>,
     pr_checks_expanded: bool,
     pr_checks_loading: bool,
     pr_diff_scroll: gpui_kit::ScrollHandle,
@@ -373,7 +375,9 @@ impl WorkspaceView {
             editor_pr_threads_visible: true,
             expanded_comment_files: HashSet::new(),
             pr_thread_filter: PrThreadFilter::All,
-            pr_summary_expanded: false,
+            pr_summary_expanded: true,
+            pr_summary_height: 220.0,
+            pr_summary_resize_drag: None,
             pr_checks_expanded: false,
             pr_checks_loading: false,
             pr_diff_scroll: gpui_kit::ScrollHandle::new(),
@@ -1574,6 +1578,29 @@ impl Render for WorkspaceView {
             .flex()
             .flex_col()
             .bg(color(self.palette.bg_canvas))
+            .on_mouse_move(cx.listener(|view, ev: &MouseMoveEvent, _, cx| {
+                if let Some((start_y, start_h)) = view.pr_summary_resize_drag {
+                    let dy = f32::from(ev.position.y) - start_y;
+                    view.pr_summary_height = (start_h + dy).clamp(80.0, 600.0);
+                    cx.notify();
+                }
+            }))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|view, _: &MouseUpEvent, _, cx| {
+                    if view.pr_summary_resize_drag.take().is_some() {
+                        cx.notify();
+                    }
+                }),
+            )
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(|view, _: &MouseUpEvent, _, cx| {
+                    if view.pr_summary_resize_drag.take().is_some() {
+                        cx.notify();
+                    }
+                }),
+            )
             .on_action(cx.listener(Self::on_toggle_sidebar))
             .on_action(cx.listener(Self::on_open_settings))
             .on_action(cx.listener(Self::on_save_active_file))
@@ -3338,7 +3365,7 @@ impl WorkspaceView {
                             .as_ref()
                             .is_none_or(|prev| prev.summary.number != detail.summary.number);
                         if switched_pr {
-                            view.pr_summary_expanded = false;
+                            view.pr_summary_expanded = true;
                             view.pr_checks_expanded = false;
                         }
                         let keep_file = view
@@ -4471,28 +4498,61 @@ impl WorkspaceView {
         let pr_summary_panel = self.pr_summary_expanded.then(|| {
             let body_empty = detail.body.trim().is_empty();
             div()
-                .id("pr-summary-body-scroll")
                 .w_full()
-                .max_h(px(260.))
-                .overflow_y_scroll()
-                .px_4()
-                .py_3()
-                .bg(color(p.bg_canvas))
-                .border_b_1()
-                .border_color(color(p.border_subtle))
-                .child(if body_empty {
+                .flex()
+                .flex_col()
+                .child(
                     div()
-                        .text_xs()
-                        .text_color(color(p.text_muted))
-                        .child("No description provided.")
-                        .into_any_element()
-                } else {
-                    TextView::markdown(
-                        SharedString::from(format!("pr-body-md-{}", detail.summary.number)),
-                        detail.body.clone(),
-                    )
-                    .into_any_element()
-                })
+                        .id("pr-summary-body-scroll")
+                        .w_full()
+                        .h(px(self.pr_summary_height))
+                        .overflow_y_scroll()
+                        .px_4()
+                        .py_3()
+                        .bg(color(p.bg_canvas))
+                        .child(if body_empty {
+                            div()
+                                .text_xs()
+                                .text_color(color(p.text_muted))
+                                .child("No description provided.")
+                                .into_any_element()
+                        } else {
+                            TextView::markdown(
+                                SharedString::from(format!("pr-body-md-{}", detail.summary.number)),
+                                detail.body.clone(),
+                            )
+                            .into_any_element()
+                        }),
+                )
+                .child(
+                    div()
+                        .id("pr-summary-resize-handle")
+                        .w_full()
+                        .h(px(6.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .bg(color(p.bg_surface))
+                        .border_b_1()
+                        .border_color(color(p.border_subtle))
+                        .cursor_row_resize()
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|view, ev: &MouseDownEvent, _, cx| {
+                                view.pr_summary_resize_drag =
+                                    Some((f32::from(ev.position.y), view.pr_summary_height));
+                                cx.stop_propagation();
+                                cx.notify();
+                            }),
+                        )
+                        .child(div().w(px(36.)).h(px(2.)).rounded_full().bg(color(
+                            if self.pr_summary_resize_drag.is_some() {
+                                p.accent_brand
+                            } else {
+                                p.border_subtle
+                            },
+                        ))),
+                )
         });
 
         let is_split = self.diff_mode == DiffMode::Split;
