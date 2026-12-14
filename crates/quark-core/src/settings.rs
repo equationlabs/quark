@@ -46,6 +46,8 @@ pub struct EditorSettings {
     pub relative_line_numbers: bool,
     /// Render vertical indentation guides.
     pub indent_guides: bool,
+    /// Show inline PR comment cards between lines in the code editor.
+    pub inline_pr_comments: bool,
 }
 
 impl Default for EditorSettings {
@@ -56,6 +58,7 @@ impl Default for EditorSettings {
             word_wrap: false,
             relative_line_numbers: false,
             indent_guides: true,
+            inline_pr_comments: true,
         }
     }
 }
@@ -294,5 +297,16 @@ mod tests {
         let full_width: Settings =
             serde_json::from_str(r#"{"markdown_preview_max_width": 0}"#).expect("parse 0");
         assert_eq!(full_width.markdown_preview_max_width, 0);
+    }
+
+    #[test]
+    fn inline_pr_comments_defaults_and_overrides() {
+        let defaults = Settings::default();
+        assert!(defaults.editor.inline_pr_comments);
+
+        let disabled: Settings =
+            serde_json::from_str(r#"{"editor": {"inline_pr_comments": false}}"#)
+                .expect("parse inline_pr_comments false");
+        assert!(!disabled.editor.inline_pr_comments);
     }
 }
