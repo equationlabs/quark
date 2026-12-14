@@ -78,7 +78,7 @@ Quark follows **SemVer** strictly, releasing each milestone incrementally (`v0.1
 - [x] Enriched status bar (cursor line/col, encoding, indentation, branch/PR status)
 
 ### `v0.14.0` — Milestone 13: Top-Bar Git Branch & Worktree Switcher
-- [ ] Top-bar Git branch / worktree switcher with local branch checkout and worktree switching
+- [x] Top-bar Git branch / worktree switcher with local branch checkout and worktree switching
 
 ### `v0.15.0` — Milestone 14: Inline PR Comment Cards in Editor
 - [ ] Optional inline PR comment cards directly between lines of the Tree-sitter editor (via `gpui-base` `SpacerProvider`)

@@ -11,6 +11,11 @@
   - `RepoSnapshot` — `{ branch: Option<String>, statuses: BTreeMap<PathBuf, FileGitStatus>, staged_paths: BTreeSet<PathBuf>, unstaged_paths: BTreeSet<PathBuf> }`.
   - `FileGitStatus` — `Modified`, `Added`, `Deleted`, `Untracked`, `Renamed`, `Conflicted` (with `.badge()` returning `"M"`, `"A"`, `"D"`, `"?"`, `"R"`, `"!"`).
   - `GitError` — `OpenRepository`, `StatusQuery`, `DiffQuery`, `BranchQuery`, `InvalidPath`, `StageError`, `CommitError`, `EmptyCommitMessage`, `NothingStaged`, `MissingSignature`.
+- `src/branch.rs`:
+  - `list_local_branches(root: &Path) -> Result<Vec<BranchEntry>, GitError>`
+  - `checkout_local_branch(root: &Path, branch_name: &str) -> Result<(), GitError>`
+  - `list_worktrees(root: &Path) -> Result<Vec<WorktreeEntry>, GitError>`
+  - `BranchEntry`, `WorktreeEntry`
 - `src/commit.rs`:
   - `stage_file(root, rel_path)`, `unstage_file(root, rel_path)`, `stage_all(root)`, `unstage_all(root)`
   - `commit_staged(root, message) -> Result<CommitResult, GitError>` (`CommitResult { oid, short_oid, summary }`)

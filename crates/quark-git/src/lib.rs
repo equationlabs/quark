@@ -9,9 +9,13 @@ use git2::{ErrorCode, Repository, Status, StatusOptions};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+pub mod branch;
 pub mod commit;
 pub mod diff;
 
+pub use branch::{
+    BranchEntry, WorktreeEntry, checkout_local_branch, list_local_branches, list_worktrees,
+};
 pub use commit::{CommitResult, commit_staged, stage_all, stage_file, unstage_all, unstage_file};
 pub use diff::{
     DiffHunk, DiffLine, DiffLineKind, DiffTarget, FileDiff, MAX_DIFF_LINES_PER_FILE, compute_diff,
@@ -60,6 +64,14 @@ pub enum GitError {
     /// Git author/committer signature could not be resolved.
     #[error("{0}")]
     MissingSignature(String),
+
+    /// Failed to checkout a Git branch or target revision.
+    #[error("failed to checkout git branch: {0}")]
+    CheckoutError(git2::Error),
+
+    /// Failed to query Git worktrees.
+    #[error("failed to query git worktrees: {0}")]
+    WorktreeQuery(git2::Error),
 }
 
 /// Normalized Git status for a file in the workspace.

@@ -5,6 +5,12 @@ All notable changes to **Quark IDE** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.14.0] - 2026-12-14
+
+### Added
+- `crates/quark-git`: Added `branch` module (`list_local_branches`, `checkout_local_branch`, `list_worktrees`, `BranchEntry`, `WorktreeEntry`) and `GitError::CheckoutError` / `GitError::WorktreeQuery` supporting both SHA-1 and SHA-256 repositories.
+- `crates/quark-ui`: Interactive top-bar Git branch & worktree switcher (`OverlayKind::BranchSwitcher`) with live filtering, keyboard navigation, safe local branch checkout, and seamless worktree switching.
+
 ## [0.13.2] - 2026-12-11
 
 ### Changed
