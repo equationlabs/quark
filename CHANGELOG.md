@@ -5,6 +5,12 @@ All notable changes to **Quark IDE** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.15.0] - 2026-12-14
+
+### Added
+- `crates/quark-core`: Added `editor.inline_pr_comments` setting (default `true`) with hot-reload support.
+- `crates/quark-ui`: Added `PrThreadSpacerProvider` (`gpui_kit::component::input::SpacerProvider`) and an inline PR comment cards overlay directly between lines of the Tree-sitter editor, supporting reply, resolve/unresolve, "Copy for Agent", `PrThreadFilter`, and an `Inline` toggle in the editor tab bar.
+
 ## [0.14.0] - 2026-12-14
 
 ### Added

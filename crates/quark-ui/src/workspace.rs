@@ -2,13 +2,16 @@
 
 use std::collections::{BTreeMap, HashSet};
 use std::fs;
+use std::ops::Range;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
 use gpui_kit::component::input::{
-    Editor, EditorState, Input, InputEvent, InputState, Position, Textarea, TextareaState,
+    Editor, EditorState, Input, InputEvent, InputState, Position, Spacer, SpacerProvider, Textarea,
+    TextareaState,
 };
 use gpui_kit::component::text::{TextView, TextViewStyle};
 use gpui_kit::component::theme::ActiveTheme;
@@ -130,6 +133,72 @@ impl PrThreadFilter {
     }
 }
 
+/// Estimates how many editor spacer rows a single PR thread card requires.
+fn estimate_thread_spacer_rows(
+    thread: &PrReviewThread,
+    is_replying: bool,
+    max_chars_per_line: usize,
+) -> usize {
+    let chars_per_line = max_chars_per_line.max(36);
+    // Card header + vertical padding + borders.
+    let mut rows: usize = 3;
+    for comment in &thread.comments {
+        // Author header + divider.
+        rows += 2;
+        let body_lines: usize = comment
+            .body
+            .lines()
+            .map(|line| line.chars().count().div_ceil(chars_per_line).max(1))
+            .sum();
+        rows += body_lines.clamp(1, 16);
+    }
+    if is_replying {
+        rows += 6;
+    }
+    rows.clamp(4, 24)
+}
+
+/// Aggregates spacer row counts per zero-based buffer line for inline PR cards.
+fn build_inline_pr_spacer_map<'a>(
+    threads: impl IntoIterator<Item = &'a PrReviewThread>,
+    replying_thread_id: Option<&str>,
+    max_chars_per_line: usize,
+) -> BTreeMap<usize, usize> {
+    let mut map: BTreeMap<usize, usize> = BTreeMap::new();
+    for thread in threads {
+        let zero_based_line = thread.line.max(1).saturating_sub(1) as usize;
+        let is_replying = replying_thread_id.is_some_and(|id| id == thread.id);
+        let card_rows = estimate_thread_spacer_rows(thread, is_replying, max_chars_per_line);
+        let entry = map.entry(zero_based_line).or_insert(0);
+        if *entry > 0 {
+            *entry += 1;
+        }
+        *entry = (*entry + card_rows).min(30);
+    }
+    map
+}
+
+/// Supplies blank spacer rows below editor lines that host inline PR comment cards.
+struct PrThreadSpacerProvider {
+    rows_by_line: BTreeMap<usize, usize>,
+    background: Option<gpui_kit::Hsla>,
+}
+
+impl SpacerProvider for PrThreadSpacerProvider {
+    fn spacers(&self, lines: Range<usize>, _cx: &gpui_kit::App) -> Vec<Spacer> {
+        self.rows_by_line
+            .range(lines)
+            .map(|(&line, &rows)| {
+                let spacer = Spacer::below(line, rows);
+                match self.background {
+                    Some(bg) => spacer.with_background(bg),
+                    None => spacer,
+                }
+            })
+            .collect()
+    }
+}
+
 /// Root GPUI view for a single Quark repository window.
 pub struct WorkspaceView {
     repo_root: PathBuf,
@@ -186,6 +255,8 @@ pub struct WorkspaceView {
     pr_new_comment: Option<CommentDraft>,
     pr_input: Entity<TextareaState>,
     editor_pr_threads_visible: bool,
+    editor_inline_pr_cards_enabled: bool,
+    last_inline_spacer_map: BTreeMap<usize, usize>,
     expanded_comment_files: HashSet<PathBuf>,
     pr_thread_filter: PrThreadFilter,
     pr_summary_expanded: bool,
@@ -390,6 +461,7 @@ impl WorkspaceView {
         )
         .detach();
 
+        let inline_pr_comments = settings.editor.inline_pr_comments;
         let mut view = Self {
             repo_root,
             repo_name,
@@ -444,7 +516,9 @@ impl WorkspaceView {
             replying_thread_id: None,
             pr_new_comment: None,
             pr_input,
-            editor_pr_threads_visible: true,
+            editor_pr_threads_visible: false,
+            editor_inline_pr_cards_enabled: inline_pr_comments,
+            last_inline_spacer_map: BTreeMap::new(),
             expanded_comment_files: HashSet::new(),
             pr_thread_filter: PrThreadFilter::All,
             pr_summary_expanded: true,
@@ -565,9 +639,14 @@ impl WorkspaceView {
         }
 
         if let Some(new_settings) = latest_settings {
+            let prev_inline = self.settings.editor.inline_pr_comments;
             self.settings = new_settings;
+            if self.settings.editor.inline_pr_comments != prev_inline {
+                self.editor_inline_pr_cards_enabled = self.settings.editor.inline_pr_comments;
+            }
             self.palette = QuarkPalette::from_settings(&self.settings);
             sync_gpui_theme(&self.settings, Some(window), cx);
+            self.sync_editor_pr_spacers(cx);
             self.status_message = Some("Settings reloaded".to_owned());
             cx.notify();
         } else if let Some(msg) = latest_invalid {
@@ -806,6 +885,7 @@ impl WorkspaceView {
                 self.tabs[idx].notice = Some(format!("Unable to read file: {err}"));
             }
         }
+        self.sync_editor_pr_spacers(cx);
         self.persist_state();
         cx.notify();
     }
@@ -820,12 +900,76 @@ impl WorkspaceView {
             self.editor_state.update(cx, |editor, cx| {
                 editor.set_value("", window, cx);
             });
+            self.sync_editor_pr_spacers(cx);
         } else {
             let next = idx.min(self.tabs.len() - 1);
             self.select_tab(next, window, cx);
         }
         self.persist_state();
         cx.notify();
+    }
+
+    fn active_file_pr_threads(&self) -> Vec<PrReviewThread> {
+        let Some(detail) = &self.selected_pr else {
+            return Vec::new();
+        };
+        let Some(active_rel_path) = self
+            .active_tab
+            .and_then(|idx| self.tabs.get(idx))
+            .and_then(|t| t.abs_path.strip_prefix(&self.repo_root).ok())
+        else {
+            return Vec::new();
+        };
+        detail
+            .threads
+            .iter()
+            .filter(|t| t.path.as_path() == active_rel_path)
+            .cloned()
+            .collect()
+    }
+
+    fn sync_editor_pr_spacers(&mut self, cx: &mut Context<Self>) {
+        let is_preview_or_notice = self
+            .active_tab
+            .and_then(|idx| self.tabs.get(idx))
+            .is_some_and(|t| t.preview_mode || t.notice.is_some());
+
+        let next_map = if !self.editor_inline_pr_cards_enabled || is_preview_or_notice {
+            BTreeMap::new()
+        } else {
+            let threads = self.active_file_pr_threads();
+            let filtered: Vec<&PrReviewThread> = threads
+                .iter()
+                .filter(|t| self.pr_thread_filter.matches(t))
+                .collect();
+            let max_chars = {
+                let editor = self.editor_state.read(cx);
+                let gutter = f32::from(editor.line_number_width());
+                editor.text_bounds().map_or(72, |b| {
+                    ((f32::from(b.size.width) - gutter - 64.0) / 8.0).max(36.0) as usize
+                })
+            };
+            build_inline_pr_spacer_map(filtered, self.replying_thread_id.as_deref(), max_chars)
+        };
+
+        if next_map == self.last_inline_spacer_map {
+            return;
+        }
+        self.last_inline_spacer_map = next_map.clone();
+
+        if next_map.is_empty() {
+            self.editor_state.update(cx, |editor, cx| {
+                editor.set_spacer_provider(None, cx);
+            });
+        } else {
+            let provider: Rc<dyn SpacerProvider> = Rc::new(PrThreadSpacerProvider {
+                rows_by_line: next_map,
+                background: Some(hsla_color(self.palette.bg_canvas)),
+            });
+            self.editor_state.update(cx, |editor, cx| {
+                editor.set_spacer_provider(Some(provider), cx);
+            });
+        }
     }
 
     fn persist_state(&self) {
@@ -1161,6 +1305,7 @@ impl WorkspaceView {
                                 && let Some(tab) = view.tabs.get_mut(idx)
                             {
                                 tab.preview_mode = !tab.preview_mode;
+                                view.sync_editor_pr_spacers(cx);
                                 cx.notify();
                             }
                         }))
@@ -1170,31 +1315,66 @@ impl WorkspaceView {
             .when(!file_pr_threads.is_empty(), |el| {
                 let pr_num = pr_number_for_tab.unwrap_or(0);
                 let count = file_pr_threads.len();
+                let inline_on = self.editor_inline_pr_cards_enabled;
                 el.child(
                     div()
-                        .id("editor-toggle-pr-threads")
+                        .flex()
+                        .items_center()
+                        .gap_1()
                         .mr_2()
-                        .px_2()
-                        .py(px(3.))
-                        .rounded_sm()
-                        .cursor_pointer()
-                        .flex_shrink_0()
-                        .text_xs()
-                        .bg(if self.editor_pr_threads_visible {
-                            color(p.accent_brand)
-                        } else {
-                            color(p.bg_elevated)
-                        })
-                        .text_color(if self.editor_pr_threads_visible {
-                            color(p.bg_canvas)
-                        } else {
-                            color(p.text_primary)
-                        })
-                        .on_click(cx.listener(|view, _, _, cx| {
-                            view.editor_pr_threads_visible = !view.editor_pr_threads_visible;
-                            cx.notify();
-                        }))
-                        .child(format!("PR #{pr_num} · {count} threads")),
+                        .child(
+                            div()
+                                .id("editor-toggle-inline-pr-cards")
+                                .px_2()
+                                .py(px(3.))
+                                .rounded_sm()
+                                .cursor_pointer()
+                                .flex_shrink_0()
+                                .text_xs()
+                                .bg(if inline_on {
+                                    color(p.accent_brand)
+                                } else {
+                                    color(p.bg_elevated)
+                                })
+                                .text_color(if inline_on {
+                                    color(p.bg_canvas)
+                                } else {
+                                    color(p.text_primary)
+                                })
+                                .on_click(cx.listener(|view, _, _, cx| {
+                                    view.editor_inline_pr_cards_enabled =
+                                        !view.editor_inline_pr_cards_enabled;
+                                    view.sync_editor_pr_spacers(cx);
+                                    cx.notify();
+                                }))
+                                .child("Inline"),
+                        )
+                        .child(
+                            div()
+                                .id("editor-toggle-pr-threads")
+                                .px_2()
+                                .py(px(3.))
+                                .rounded_sm()
+                                .cursor_pointer()
+                                .flex_shrink_0()
+                                .text_xs()
+                                .bg(if self.editor_pr_threads_visible {
+                                    color(p.accent_brand)
+                                } else {
+                                    color(p.bg_elevated)
+                                })
+                                .text_color(if self.editor_pr_threads_visible {
+                                    color(p.bg_canvas)
+                                } else {
+                                    color(p.text_primary)
+                                })
+                                .on_click(cx.listener(|view, _, _, cx| {
+                                    view.editor_pr_threads_visible =
+                                        !view.editor_pr_threads_visible;
+                                    cx.notify();
+                                }))
+                                .child(format!("PR #{pr_num} · {count} threads")),
+                        ),
                 )
             });
 
@@ -1332,7 +1512,20 @@ impl WorkspaceView {
                 }
             }
         } else {
+            let inline_overlays =
+                if self.editor_inline_pr_cards_enabled && !file_pr_threads.is_empty() {
+                    self.render_editor_inline_pr_overlay(
+                        pr_number_for_tab.unwrap_or(0),
+                        &file_pr_threads,
+                        cx,
+                    )
+                } else {
+                    Vec::new()
+                };
+
             div()
+                .relative()
+                .overflow_hidden()
                 .flex_1()
                 .min_h_0()
                 .size_full()
@@ -1343,6 +1536,7 @@ impl WorkspaceView {
                         .size_full()
                         .appearance(false),
                 )
+                .children(inline_overlays)
                 .into_any_element()
         };
 
@@ -3400,6 +3594,7 @@ impl WorkspaceView {
         self.pr_list.clear();
         self.selected_pr = None;
         self.selected_pr_file = None;
+        self.sync_editor_pr_spacers(cx);
         self.pr_loaded_once = false;
         self.pr_error = None;
         self.diff_target = DiffTarget::WorkingTree;
@@ -4468,6 +4663,7 @@ impl WorkspaceView {
                             })
                             .on_click(cx.listener(move |view, _, _, cx| {
                                 view.pr_thread_filter = filter;
+                                view.sync_editor_pr_spacers(cx);
                                 cx.notify();
                             }))
                             .child(filter.label())
@@ -4508,6 +4704,7 @@ impl WorkspaceView {
                             keep_file.or_else(|| detail.files.first().map(|f| f.path.clone()));
                         view.selected_pr = Some(detail);
                         view.pr_error = None;
+                        view.sync_editor_pr_spacers(cx);
                     }
                     Err(err) => {
                         view.pr_error = Some(err.to_string());
@@ -4544,6 +4741,7 @@ impl WorkspaceView {
                 match result {
                     Ok(()) => {
                         view.replying_thread_id = None;
+                        view.sync_editor_pr_spacers(cx);
                         view.pr_input
                             .update(cx, |state, cx| state.set_value("", window, cx));
                         view.status_message = Some("Posted PR reply".to_owned());
@@ -5036,6 +5234,7 @@ impl WorkspaceView {
                             view.pr_new_comment = None;
                             view.pr_review_composer_open = false;
                             view.pr_review_submitting = false;
+                            view.sync_editor_pr_spacers(cx);
                             cx.notify();
                         }))
                         .child("← PRs"),
@@ -5569,6 +5768,7 @@ impl WorkspaceView {
                                     view.selected_pr_file = Some(path.clone());
                                     view.replying_thread_id = None;
                                     view.pr_new_comment = None;
+                                    view.sync_editor_pr_spacers(cx);
                                     cx.notify();
                                 }))
                                 .child(
@@ -5700,6 +5900,7 @@ impl WorkspaceView {
                                         view.pending_pr_scroll_thread = Some(t_id.clone());
                                         view.replying_thread_id = None;
                                         view.pr_new_comment = None;
+                                        view.sync_editor_pr_spacers(cx);
                                         view.status_message = Some(format!(
                                             "PR comment at {}:{}",
                                             t_path.display(),
@@ -6129,7 +6330,9 @@ impl WorkspaceView {
                                 .text_color(color(p.text_primary))
                                 .on_click(cx.listener(move |view, _, window, cx| {
                                     view.active_view = SidebarView::Files;
-                                    view.editor_pr_threads_visible = true;
+                                    if !view.editor_inline_pr_cards_enabled {
+                                        view.editor_pr_threads_visible = true;
+                                    }
                                     view.open_file_path(&open_path, window, cx);
                                 }))
                                 .child("Edit File"),
@@ -6603,6 +6806,17 @@ impl WorkspaceView {
         thread: &PrReviewThread,
         cx: &mut Context<Self>,
     ) -> gpui_kit::AnyElement {
+        self.render_pr_thread_card(pr_number, thread, "panel", true, cx)
+    }
+
+    fn render_pr_thread_card(
+        &self,
+        pr_number: u64,
+        thread: &PrReviewThread,
+        id_prefix: &str,
+        jump_on_click: bool,
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::AnyElement {
         let p = self.palette;
         let is_replying = self
             .replying_thread_id
@@ -6618,9 +6832,11 @@ impl WorkspaceView {
         let is_remote = self.remote_repo.is_some();
 
         div()
-            .id(("pr-thread-card", thread.line as usize))
-            .mx_4()
-            .my_2()
+            .id(SharedString::from(format!(
+                "{id_prefix}-pr-thread-card-{}",
+                thread.id
+            )))
+            .when(jump_on_click, |el| el.mx_4().my_2())
             .p_3()
             .rounded_md()
             .bg(color(p.bg_surface))
@@ -6636,13 +6852,18 @@ impl WorkspaceView {
             .text_size(px(f32::from(
                 self.settings.font_size.saturating_sub(1).max(10),
             )))
-            .when(!is_remote, |el| {
+            .when(jump_on_click && !is_remote, |el| {
                 el.cursor_pointer()
                     .on_click(cx.listener(move |view, _, window, cx| {
-                        view.editor_pr_threads_visible = true;
+                        if !view.editor_inline_pr_cards_enabled {
+                            view.editor_pr_threads_visible = true;
+                        }
                         view.open_file_at_line(&jump_path, jump_line, 1, window, cx);
                         cx.notify();
                     }))
+            })
+            .on_mouse_down(gpui_kit::MouseButton::Left, |_, _, cx| {
+                cx.stop_propagation();
             })
             .flex()
             .flex_col()
@@ -6679,7 +6900,10 @@ impl WorkspaceView {
                             .when(!thread.is_resolved, |el| {
                                 el.child(
                                     div()
-                                        .id(("pr-thread-reply", thread.id.len()))
+                                        .id(SharedString::from(format!(
+                                            "{id_prefix}-pr-thread-reply-{}",
+                                            thread.id
+                                        )))
                                         .px_2()
                                         .py(px(2.))
                                         .rounded_sm()
@@ -6691,6 +6915,7 @@ impl WorkspaceView {
                                             view.pr_input
                                                 .update(cx, |s, cx| s.set_value("", window, cx));
                                             view.pr_input.update(cx, |s, cx| s.focus(window, cx));
+                                            view.sync_editor_pr_spacers(cx);
                                             cx.stop_propagation();
                                             cx.notify();
                                         }))
@@ -6699,7 +6924,10 @@ impl WorkspaceView {
                             })
                             .child(
                                 div()
-                                    .id(("pr-thread-resolve", thread.line as usize))
+                                    .id(SharedString::from(format!(
+                                        "{id_prefix}-pr-thread-resolve-{}",
+                                        thread.id
+                                    )))
                                     .px_2()
                                     .py(px(2.))
                                     .rounded_sm()
@@ -6724,7 +6952,10 @@ impl WorkspaceView {
                             )
                             .child(
                                 div()
-                                    .id(("pr-thread-copy", thread.start_line as usize))
+                                    .id(SharedString::from(format!(
+                                        "{id_prefix}-pr-thread-copy-{}",
+                                        thread.id
+                                    )))
                                     .px_2()
                                     .py(px(2.))
                                     .rounded_sm()
@@ -6783,7 +7014,7 @@ impl WorkspaceView {
                             })
                             .child(
                                 TextView::markdown(
-                                    SharedString::from(format!("pr-md-{}", c.id)),
+                                    SharedString::from(format!("{id_prefix}-pr-md-{}", c.id)),
                                     c.body.clone(),
                                 )
                                 .selectable(true),
@@ -6806,7 +7037,10 @@ impl WorkspaceView {
                                 .gap_2()
                                 .child(
                                     div()
-                                        .id("pr-reply-send")
+                                        .id(SharedString::from(format!(
+                                            "{id_prefix}-pr-reply-send-{}",
+                                            thread.id
+                                        )))
                                         .px_3()
                                         .py(px(4.))
                                         .rounded_sm()
@@ -6821,12 +7055,16 @@ impl WorkspaceView {
                                                 window,
                                                 cx,
                                             );
+                                            cx.stop_propagation();
                                         }))
                                         .child("Send Reply"),
                                 )
                                 .child(
                                     div()
-                                        .id("pr-reply-cancel")
+                                        .id(SharedString::from(format!(
+                                            "{id_prefix}-pr-reply-cancel-{}",
+                                            thread.id
+                                        )))
                                         .px_2()
                                         .py(px(4.))
                                         .rounded_sm()
@@ -6835,6 +7073,8 @@ impl WorkspaceView {
                                         .text_color(color(p.text_muted))
                                         .on_click(cx.listener(|view, _, _, cx| {
                                             view.replying_thread_id = None;
+                                            view.sync_editor_pr_spacers(cx);
+                                            cx.stop_propagation();
                                             cx.notify();
                                         }))
                                         .child("Cancel"),
@@ -6847,6 +7087,85 @@ impl WorkspaceView {
 }
 
 impl WorkspaceView {
+    fn render_editor_inline_pr_overlay(
+        &self,
+        pr_number: u64,
+        threads: &[PrReviewThread],
+        cx: &mut Context<Self>,
+    ) -> Vec<gpui_kit::AnyElement> {
+        let (left_offset, card_width, positioned_lines) = {
+            let editor = self.editor_state.read(cx);
+            let input_bounds = editor.input_bounds();
+            let Some(text_bounds) = editor.text_bounds() else {
+                return Vec::new();
+            };
+            let gutter_width = f32::from(editor.line_number_width());
+            let line_height_px = editor
+                .line_height()
+                .map(f32::from)
+                .unwrap_or_else(|| f32::from(self.settings.font_size) * self.settings.line_height)
+                .max(14.0);
+
+            let mut by_line: BTreeMap<usize, Vec<&PrReviewThread>> = BTreeMap::new();
+            for thread in threads {
+                if self.pr_thread_filter.matches(thread) {
+                    let zero_based = thread.line.max(1).saturating_sub(1) as usize;
+                    by_line.entry(zero_based).or_default().push(thread);
+                }
+            }
+
+            let mut items = Vec::new();
+            for (line, line_threads) in by_line {
+                let Some(row_bounds) = editor.row_bounds(line) else {
+                    continue;
+                };
+                let Some(&spacer_rows) = self.last_inline_spacer_map.get(&line) else {
+                    continue;
+                };
+                if spacer_rows == 0 {
+                    continue;
+                }
+                let top_offset = f32::from(row_bounds.origin.y) + f32::from(row_bounds.size.height)
+                    - f32::from(input_bounds.origin.y)
+                    + 4.0;
+                let max_height = (spacer_rows as f32 * line_height_px - 8.0).max(line_height_px);
+                items.push((line, top_offset, max_height, line_threads));
+            }
+            let left_offset = (f32::from(text_bounds.origin.x) - f32::from(input_bounds.origin.x)
+                + gutter_width
+                + 8.0)
+                .max(0.0);
+            let card_width = (f32::from(text_bounds.size.width) - gutter_width - 24.0).max(260.0);
+            (left_offset, card_width, items)
+        };
+
+        let mut overlays = Vec::new();
+        for (line, top_offset, max_height, line_threads) in positioned_lines {
+            let cards: Vec<gpui_kit::AnyElement> = line_threads
+                .into_iter()
+                .map(|thread| self.render_pr_thread_card(pr_number, thread, "inline", false, cx))
+                .collect();
+
+            overlays.push(
+                div()
+                    .id(SharedString::from(format!("inline-pr-line-{line}")))
+                    .absolute()
+                    .top(px(top_offset))
+                    .left(px(left_offset))
+                    .w(px(card_width))
+                    .max_h(px(max_height))
+                    .overflow_y_scroll()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .children(cards)
+                    .into_any_element(),
+            );
+        }
+
+        overlays
+    }
+
     fn render_editor_pr_threads_panel(
         &self,
         pr_number: u64,
@@ -6991,5 +7310,55 @@ impl WorkspaceView {
             .child(filter_bar)
             .child(body)
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use quark_github::{PrReviewComment, PrReviewThread};
+
+    use super::{build_inline_pr_spacer_map, estimate_thread_spacer_rows};
+
+    fn sample_thread(id: &str, line: u32, body: &str) -> PrReviewThread {
+        PrReviewThread {
+            id: id.to_owned(),
+            path: PathBuf::from("src/lib.rs"),
+            line,
+            start_line: line,
+            is_resolved: false,
+            comments: vec![PrReviewComment {
+                id: "1".to_owned(),
+                author: "alice".to_owned(),
+                author_is_bot: false,
+                body: body.to_owned(),
+                created_at: String::new(),
+                url: String::new(),
+            }],
+        }
+    }
+
+    #[test]
+    fn spacer_map_converts_one_based_lines_and_merges_same_line() {
+        let t1 = sample_thread("t1", 10, "First comment");
+        let t2 = sample_thread("t2", 10, "Second comment");
+        let t3 = sample_thread("t3", 25, "Another line");
+
+        let map = build_inline_pr_spacer_map([&t1, &t2, &t3], None, 80);
+        assert_eq!(map.len(), 2);
+        assert!(map.contains_key(&9));
+        assert!(map.contains_key(&24));
+
+        let single_rows = estimate_thread_spacer_rows(&t1, false, 80);
+        assert!(map[&9] > single_rows);
+    }
+
+    #[test]
+    fn replying_increases_estimated_spacer_rows() {
+        let t1 = sample_thread("t1", 5, "Needs a fix");
+        let normal = estimate_thread_spacer_rows(&t1, false, 80);
+        let replying = estimate_thread_spacer_rows(&t1, true, 80);
+        assert!(replying > normal);
     }
 }

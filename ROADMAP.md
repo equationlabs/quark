@@ -81,7 +81,7 @@ Quark follows **SemVer** strictly, releasing each milestone incrementally (`v0.1
 - [x] Top-bar Git branch / worktree switcher with local branch checkout and worktree switching
 
 ### `v0.15.0` — Milestone 14: Inline PR Comment Cards in Editor
-- [ ] Optional inline PR comment cards directly between lines of the Tree-sitter editor (via `gpui-base` `SpacerProvider`)
+- [x] Optional inline PR comment cards directly between lines of the Tree-sitter editor (via `gpui-base` `SpacerProvider`)
 
 ### `v0.16.0` — Milestone 15: Welcome Window & Recent Workspaces
 - [ ] Native Welcome / Launcher window when opening `Quark.app` without CLI arguments
