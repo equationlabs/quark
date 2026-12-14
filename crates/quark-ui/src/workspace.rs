@@ -516,7 +516,7 @@ impl WorkspaceView {
             replying_thread_id: None,
             pr_new_comment: None,
             pr_input,
-            editor_pr_threads_visible: true,
+            editor_pr_threads_visible: false,
             editor_inline_pr_cards_enabled: inline_pr_comments,
             last_inline_spacer_map: BTreeMap::new(),
             expanded_comment_files: HashSet::new(),
@@ -942,9 +942,13 @@ impl WorkspaceView {
                 .iter()
                 .filter(|t| self.pr_thread_filter.matches(t))
                 .collect();
-            let max_chars = self.editor_state.read(cx).text_bounds().map_or(72, |b| {
-                ((f32::from(b.size.width) - 64.0) / 8.0).max(36.0) as usize
-            });
+            let max_chars = {
+                let editor = self.editor_state.read(cx);
+                let gutter = f32::from(editor.line_number_width());
+                editor.text_bounds().map_or(72, |b| {
+                    ((f32::from(b.size.width) - gutter - 64.0) / 8.0).max(36.0) as usize
+                })
+            };
             build_inline_pr_spacer_map(filtered, self.replying_thread_id.as_deref(), max_chars)
         };
 
@@ -6326,7 +6330,9 @@ impl WorkspaceView {
                                 .text_color(color(p.text_primary))
                                 .on_click(cx.listener(move |view, _, window, cx| {
                                     view.active_view = SidebarView::Files;
-                                    view.editor_pr_threads_visible = true;
+                                    if !view.editor_inline_pr_cards_enabled {
+                                        view.editor_pr_threads_visible = true;
+                                    }
                                     view.open_file_path(&open_path, window, cx);
                                 }))
                                 .child("Edit File"),
@@ -6849,7 +6855,9 @@ impl WorkspaceView {
             .when(jump_on_click && !is_remote, |el| {
                 el.cursor_pointer()
                     .on_click(cx.listener(move |view, _, window, cx| {
-                        view.editor_pr_threads_visible = true;
+                        if !view.editor_inline_pr_cards_enabled {
+                            view.editor_pr_threads_visible = true;
+                        }
                         view.open_file_at_line(&jump_path, jump_line, 1, window, cx);
                         cx.notify();
                     }))
@@ -7083,12 +7091,13 @@ impl WorkspaceView {
         threads: &[PrReviewThread],
         cx: &mut Context<Self>,
     ) -> Vec<gpui_kit::AnyElement> {
-        let positioned_lines: Vec<(usize, f32, f32, Vec<&PrReviewThread>)> = {
+        let (left_offset, card_width, positioned_lines) = {
             let editor = self.editor_state.read(cx);
             let input_bounds = editor.input_bounds();
             let Some(text_bounds) = editor.text_bounds() else {
                 return Vec::new();
             };
+            let gutter_width = f32::from(editor.line_number_width());
             let line_height_px = editor
                 .line_height()
                 .map(f32::from)
@@ -7116,27 +7125,16 @@ impl WorkspaceView {
                 }
                 let top_offset = f32::from(row_bounds.origin.y) + f32::from(row_bounds.size.height)
                     - f32::from(input_bounds.origin.y)
-                    + 2.0;
-                let max_height = (spacer_rows as f32 * line_height_px - 4.0).max(line_height_px);
+                    + 4.0;
+                let max_height = (spacer_rows as f32 * line_height_px - 8.0).max(line_height_px);
                 items.push((line, top_offset, max_height, line_threads));
             }
-            let left_offset =
-                (f32::from(text_bounds.origin.x) - f32::from(input_bounds.origin.x) + 8.0).max(0.0);
-            let card_width = (f32::from(text_bounds.size.width) - 24.0).max(260.0);
-            let _ = (left_offset, card_width);
-            items
-        };
-
-        let (left_offset, card_width) = {
-            let editor = self.editor_state.read(cx);
-            let input_bounds = editor.input_bounds();
-            let Some(text_bounds) = editor.text_bounds() else {
-                return Vec::new();
-            };
-            (
-                (f32::from(text_bounds.origin.x) - f32::from(input_bounds.origin.x) + 8.0).max(0.0),
-                (f32::from(text_bounds.size.width) - 24.0).max(260.0),
-            )
+            let left_offset = (f32::from(text_bounds.origin.x) - f32::from(input_bounds.origin.x)
+                + gutter_width
+                + 8.0)
+                .max(0.0);
+            let card_width = (f32::from(text_bounds.size.width) - gutter_width - 24.0).max(260.0);
+            (left_offset, card_width, items)
         };
 
         let mut overlays = Vec::new();
