@@ -7055,6 +7055,7 @@ impl WorkspaceView {
                                                 window,
                                                 cx,
                                             );
+                                            cx.stop_propagation();
                                         }))
                                         .child("Send Reply"),
                                 )
@@ -7073,6 +7074,7 @@ impl WorkspaceView {
                                         .on_click(cx.listener(|view, _, _, cx| {
                                             view.replying_thread_id = None;
                                             view.sync_editor_pr_spacers(cx);
+                                            cx.stop_propagation();
                                             cx.notify();
                                         }))
                                         .child("Cancel"),
