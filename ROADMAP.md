@@ -95,8 +95,8 @@ Quark follows **SemVer** strictly, releasing each milestone incrementally (`v0.1
 - [x] Theme-aware Quark brand logo embedded across Welcome Window, empty-editor splash state, and workspace top titlebar
 
 ### `v0.17.0` — Milestone 16: Standard Keyboard Shortcuts & App Ergonomics
-- [ ] Standard macOS/editor shortcuts across Editor, Inputs/Textareas, Diff, and Terminal: Undo (`Cmd+Z`), Redo (`Cmd+Shift+Z`), Cut (`Cmd+X`), Copy (`Cmd+C`), Paste (`Cmd+V`), Select All (`Cmd+A`), Find in File (`Cmd+F`), Zoom (`Cmd+=` / `Cmd+-` / `Cmd+0`), Close Window (`Cmd+W`), and Quit (`Cmd+Q`)
-- [ ] Wired into the native macOS menu bar (*Edit*, *Selection*, *View*) so shortcuts and menu items stay in sync
+- [x] Standard macOS/editor shortcuts across Editor, Inputs/Textareas, Diff, and Terminal: Undo (`Cmd+Z`), Redo (`Cmd+Shift+Z`), Cut (`Cmd+X`), Copy (`Cmd+C`), Paste (`Cmd+V`), Select All (`Cmd+A`), Find in File (`Cmd+F`), Zoom (`Cmd+=` / `Cmd+-` / `Cmd+0`), Close Window (`Cmd+W`), and Quit (`Cmd+Q`)
+- [x] Wired into the native macOS menu bar (*Edit*, *Selection*, *View*) so shortcuts and menu items stay in sync
 
 ### `v0.18.0` — Milestone 17: Quark Visual Identity & UI Polish
 - [ ] Audit and evolve Quark's visual language (`docs/internal/visual_design_spec.md` + `quark-ui`) so the desktop UI has a distinct, unmistakable Quark identity (evolutionary refinement, not a full rewrite)

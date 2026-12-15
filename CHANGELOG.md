@@ -5,6 +5,16 @@ All notable changes to **Quark IDE** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.17.0] - 2026-12-15
+
+### Added
+- `crates/quark-ui`: Wired standard macOS/editor shortcuts (`Undo`, `Redo`, `Cut`, `Copy`, `Paste`, `Select All`, `Find in File`, `Zoom In`/`Zoom Out`/`Reset Zoom`, `Close Tab`/`Close Window`, `Quit`) into the native macOS menu bar (*File*, *Edit*, *Selection*, *View*).
+- `crates/quark-ui`: Enabled built-in `EditorState` `SearchPanel` (`Cmd+F`), added an inline Diff Find bar (`Cmd+F`) and unified patch copy (`Cmd+C`) in the Diff Viewer, and added session zoom (`Cmd+=` / `Cmd+-` / `Cmd+0`, clamped `9..=28`) across Editor, Diff, Markdown, and Terminal.
+- `crates/quark-ui`: Added `Terminal` key context (`Cmd+C` copies visible terminal snapshot via `snapshot_to_clipboard_text`, `Cmd+V` pastes into PTY while keeping `Ctrl+C`/`Ctrl+Z` intact) and `Cmd+W` / `Cmd+Shift+W` window-closing ergonomics across `WorkspaceView` and `WelcomeView`.
+
+### Fixed
+- `crates/quark-ui`: Bound `Cmd+Shift+F` (`OpenProjectSearch`) in `"Input"` context so *Find in Project* is not shadowed by `gpui-base`'s `Replace` action while editing.
+
 ## [0.16.0] - 2026-12-15
 
 ### Added
