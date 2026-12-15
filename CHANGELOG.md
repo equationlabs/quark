@@ -5,6 +5,16 @@ All notable changes to **Quark IDE** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.16.0] - 2026-12-15
+
+### Added
+- `crates/quark-core`: Added `default_config_dir()`, native OS storage resolution (`~/Library/Application Support/Quark/` on macOS, `$XDG_CONFIG_HOME` / `$XDG_DATA_HOME` on Linux, `%LOCALAPPDATA%\Quark\` on Windows), `RecentWorkspacesStore` (`recent_workspaces.json` with atomic writes, canonicalized dedupe, 20-entry cap, and corrupt-JSON fallback), and `format_display_path()`.
+- `crates/quark-ui`: Added `WelcomeView` (native Welcome / Launcher window with **Open Local Repository...**, **Open GitHub PR URL** input, and **Recent** list), native `NSOpenPanel` folder picker (`Cmd+O`), dynamic `File → Open Recent` submenu, `File → Welcome Window` (`Cmd+Shift+N`), `File → Open GitHub PR...` (`Cmd+Shift+O`), multi-window support, and Dock `on_reopen` support.
+- `crates/quark-ui`: Embedded theme-aware Quark SVG brand logos (`brand/quark_logo.svg` and `brand/quark_logo_light.svg`) across `WelcomeView`, empty-editor splash state, and the workspace top titlebar.
+
+### Changed
+- `crates/quark`, `Cargo.toml`, `Makefile`: Removed `clap` and CLI subcommands (`diff`, `pr`), simplifying `crates/quark` to a desktop-first entrypoint (`LaunchTarget::Welcome` by default, ignoring macOS `-psn_*` flags, with optional `quark [path]`). Updated `make dev` to launch the Welcome Window and added `make dev-repo`.
+
 ## [0.15.1] - 2026-12-15
 
 ### Changed

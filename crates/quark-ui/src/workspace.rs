@@ -300,7 +300,7 @@ impl WorkspaceView {
         };
 
         let settings_path = Settings::default_path()
-            .unwrap_or_else(|| PathBuf::from(".config/quark/settings.json"));
+            .unwrap_or_else(|| PathBuf::from("Library/Application Support/Quark/settings.json"));
         let settings = Settings::load_from_path(&settings_path).unwrap_or_default();
         let palette = QuarkPalette::from_settings(&settings);
         sync_gpui_theme(&settings, Some(window), cx);
@@ -1181,9 +1181,24 @@ impl WorkspaceView {
                     })
                     .child(
                         div()
-                            .text_xs()
-                            .text_color(color(p.text_muted))
-                            .child(concat!("Quark v", env!("CARGO_PKG_VERSION"))),
+                            .flex()
+                            .items_center()
+                            .gap_1p5()
+                            .child(
+                                gpui_kit::img(match self.settings.theme {
+                                    quark_core::ThemeMode::QuarkDark => "brand/quark_logo.svg",
+                                    quark_core::ThemeMode::QuarkLight => {
+                                        "brand/quark_logo_light.svg"
+                                    }
+                                })
+                                .size(px(22.)),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(color(p.text_muted))
+                                    .child(concat!("v", env!("CARGO_PKG_VERSION"))),
+                            ),
                     ),
             )
     }
@@ -1379,14 +1394,24 @@ impl WorkspaceView {
             });
 
         let body = if self.active_tab.is_none() {
+            let logo_path = match self.settings.theme {
+                quark_core::ThemeMode::QuarkDark => "brand/quark_logo.svg",
+                quark_core::ThemeMode::QuarkLight => "brand/quark_logo_light.svg",
+            };
             div()
                 .flex_1()
                 .flex()
+                .flex_col()
                 .items_center()
                 .justify_center()
-                .text_sm()
-                .text_color(color(p.text_muted))
-                .child("Select a file from the sidebar · Cmd+B Sidebar · Cmd+, Settings")
+                .gap_4()
+                .child(gpui_kit::img(logo_path).size(px(200.)).opacity(0.45))
+                .child(
+                    div()
+                        .text_sm()
+                        .text_color(color(p.text_muted))
+                        .child("Select a file from the sidebar · Cmd+B Sidebar · Cmd+, Settings"),
+                )
                 .into_any_element()
         } else if let Some(notice) = active_notice {
             div()
@@ -3570,6 +3595,7 @@ impl WorkspaceView {
             .unwrap_or("quark")
             .to_owned();
         self.state_dir = default_data_dir().map(|dir| workspace_state_dir(&dir, &canonical));
+        crate::record_local_recent_and_refresh_menus(&canonical, cx);
         let persisted = self
             .state_dir
             .as_deref()
