@@ -7,11 +7,11 @@
 
 ## Module Map & Public APIs
 - `src/settings.rs`:
-  - `Settings`, `EditorSettings`, `SidebarPosition`, `ThemeMode` — declarative JSON config at `~/.config/quark/settings.json`.
+  - `Settings`, `EditorSettings`, `SidebarPosition`, `ThemeMode` — declarative JSON config (`settings.json`; migrating to `~/Library/Application Support/Quark/settings.json` on macOS and `$XDG_CONFIG_HOME/quark/settings.json` on Linux in `v0.16.0`).
   - `SettingsWatcher` & `SettingsEvent` — live hot-reload via `notify` when `settings.json` changes.
 - `src/state.rs`:
   - `WorkspaceState` — persisted open tabs, active file, sidebar visibility, and `modified_only_filter`.
-  - `default_data_dir()`, `workspace_hash()`, `workspace_state_dir()` — stores state under `~/.local/share/quark/workspaces/<repo-hash>/state.json` via atomic temp-file + rename.
+  - `default_data_dir()`, `workspace_hash()`, `workspace_state_dir()` — stores per-workspace state under `<data_dir>/workspaces/<repo-hash>/state.json` via atomic temp-file + rename (migrating `<data_dir>` to `~/Library/Application Support/Quark/` on macOS and `$XDG_DATA_HOME/quark/` on Linux in `v0.16.0`).
 - `src/review.rs`:
   - `ReviewStore`, `ReviewComment`, `HandoffContext` — local inline review comments persisted per workspace.
   - `format_comments_for_agent()` — serializes local review comments into structured Markdown for AI CLIs.
@@ -28,7 +28,7 @@
   - `CoreError` — unified error enum for core operations.
 
 ## Key Conventions & Pitfalls
-- **Zero Repo Pollution:** Never write untracked files (comments, state, temp files) into the target repository. Everything lives under `~/.config/quark/` or `~/.local/share/quark/workspaces/<repo-hash>/`.
+- **Zero Repo Pollution:** Never write untracked files (comments, state, temp files) into the target repository. All settings, recent repositories, and workspace/review state live under Quark's native OS storage directory (`~/Library/Application Support/Quark/` on macOS and XDG directories on Linux as of `v0.16.0`).
 - **`ignore::WalkBuilder` in tests:** Temp directories without `.git` require `.require_git(false)` on `WalkBuilder` so `.gitignore` rules are still honored in unit tests.
 - **`grep-matcher` trait:** Calling `RegexMatcher::find` requires `use grep_matcher::Matcher as _;` in scope.
 
