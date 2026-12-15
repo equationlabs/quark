@@ -43,17 +43,22 @@ use quark_github::{
 use quark_terminal::{TerminalConfig, TerminalSession};
 
 use crate::assets::{FileIcon, resolve_file_icon};
-use crate::diff_view::{DiffMode, build_split_rows, extract_hunk_context};
+use crate::diff_view::{
+    DiffMode, build_split_rows, collect_diff_match_lines, extract_hunk_context, format_diff_patch,
+};
 use crate::language::{
     FileContent, IndentationInfo, PreviewKind, detect_indentation, detect_language,
     detect_preview_kind, read_file_for_editor,
 };
 use crate::markdown::{normalize_markdown_for_preview, resolve_markdown_image_source};
-use crate::terminal_view::{keystroke_to_pty_bytes, resolve_terminal_colors};
+use crate::terminal_view::{
+    keystroke_to_pty_bytes, resolve_terminal_colors, snapshot_to_clipboard_text,
+};
 use crate::theme::{QuarkPalette, color, hsla_color, rgba_color, sync_gpui_theme};
 use crate::{
-    CloseActiveTab, DismissOverlay, LaunchConfig, OpenFuzzyFinder, OpenProjectSearch, OpenSettings,
-    SaveActiveFile, SidebarView, ToggleSidebar, ToggleTerminal,
+    CloseActiveTab, CloseWindow, DismissOverlay, LaunchConfig, OpenFuzzyFinder, OpenProjectSearch,
+    OpenSettings, SaveActiveFile, SidebarView, ToggleSidebar, ToggleTerminal, ZoomIn, ZoomOut,
+    ZoomReset,
 };
 
 /// An open file tab in the editor.
@@ -219,12 +224,17 @@ pub struct WorkspaceView {
     diff_mode: DiffMode,
     file_diffs: Vec<FileDiff>,
     selected_diff_path: Option<PathBuf>,
+    diff_find_open: bool,
+    diff_find_input: Entity<InputState>,
+    diff_find_matches: Vec<(usize, usize)>,
+    diff_find_current: usize,
     review_store: ReviewStore,
     composing_comment: Option<CommentDraft>,
     comment_input: Entity<TextareaState>,
     tabs: Vec<OpenTab>,
     active_tab: Option<usize>,
     editor_state: Entity<EditorState>,
+    zoom_offset: i16,
     active_overlay: Option<OverlayKind>,
     fuzzy_input: Entity<InputState>,
     fuzzy_results: Vec<FuzzyMatch>,
@@ -363,6 +373,7 @@ impl WorkspaceView {
         let editor_state = cx.new(|cx| {
             EditorState::new(window, cx)
                 .line_number(true)
+                .searchable(true)
                 .soft_wrap(settings.editor.word_wrap)
         });
         cx.observe(&editor_state, |_view, _editor, cx| {
@@ -379,6 +390,8 @@ impl WorkspaceView {
         });
         let search_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("Search text across project..."));
+        let diff_find_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Find in diff..."));
         let pr_input = cx.new(|cx| {
             TextareaState::new(window, cx).placeholder("Write a reply or review comment...")
         });
@@ -461,6 +474,23 @@ impl WorkspaceView {
         )
         .detach();
 
+        cx.subscribe_in(
+            &diff_find_input,
+            window,
+            |view, state, event: &InputEvent, _window, cx| match event {
+                InputEvent::Change => {
+                    let query = state.read(cx).value().to_string();
+                    view.refresh_diff_find_matches(&query);
+                    cx.notify();
+                }
+                InputEvent::PressEnter { secondary, shift } => {
+                    view.step_diff_find_match(!(*secondary || *shift), cx);
+                }
+                _ => {}
+            },
+        )
+        .detach();
+
         let inline_pr_comments = settings.editor.inline_pr_comments;
         let mut view = Self {
             repo_root,
@@ -481,12 +511,17 @@ impl WorkspaceView {
             diff_mode: DiffMode::Inline,
             file_diffs,
             selected_diff_path,
+            diff_find_open: false,
+            diff_find_input,
+            diff_find_matches: Vec::new(),
+            diff_find_current: 0,
             review_store,
             composing_comment: None,
             comment_input,
             tabs: Vec::new(),
             active_tab: None,
             editor_state,
+            zoom_offset: 0,
             active_overlay: None,
             fuzzy_input,
             fuzzy_results: Vec::new(),
@@ -1065,6 +1100,10 @@ impl WorkspaceView {
         cx.notify();
     }
 
+    fn effective_font_size(&self) -> u16 {
+        clamp_zoomed_font_size(self.settings.font_size, self.zoom_offset)
+    }
+
     fn on_close_active_tab(
         &mut self,
         _: &CloseActiveTab,
@@ -1073,7 +1112,109 @@ impl WorkspaceView {
     ) {
         if let Some(idx) = self.active_tab {
             self.close_tab(idx, window, cx);
+        } else {
+            window.remove_window();
         }
+    }
+
+    fn on_close_window(&mut self, _: &CloseWindow, window: &mut Window, _cx: &mut Context<Self>) {
+        window.remove_window();
+    }
+
+    fn on_zoom_in(&mut self, _: &ZoomIn, window: &mut Window, cx: &mut Context<Self>) {
+        if self.effective_font_size() < 28 {
+            self.zoom_offset += 1;
+            self.resize_terminal_if_open(window);
+            cx.notify();
+        }
+    }
+
+    fn on_zoom_out(&mut self, _: &ZoomOut, window: &mut Window, cx: &mut Context<Self>) {
+        if self.effective_font_size() > 9 {
+            self.zoom_offset -= 1;
+            self.resize_terminal_if_open(window);
+            cx.notify();
+        }
+    }
+
+    fn on_zoom_reset(&mut self, _: &ZoomReset, window: &mut Window, cx: &mut Context<Self>) {
+        if self.zoom_offset != 0 {
+            self.zoom_offset = 0;
+            self.resize_terminal_if_open(window);
+            cx.notify();
+        }
+    }
+
+    fn resize_terminal_if_open(&mut self, window: &Window) {
+        if self.terminal_visible {
+            let (cols, rows) = self.compute_terminal_grid(window);
+            if let Some(session) = &mut self.terminal_session {
+                session.resize(cols, rows);
+            }
+        }
+    }
+
+    fn on_search_fallback(
+        &mut self,
+        _: &gpui_kit::component::input::Search,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.active_view == SidebarView::Changes && self.selected_diff_path.is_some() {
+            self.diff_find_open = true;
+            let query = self.diff_find_input.read(cx).value().to_string();
+            self.refresh_diff_find_matches(&query);
+            self.diff_find_input
+                .update(cx, |state, cx| state.focus(window, cx));
+            cx.notify();
+        }
+    }
+
+    fn on_copy_fallback(
+        &mut self,
+        _: &gpui_kit::component::input::Copy,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.active_view == SidebarView::Changes
+            && let Some(diff) = self.active_diff()
+        {
+            let patch = format_diff_patch(diff);
+            cx.write_to_clipboard(ClipboardItem::new_string(patch));
+            self.status_message = Some(format!("Copied diff for {}", diff.path.display()));
+            cx.notify();
+        }
+    }
+
+    fn active_diff(&self) -> Option<&FileDiff> {
+        let selected = self.selected_diff_path.as_ref()?;
+        self.file_diffs
+            .iter()
+            .find(|d| Path::new(&d.path) == selected.as_path())
+    }
+
+    fn refresh_diff_find_matches(&mut self, query: &str) {
+        if let Some(diff) = self.active_diff() {
+            self.diff_find_matches = collect_diff_match_lines(diff, query);
+        } else {
+            self.diff_find_matches.clear();
+        }
+        self.diff_find_current = 0;
+    }
+
+    fn step_diff_find_match(&mut self, forward: bool, cx: &mut Context<Self>) {
+        let len = self.diff_find_matches.len();
+        if len == 0 {
+            return;
+        }
+        self.diff_find_current = if forward {
+            (self.diff_find_current + 1) % len
+        } else if self.diff_find_current == 0 {
+            len - 1
+        } else {
+            self.diff_find_current - 1
+        };
+        cx.notify();
     }
 
     fn render_titlebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -1438,7 +1579,7 @@ impl WorkspaceView {
                         .parent()
                         .map(Path::to_path_buf)
                         .unwrap_or_else(|| self.repo_root.clone());
-                    let base_font_size = f32::from(self.settings.font_size);
+                    let base_font_size = f32::from(self.effective_font_size());
 
                     let code_block = StyleRefinement::default()
                         .bg(color(p.bg_surface))
@@ -1555,7 +1696,7 @@ impl WorkspaceView {
                 .min_h_0()
                 .size_full()
                 .font_family(SharedString::from(self.settings.font_family.clone()))
-                .text_size(px(f32::from(self.settings.font_size)))
+                .text_size(px(f32::from(self.effective_font_size())))
                 .child(
                     Editor::new(&self.editor_state)
                         .size_full()
@@ -2214,9 +2355,15 @@ impl Render for WorkspaceView {
             .on_action(cx.listener(Self::on_open_settings))
             .on_action(cx.listener(Self::on_save_active_file))
             .on_action(cx.listener(Self::on_close_active_tab))
+            .on_action(cx.listener(Self::on_close_window))
             .on_action(cx.listener(Self::on_open_fuzzy_finder))
             .on_action(cx.listener(Self::on_open_project_search))
             .on_action(cx.listener(Self::on_toggle_terminal))
+            .on_action(cx.listener(Self::on_zoom_in))
+            .on_action(cx.listener(Self::on_zoom_out))
+            .on_action(cx.listener(Self::on_zoom_reset))
+            .on_action(cx.listener(Self::on_search_fallback))
+            .on_action(cx.listener(Self::on_copy_fallback))
             .on_action(cx.listener(Self::on_dismiss_overlay))
             .child(self.render_titlebar(cx))
             .child(body)
@@ -2904,7 +3051,7 @@ impl WorkspaceView {
                 .flex_1()
                 .overflow_y_scroll()
                 .font_family(SharedString::from(self.settings.font_family.clone()))
-                .text_size(px(f32::from(self.settings.font_size)))
+                .text_size(px(f32::from(self.effective_font_size())))
                 .when(diff.truncated, |el| {
                     el.child(
                         div()
@@ -2932,6 +3079,81 @@ impl WorkspaceView {
                 .into_any_element()
         };
 
+        let find_bar = if self.diff_find_open {
+            let total = self.diff_find_matches.len();
+            let counter = if total == 0 {
+                "0 / 0".to_owned()
+            } else {
+                format!("{} / {total}", self.diff_find_current + 1)
+            };
+            Some(
+                div()
+                    .h(px(36.))
+                    .px_3()
+                    .bg(color(p.bg_surface))
+                    .border_b_1()
+                    .border_color(color(p.border_subtle))
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(div().w(px(260.)).child(Input::new(&self.diff_find_input)))
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(color(p.text_muted))
+                            .child(counter),
+                    )
+                    .child(
+                        div()
+                            .id("diff-find-prev")
+                            .px_1p5()
+                            .py(px(2.))
+                            .rounded_sm()
+                            .cursor_pointer()
+                            .text_xs()
+                            .text_color(color(p.text_muted))
+                            .hover(|s| s.bg(color(p.bg_elevated)).text_color(color(p.text_primary)))
+                            .on_click(cx.listener(|view, _, _, cx| {
+                                view.step_diff_find_match(false, cx);
+                            }))
+                            .child("↑"),
+                    )
+                    .child(
+                        div()
+                            .id("diff-find-next")
+                            .px_1p5()
+                            .py(px(2.))
+                            .rounded_sm()
+                            .cursor_pointer()
+                            .text_xs()
+                            .text_color(color(p.text_muted))
+                            .hover(|s| s.bg(color(p.bg_elevated)).text_color(color(p.text_primary)))
+                            .on_click(cx.listener(|view, _, _, cx| {
+                                view.step_diff_find_match(true, cx);
+                            }))
+                            .child("↓"),
+                    )
+                    .child(
+                        div()
+                            .id("diff-find-close")
+                            .px_1p5()
+                            .py(px(2.))
+                            .rounded_sm()
+                            .cursor_pointer()
+                            .text_xs()
+                            .text_color(color(p.text_muted))
+                            .hover(|s| s.bg(color(p.bg_elevated)).text_color(color(p.text_primary)))
+                            .on_click(cx.listener(|view, _, _, cx| {
+                                view.diff_find_open = false;
+                                cx.notify();
+                            }))
+                            .child("×"),
+                    ),
+            )
+        } else {
+            None
+        };
+
         div()
             .flex_1()
             .min_w_0()
@@ -2942,6 +3164,7 @@ impl WorkspaceView {
             .flex_col()
             .bg(color(p.bg_canvas))
             .child(header)
+            .children(find_bar)
             .child(body)
     }
 
@@ -3044,13 +3267,24 @@ impl WorkspaceView {
 
         let file_path = diff.path.clone();
         let hunk_ctx = extract_hunk_context(hunk, line_no, line_no);
+        let pos = (elem_id / 10_000, elem_id % 10_000);
+        let is_active_match =
+            self.diff_find_open && self.diff_find_matches.get(self.diff_find_current) == Some(&pos);
+        let is_match = self.diff_find_open && self.diff_find_matches.contains(&pos);
 
         div()
             .w_full()
             .min_h(px(22.))
             .flex()
             .items_center()
-            .bg(bg)
+            .bg(if is_active_match {
+                color(p.bg_elevated)
+            } else {
+                bg
+            })
+            .when(is_match, |el| {
+                el.border_l_2().border_color(color(p.accent_brand))
+            })
             .child(
                 div()
                     .id(("add-comment", elem_id))
@@ -3662,6 +3896,9 @@ impl WorkspaceView {
         if self.active_overlay.is_some() {
             self.active_overlay = None;
             cx.notify();
+        } else if self.diff_find_open {
+            self.diff_find_open = false;
+            cx.notify();
         }
     }
 
@@ -3669,7 +3906,7 @@ impl WorkspaceView {
         let viewport_w: f32 = window.viewport_size().width.into();
         let sidebar_w = if self.sidebar_visible { 260.0 } else { 0.0 };
         let avail_w = (viewport_w - 44.0 - sidebar_w - 20.0).max(160.0);
-        let font_px = f32::from(self.settings.font_size.saturating_sub(1).max(11));
+        let font_px = f32::from(self.effective_font_size().saturating_sub(1).max(11));
         let font = gpui_kit::Font {
             family: SharedString::from(self.settings.font_family.clone()),
             ..Default::default()
@@ -3851,7 +4088,7 @@ impl WorkspaceView {
                 .overflow_y_scroll()
                 .font_family(SharedString::from(self.settings.font_family.clone()))
                 .text_size(px(f32::from(
-                    self.settings.font_size.saturating_sub(1).max(11),
+                    self.effective_font_size().saturating_sub(1).max(11),
                 )));
 
             for line in &snap.lines {
@@ -3903,7 +4140,31 @@ impl WorkspaceView {
             .bg(color(p.bg_canvas))
             .border_t_1()
             .border_color(color(p.border_subtle))
+            .key_context("Terminal")
             .track_focus(&self.terminal_focus)
+            .on_action(
+                cx.listener(|view, _: &gpui_kit::component::input::Copy, _window, cx| {
+                    if let Some(session) = &view.terminal_session {
+                        let text = snapshot_to_clipboard_text(&session.snapshot());
+                        if !text.is_empty() {
+                            cx.write_to_clipboard(ClipboardItem::new_string(text));
+                            view.status_message = Some(String::from("Copied terminal output"));
+                            cx.notify();
+                        }
+                    }
+                }),
+            )
+            .on_action(
+                cx.listener(|view, _: &gpui_kit::component::input::Paste, _window, cx| {
+                    if let Some(item) = cx.read_from_clipboard()
+                        && let Some(text) = item.text()
+                        && let Some(session) = &view.terminal_session
+                    {
+                        session.write_str(&text);
+                        cx.stop_propagation();
+                    }
+                }),
+            )
             .on_click(cx.listener(|view, _, window, cx| {
                 view.terminal_cursor_visible = true;
                 view.terminal_cursor_last_toggle = Instant::now();
@@ -3913,16 +4174,6 @@ impl WorkspaceView {
             .on_key_down(cx.listener(|view, event: &KeyDownEvent, _window, cx| {
                 view.terminal_cursor_visible = true;
                 view.terminal_cursor_last_toggle = Instant::now();
-                if event.keystroke.modifiers.platform && event.keystroke.key == "v" {
-                    if let Some(item) = cx.read_from_clipboard()
-                        && let Some(text) = item.text()
-                        && let Some(session) = &view.terminal_session
-                    {
-                        session.write_str(&text);
-                        cx.stop_propagation();
-                    }
-                    return;
-                }
                 if let Some(bytes) = keystroke_to_pty_bytes(&event.keystroke)
                     && let Some(session) = &view.terminal_session
                 {
@@ -7129,7 +7380,9 @@ impl WorkspaceView {
             let line_height_px = editor
                 .line_height()
                 .map(f32::from)
-                .unwrap_or_else(|| f32::from(self.settings.font_size) * self.settings.line_height)
+                .unwrap_or_else(|| {
+                    f32::from(self.effective_font_size()) * self.settings.line_height
+                })
                 .max(14.0);
 
             let mut by_line: BTreeMap<usize, Vec<&PrReviewThread>> = BTreeMap::new();
@@ -7339,6 +7592,11 @@ impl WorkspaceView {
     }
 }
 
+fn clamp_zoomed_font_size(base: u16, offset: i16) -> u16 {
+    let base_i = i16::try_from(base).unwrap_or(13);
+    (base_i + offset).clamp(9, 28) as u16
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
@@ -7386,5 +7644,13 @@ mod tests {
         let normal = estimate_thread_spacer_rows(&t1, false, 80);
         let replying = estimate_thread_spacer_rows(&t1, true, 80);
         assert!(replying > normal);
+    }
+
+    #[test]
+    fn zoom_font_size_clamps_within_bounds() {
+        assert_eq!(super::clamp_zoomed_font_size(13, 0), 13);
+        assert_eq!(super::clamp_zoomed_font_size(13, 3), 16);
+        assert_eq!(super::clamp_zoomed_font_size(13, -10), 9);
+        assert_eq!(super::clamp_zoomed_font_size(13, 50), 28);
     }
 }

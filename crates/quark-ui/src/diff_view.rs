@@ -4,7 +4,7 @@
 
 use std::fmt::Write as _;
 
-use quark_git::{DiffHunk, DiffLine, DiffLineKind};
+use quark_git::{DiffHunk, DiffLine, DiffLineKind, FileDiff};
 
 /// Diff rendering mode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -99,11 +99,53 @@ pub fn extract_hunk_context(hunk: &DiffHunk, start_line: u32, end_line: u32) -> 
     out
 }
 
+/// Returns `(hunk_index, line_index)` pairs for lines matching `query` (case-insensitive).
+#[must_use]
+pub fn collect_diff_match_lines(diff: &FileDiff, query: &str) -> Vec<(usize, usize)> {
+    let needle = query.trim().to_lowercase();
+    if needle.is_empty() {
+        return Vec::new();
+    }
+    let mut matches = Vec::new();
+    for (hunk_idx, hunk) in diff.hunks.iter().enumerate() {
+        for (line_idx, line) in hunk.lines.iter().enumerate() {
+            if line.content.to_lowercase().contains(&needle) {
+                matches.push((hunk_idx, line_idx));
+            }
+        }
+    }
+    matches
+}
+
+/// Formats a [`FileDiff`] as a unified patch string for clipboard copy.
+#[must_use]
+pub fn format_diff_patch(diff: &FileDiff) -> String {
+    let mut out = String::new();
+    let _ = writeln!(out, "--- a/{}", diff.path.display());
+    let _ = writeln!(out, "+++ b/{}", diff.path.display());
+    for hunk in &diff.hunks {
+        let _ = writeln!(out, "{}", hunk.header);
+        for line in &hunk.lines {
+            let prefix = match line.kind {
+                DiffLineKind::Addition => '+',
+                DiffLineKind::Deletion => '-',
+                DiffLineKind::Context => ' ',
+            };
+            let _ = writeln!(out, "{prefix}{}", line.content);
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
-    use quark_git::{DiffHunk, DiffLine, DiffLineKind};
+    use std::path::PathBuf;
 
-    use super::{build_split_rows, extract_hunk_context};
+    use quark_git::{DiffHunk, DiffLine, DiffLineKind, FileDiff, FileGitStatus};
+
+    use super::{
+        build_split_rows, collect_diff_match_lines, extract_hunk_context, format_diff_patch,
+    };
 
     #[test]
     fn split_rows_zip_deletions_and_additions_side_by_side() {
@@ -155,5 +197,50 @@ mod tests {
         let ctx = extract_hunk_context(&hunk, 2, 2);
         assert!(ctx.contains("-    old();"));
         assert!(ctx.contains("+    new();"));
+    }
+
+    #[test]
+    fn collects_diff_matches_and_formats_patch() {
+        let diff = FileDiff {
+            path: PathBuf::from("src/lib.rs"),
+            status: FileGitStatus::Modified,
+            is_binary: false,
+            truncated: false,
+            additions: 1,
+            deletions: 1,
+            hunks: vec![DiffHunk {
+                header: "@@ -1,2 +1,2 @@".to_owned(),
+                old_start: 1,
+                old_lines: 2,
+                new_start: 1,
+                new_lines: 2,
+                lines: vec![
+                    DiffLine {
+                        kind: DiffLineKind::Deletion,
+                        old_lineno: Some(1),
+                        new_lineno: None,
+                        content: "let alpha = 1;".to_owned(),
+                    },
+                    DiffLine {
+                        kind: DiffLineKind::Addition,
+                        old_lineno: None,
+                        new_lineno: Some(1),
+                        content: "let ALPHA_TWO = 2;".to_owned(),
+                    },
+                ],
+            }],
+        };
+
+        assert_eq!(
+            collect_diff_match_lines(&diff, "alpha"),
+            vec![(0, 0), (0, 1)]
+        );
+        assert!(collect_diff_match_lines(&diff, "   ").is_empty());
+
+        let patch = format_diff_patch(&diff);
+        assert!(patch.contains("--- a/src/lib.rs"));
+        assert!(patch.contains("+++ b/src/lib.rs"));
+        assert!(patch.contains("-let alpha = 1;"));
+        assert!(patch.contains("+let ALPHA_TWO = 2;"));
     }
 }

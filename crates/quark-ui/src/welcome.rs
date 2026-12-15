@@ -17,7 +17,10 @@ use quark_core::{
 use quark_github::parse_github_target;
 
 use crate::theme::{QuarkPalette, color, hsla_color, sync_gpui_theme};
-use crate::{LaunchConfig, open_repository_picker, open_workspace_window, refresh_app_menus};
+use crate::{
+    CloseActiveTab, CloseWindow, LaunchConfig, open_repository_picker, open_workspace_window,
+    refresh_app_menus,
+};
 
 /// Native Welcome Window displayed when opening `Quark.app` without a target repository.
 pub struct WelcomeView {
@@ -291,6 +294,12 @@ impl Render for WelcomeView {
             .flex_col()
             .p_6()
             .gap_5()
+            .on_action(cx.listener(|_, _: &CloseActiveTab, window, _| {
+                window.remove_window();
+            }))
+            .on_action(cx.listener(|_, _: &CloseWindow, window, _| {
+                window.remove_window();
+            }))
             .child(
                 div()
                     .flex()

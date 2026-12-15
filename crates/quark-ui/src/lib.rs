@@ -43,9 +43,13 @@ gpui_kit::actions!(
         OpenSettings,
         SaveActiveFile,
         CloseActiveTab,
+        CloseWindow,
         OpenFuzzyFinder,
         OpenProjectSearch,
         ToggleTerminal,
+        ZoomIn,
+        ZoomOut,
+        ZoomReset,
         DismissOverlay
     ]
 );
@@ -153,13 +157,22 @@ pub fn run(target: LaunchTarget) {
             KeyBinding::new("cmd-,", OpenSettings, None),
             KeyBinding::new("cmd-s", SaveActiveFile, None),
             KeyBinding::new("cmd-w", CloseActiveTab, None),
+            KeyBinding::new("cmd-shift-w", CloseWindow, None),
             KeyBinding::new("cmd-p", OpenFuzzyFinder, None),
             KeyBinding::new("ctrl-p", OpenFuzzyFinder, None),
+            KeyBinding::new("cmd-f", gpui_kit::component::input::Search, None),
+            KeyBinding::new("cmd-shift-f", OpenProjectSearch, Some("Input")),
             KeyBinding::new("cmd-shift-f", OpenProjectSearch, None),
             KeyBinding::new("ctrl-shift-f", OpenProjectSearch, None),
             KeyBinding::new("ctrl-`", ToggleTerminal, None),
             KeyBinding::new("cmd-j", ToggleTerminal, None),
             KeyBinding::new("ctrl-j", ToggleTerminal, None),
+            KeyBinding::new("cmd-=", ZoomIn, None),
+            KeyBinding::new("cmd-+", ZoomIn, None),
+            KeyBinding::new("cmd--", ZoomOut, None),
+            KeyBinding::new("cmd-0", ZoomReset, None),
+            KeyBinding::new("cmd-c", gpui_kit::component::input::Copy, Some("Terminal")),
+            KeyBinding::new("cmd-v", gpui_kit::component::input::Paste, Some("Terminal")),
             KeyBinding::new("escape", DismissOverlay, None),
         ]);
 
@@ -189,11 +202,30 @@ pub fn refresh_app_menus(cx: &mut App) {
             MenuItem::separator(),
             MenuItem::action("Save", SaveActiveFile),
             MenuItem::action("Close Tab", CloseActiveTab),
+            MenuItem::action("Close Window", CloseWindow),
         ]),
-        Menu::new("Edit").items([MenuItem::action("Find in Project", OpenProjectSearch)]),
+        Menu::new("Edit").items([
+            MenuItem::action("Undo", gpui_kit::component::input::Undo),
+            MenuItem::action("Redo", gpui_kit::component::input::Redo),
+            MenuItem::separator(),
+            MenuItem::action("Cut", gpui_kit::component::input::Cut),
+            MenuItem::action("Copy", gpui_kit::component::input::Copy),
+            MenuItem::action("Paste", gpui_kit::component::input::Paste),
+            MenuItem::separator(),
+            MenuItem::action("Find in File", gpui_kit::component::input::Search),
+            MenuItem::action("Find in Project", OpenProjectSearch),
+        ]),
+        Menu::new("Selection").items([MenuItem::action(
+            "Select All",
+            gpui_kit::component::input::SelectAll,
+        )]),
         Menu::new("View").items([
             MenuItem::action("Toggle Sidebar", ToggleSidebar),
             MenuItem::action("Toggle Terminal", ToggleTerminal),
+            MenuItem::separator(),
+            MenuItem::action("Zoom In", ZoomIn),
+            MenuItem::action("Zoom Out", ZoomOut),
+            MenuItem::action("Reset Zoom", ZoomReset),
         ]),
     ]);
 }

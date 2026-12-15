@@ -1,7 +1,7 @@
 //! Terminal keystroke translation and ANSI color helpers for `quark-ui`.
 
 use gpui_kit::Keystroke;
-use quark_terminal::TerminalColor;
+use quark_terminal::{TerminalColor, TerminalSnapshot};
 
 use crate::theme::QuarkPalette;
 
@@ -109,6 +109,27 @@ pub fn resolve_terminal_fg(color: TerminalColor, palette: &QuarkPalette) -> u32 
     }
 }
 
+/// Collects visible terminal lines into plain text for clipboard copy,
+/// trimming trailing whitespace per line and trailing empty lines.
+#[must_use]
+pub fn snapshot_to_clipboard_text(snap: &TerminalSnapshot) -> String {
+    let mut lines: Vec<String> = snap
+        .lines
+        .iter()
+        .map(|line| {
+            let mut row = String::new();
+            for span in &line.spans {
+                row.push_str(&span.text);
+            }
+            row.trim_end().to_owned()
+        })
+        .collect();
+    while lines.last().is_some_and(String::is_empty) {
+        lines.pop();
+    }
+    lines.join("\n")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -131,5 +152,36 @@ mod tests {
         assert_eq!(keystroke_to_pty_bytes(&stroke("ctrl-c")), Some(vec![0x03]));
         assert_eq!(keystroke_to_pty_bytes(&stroke("a")), Some(b"a".to_vec()));
         assert_eq!(keystroke_to_pty_bytes(&stroke("cmd-p")), None);
+    }
+
+    #[test]
+    fn snapshot_to_clipboard_text_trims_trailing_blank_lines() {
+        use quark_terminal::{TerminalLine, TerminalSpan};
+        let span = |text: &str| TerminalSpan {
+            text: text.to_owned(),
+            fg: TerminalColor::Default,
+            bg: TerminalColor::Default,
+            bold: false,
+            dim: false,
+            inverse: false,
+            is_cursor: false,
+        };
+        let snap = TerminalSnapshot {
+            lines: vec![
+                TerminalLine {
+                    spans: vec![span("$ ls   ")],
+                },
+                TerminalLine {
+                    spans: vec![span("src  "), span("Cargo.toml  ")],
+                },
+                TerminalLine { spans: vec![] },
+            ],
+            cursor_line: 2,
+            cursor_col: 0,
+            cols: 80,
+            rows: 24,
+            exited: false,
+        };
+        assert_eq!(snapshot_to_clipboard_text(&snap), "$ ls\nsrc  Cargo.toml");
     }
 }
