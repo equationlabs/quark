@@ -22,7 +22,11 @@ pub use search::{
 };
 pub use settings::{
     EditorSettings, Settings, SettingsEvent, SettingsWatcher, SidebarPosition, ThemeMode,
+    default_config_dir,
 };
-pub use state::{WorkspaceState, default_data_dir, workspace_hash, workspace_state_dir};
+pub use state::{
+    MAX_RECENT_WORKSPACES, RecentWorkspaceEntry, RecentWorkspaceTarget, RecentWorkspacesStore,
+    WorkspaceState, default_data_dir, format_display_path, workspace_hash, workspace_state_dir,
+};
 pub use tree::{FileNode, FileTree};
 pub use watcher::{WorkspaceEvent, WorkspaceWatcher};

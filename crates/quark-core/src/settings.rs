@@ -1,4 +1,4 @@
-//! Declarative JSON settings (`~/.config/quark/settings.json`) and hot-reload watcher.
+//! Declarative JSON settings (`settings.json`) and hot-reload watcher.
 
 use std::fs;
 use std::io::ErrorKind;
@@ -63,7 +63,7 @@ impl Default for EditorSettings {
     }
 }
 
-/// Root user configuration loaded from `~/.config/quark/settings.json`.
+/// Root user configuration loaded from the native OS config directory (`settings.json`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -103,11 +103,61 @@ impl Default for Settings {
     }
 }
 
+/// Returns the native OS configuration directory for Quark:
+/// - macOS: `~/Library/Application Support/Quark`
+/// - Windows: `%LOCALAPPDATA%\Quark`
+/// - Linux/other Unix: `$XDG_CONFIG_HOME/quark` or `~/.config/quark`
+#[must_use]
+pub fn default_config_dir() -> Option<PathBuf> {
+    #[cfg(target_os = "macos")]
+    {
+        resolve_macos_app_dir(std::env::var_os("HOME").map(PathBuf::from))
+    }
+    #[cfg(target_os = "windows")]
+    {
+        resolve_windows_app_dir(std::env::var_os("LOCALAPPDATA").map(PathBuf::from))
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        resolve_xdg_dir(
+            std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from),
+            std::env::var_os("HOME").map(PathBuf::from),
+            ".config",
+        )
+    }
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn resolve_macos_app_dir(home: Option<PathBuf>) -> Option<PathBuf> {
+    home.filter(|p| !p.as_os_str().is_empty())
+        .map(|p| p.join("Library/Application Support/Quark"))
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn resolve_windows_app_dir(local_app_data: Option<PathBuf>) -> Option<PathBuf> {
+    local_app_data
+        .filter(|p| !p.as_os_str().is_empty())
+        .map(|p| p.join("Quark"))
+}
+
+#[cfg(any(not(any(target_os = "macos", target_os = "windows")), test))]
+fn resolve_xdg_dir(
+    xdg_home: Option<PathBuf>,
+    home: Option<PathBuf>,
+    fallback_dir: &str,
+) -> Option<PathBuf> {
+    if let Some(xdg) = xdg_home.filter(|p| !p.as_os_str().is_empty()) {
+        return Some(xdg.join("quark"));
+    }
+    home.filter(|p| !p.as_os_str().is_empty())
+        .map(|p| p.join(fallback_dir).join("quark"))
+}
+
 impl Settings {
-    /// Returns `~/.config/quark/settings.json` when `HOME` is set.
+    /// Returns `<default_config_dir>/settings.json` when the OS config directory is available.
     #[must_use]
     pub fn default_path() -> Option<PathBuf> {
-        std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config/quark/settings.json"))
+        default_config_dir().map(|dir| dir.join("settings.json"))
     }
 
     /// Loads settings from `path`, returning `Settings::default()` if the file does not exist.
@@ -308,5 +358,39 @@ mod tests {
             serde_json::from_str(r#"{"editor": {"inline_pr_comments": false}}"#)
                 .expect("parse inline_pr_comments false");
         assert!(!disabled.editor.inline_pr_comments);
+    }
+
+    #[test]
+    fn native_config_dir_resolvers_follow_os_conventions() {
+        use std::path::PathBuf;
+
+        assert_eq!(
+            super::resolve_macos_app_dir(Some(PathBuf::from("/Users/alice"))),
+            Some(PathBuf::from(
+                "/Users/alice/Library/Application Support/Quark"
+            ))
+        );
+        assert_eq!(super::resolve_macos_app_dir(None), None);
+
+        assert_eq!(
+            super::resolve_windows_app_dir(Some(PathBuf::from("C:/Users/alice/AppData/Local"))),
+            Some(PathBuf::from("C:/Users/alice/AppData/Local/Quark"))
+        );
+        assert_eq!(
+            super::resolve_xdg_dir(
+                Some(PathBuf::from("/custom/config")),
+                Some(PathBuf::from("/home/alice")),
+                ".config"
+            ),
+            Some(PathBuf::from("/custom/config/quark"))
+        );
+        assert_eq!(
+            super::resolve_xdg_dir(
+                Some(PathBuf::from("")),
+                Some(PathBuf::from("/home/alice")),
+                ".config"
+            ),
+            Some(PathBuf::from("/home/alice/.config/quark"))
+        );
     }
 }

@@ -2,7 +2,7 @@
 # Makefile — Quark (Hybrid Docker Core + macOS Native UI)
 # ==============================================================================
 .DEFAULT_GOAL := help
-.PHONY: help build-docker fmt fmt-write lint audit test-core check-core clean dev build-mac check-mac test-ui
+.PHONY: help build-docker fmt fmt-write lint audit test-core check-core clean dev dev-repo build-mac check-mac test-ui
 
 COMPOSE     := docker compose -f docker-compose.yml
 COMPOSE_DEV := docker compose -f docker-compose.yml -f docker-compose.dev.yml
@@ -48,7 +48,11 @@ check-core: ## Runs full core verification pipeline (fmt + lint + audit + test-c
 clean: ## Stops containers and removes orphaned resources and build caches
 	$(COMPOSE_DEV) down --remove-orphans -v
 
-dev: ## Runs Quark on macOS (requires host Rust toolchain)
+dev: ## Launches Quark Welcome Window on macOS (requires host Rust toolchain)
+	@PATH="$(MAC_PATH)" command -v cargo >/dev/null 2>&1 || { echo "$(YELLOW)macOS Rust toolchain not found.$(NC)"; exit 1; }
+	PATH="$(MAC_PATH)" cargo run -p quark
+
+dev-repo: ## Launches Quark directly on the current repository (macOS)
 	@PATH="$(MAC_PATH)" command -v cargo >/dev/null 2>&1 || { echo "$(YELLOW)macOS Rust toolchain not found.$(NC)"; exit 1; }
 	PATH="$(MAC_PATH)" cargo run -p quark -- .
 

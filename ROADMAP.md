@@ -88,10 +88,11 @@ Quark follows **SemVer** strictly, releasing each milestone incrementally (`v0.1
 - [x] Standardize settings and workspace persistence to native OS storage (`~/Library/Application Support/Quark/` on macOS; XDG on Linux / `%LOCALAPPDATA%` on Windows in `v1.1.0+`)
 
 ### `v0.16.0` — Milestone 15: Welcome Window, Native OS Storage & Desktop-First Launcher
-- [ ] Native Welcome / Launcher window when opening `Quark.app` without arguments
-- [ ] Migrate settings (`settings.json`) and workspace state/review persistence to native OS storage (`~/Library/Application Support/Quark/` on macOS; XDG on Linux) and persist Recent Repositories (`recent_workspaces.json`) for one-click reopen
-- [ ] Native macOS **Open Local Repository...** (`Cmd+O`) picker, **File → Open Recent / Open GitHub PR...** menu items, and quick **Open GitHub PR URL...** input in Welcome Window
-- [ ] Simplify `crates/quark` entrypoint: deprecate `clap` CLI subcommands (`quark diff`, `quark pr`), keeping an optional single-path argument (`quark [path]`) for command-line launching
+- [x] Native Welcome / Launcher window when opening `Quark.app` without arguments
+- [x] Migrate settings (`settings.json`) and workspace state/review persistence to native OS storage (`~/Library/Application Support/Quark/` on macOS; XDG on Linux) and persist Recent Repositories (`recent_workspaces.json`) for one-click reopen
+- [x] Native macOS **Open Local Repository...** (`Cmd+O`) picker, **File → Open Recent / Open GitHub PR...** menu items, and quick **Open GitHub PR URL...** input in Welcome Window
+- [x] Simplify `crates/quark` entrypoint: deprecate `clap` CLI subcommands (`quark diff`, `quark pr`), keeping an optional single-path argument (`quark [path]`) for command-line launching
+- [x] Theme-aware Quark brand logo embedded across Welcome Window, empty-editor splash state, and workspace top titlebar
 
 ### `v0.17.0` — Milestone 16: Standard Keyboard Shortcuts & App Ergonomics
 - [ ] Standard macOS/editor shortcuts across Editor, Inputs/Textareas, Diff, and Terminal: Undo (`Cmd+Z`), Redo (`Cmd+Shift+Z`), Cut (`Cmd+X`), Copy (`Cmd+C`), Paste (`Cmd+V`), Select All (`Cmd+A`), Find in File (`Cmd+F`), Zoom (`Cmd+=` / `Cmd+-` / `Cmd+0`), Close Window (`Cmd+W`), and Quit (`Cmd+Q`)

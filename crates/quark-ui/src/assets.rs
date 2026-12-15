@@ -55,7 +55,18 @@ const ICON_SHELL: (&str, &[u8]) = (
     include_bytes!("../assets/file_icons/shell.svg"),
 );
 
+const BRAND_LOGO_DARK: (&str, &[u8]) = (
+    "brand/quark_logo.svg",
+    include_bytes!("../../../assets/quark_logo.svg"),
+);
+const BRAND_LOGO_LIGHT: (&str, &[u8]) = (
+    "brand/quark_logo_light.svg",
+    include_bytes!("../../../assets/quark_logo_light.svg"),
+);
+
 const CUSTOM_ICONS: &[(&str, &[u8])] = &[
+    BRAND_LOGO_DARK,
+    BRAND_LOGO_LIGHT,
     ICON_RUST,
     ICON_DOCKER,
     ICON_TOML,
@@ -192,5 +203,23 @@ mod tests {
             resolve_file_icon("src", Path::new("src"), true, true),
             FileIcon::Lucide(_)
         ));
+    }
+
+    #[test]
+    fn loads_embedded_brand_logos() {
+        use gpui_kit::AssetSource as _;
+
+        assert!(
+            super::QuarkAssets
+                .load("brand/quark_logo.svg")
+                .expect("load dark logo")
+                .is_some()
+        );
+        assert!(
+            super::QuarkAssets
+                .load("brand/quark_logo_light.svg")
+                .expect("load light logo")
+                .is_some()
+        );
     }
 }
