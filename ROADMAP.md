@@ -83,10 +83,15 @@ Quark follows **SemVer** strictly, releasing each milestone incrementally (`v0.1
 ### `v0.15.0` — Milestone 14: Inline PR Comment Cards in Editor
 - [x] Optional inline PR comment cards directly between lines of the Tree-sitter editor (via `gpui-base` `SpacerProvider`)
 
-### `v0.16.0` — Milestone 15: Welcome Window & Recent Workspaces
-- [ ] Native Welcome / Launcher window when opening `Quark.app` without CLI arguments
-- [ ] Recent Repositories list persisted under `~/.local/share/quark/` for one-click reopen
-- [ ] Native macOS **Open Local Repository...** picker and quick **Open GitHub PR URL...** input
+### `v0.15.1` — Docs & Roadmap Alignment: Desktop-First App & Native OS Storage
+- [x] Align product docs, guidelines, and roadmap to a classic native desktop app (`Quark.app`) with an optional single-path command-line launcher (`quark [path]`) instead of a subcommand CLI
+- [x] Standardize settings and workspace persistence to native OS storage (`~/Library/Application Support/Quark/` on macOS; XDG on Linux / `%LOCALAPPDATA%` on Windows in `v1.1.0+`)
+
+### `v0.16.0` — Milestone 15: Welcome Window, Native OS Storage & Desktop-First Launcher
+- [ ] Native Welcome / Launcher window when opening `Quark.app` without arguments
+- [ ] Migrate settings (`settings.json`) and workspace state/review persistence to native OS storage (`~/Library/Application Support/Quark/` on macOS; XDG on Linux) and persist Recent Repositories (`recent_workspaces.json`) for one-click reopen
+- [ ] Native macOS **Open Local Repository...** (`Cmd+O`) picker, **File → Open Recent / Open GitHub PR...** menu items, and quick **Open GitHub PR URL...** input in Welcome Window
+- [ ] Simplify `crates/quark` entrypoint: deprecate `clap` CLI subcommands (`quark diff`, `quark pr`), keeping an optional single-path argument (`quark [path]`) for command-line launching
 
 ### `v0.17.0` — Milestone 16: Standard Keyboard Shortcuts & App Ergonomics
 - [ ] Standard macOS/editor shortcuts across Editor, Inputs/Textareas, Diff, and Terminal: Undo (`Cmd+Z`), Redo (`Cmd+Shift+Z`), Cut (`Cmd+X`), Copy (`Cmd+C`), Paste (`Cmd+V`), Select All (`Cmd+A`), Find in File (`Cmd+F`), Zoom (`Cmd+=` / `Cmd+-` / `Cmd+0`), Close Window (`Cmd+W`), and Quit (`Cmd+Q`)
@@ -102,18 +107,18 @@ Quark follows **SemVer** strictly, releasing each milestone incrementally (`v0.1
 
 ### `v0.20.0` — Milestone 19: Landing Page, Installers & Publishing Pipeline
 - [ ] Lightweight landing & download page (`quark.equationlabs.io`, domain TBD) with automated publishing pipeline (e.g., Cloudflare Pages)
-- [ ] Homebrew Cask & single-command `curl` install script ready to point to GitHub Releases
+- [ ] Homebrew Cask (`brew install --cask quark`) ready to point to GitHub Releases
 
 ### `v1.0.0` — Milestone 20: Native macOS Packaging & Distribution
 - [ ] Native macOS `.app` bundle (`Quark.app`, `.icns` generated from `assets/quark_app_icon.svg`)
 - [ ] `.dmg` distribution via GitHub Releases
-- [ ] `quark` CLI `PATH` installation (`quark .`, `quark diff`, `quark pr [number|url]`)
+- [ ] Optional command-line launcher (*Install Command-Line Launcher...* -> `quark [path]` opening `Quark.app`)
 
 ---
 
 ## `v1.1.0+` — Post-v1.0
 
-- [ ] **Mechanism B Handoff:** Local handoff queue + `quark handoff` CLI / `quark mcp` server for external agents
+- [ ] **Mechanism B Handoff:** Local handoff queue / MCP server for external agents
 - [ ] Lightweight **LSP** support (error diagnostics and *Go to Definition*)
 - [ ] Multi-cursor editing and code folding
 - [ ] Visual Settings UI and optional Vim mode

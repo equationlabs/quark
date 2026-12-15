@@ -5,6 +5,12 @@ All notable changes to **Quark IDE** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.15.1] - 2026-12-15
+
+### Changed
+- `ROADMAP.md`, `README.md`, `AGENTS.md`, `docs/rust-coding-guidelines.md`, `docs/references/quark-core.md`, `docs/references/quark.md`: Aligned product architecture and roadmap to a classic native desktop app (`Quark.app`) with an optional single-path command-line launcher (`quark [path]`) instead of a subcommand CLI.
+- `ROADMAP.md`, `docs/rust-coding-guidelines.md`, `docs/references/quark-core.md`: Standardized settings and workspace/review persistence to native OS storage (`~/Library/Application Support/Quark/` on macOS; XDG on Linux and `%LOCALAPPDATA%` on Windows in `v1.1.0+`), scheduled for implementation in `v0.16.0`.
+
 ## [0.15.0] - 2026-12-14
 
 ### Added

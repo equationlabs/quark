@@ -34,22 +34,19 @@ While your CLI agent handles code generation and refactoring, Quark lets you ins
 
 * **3-View Right-Side Workspace:** One native window per repository with **Files**, **Changes**, and **Pull Requests** in a configurable right-side sidebar.
 * **Shared Diff + Inline Threads Engine:** Side-by-side and inline diff viewer powering both local working-tree/base-branch reviews and GitHub Pull Requests.
-* **Native & Remote GitHub PR Review:** Browse open PRs, review inline threads via `gh` CLI, reply/resolve manually, or open any GitHub PR/repository directly by URL (`quark pr <github-url>`) without a local clone.
+* **Native & Remote GitHub PR Review:** Browse open PRs, review inline threads via `gh` CLI, reply/resolve manually, or open any GitHub PR/repository directly by URL without a local clone.
 * **"Copy for Agent" Handoff:** Zero-config structured clipboard prompts (repo, PR `#`, comment URL, file, line range, diff hunk, and full thread) ready to paste into your external AI CLI.
-* **Review Triage & Closing Workflow *(Roadmap)*:** PR threads visible while editing, per-file `"Viewed"` progress, Humans vs. Bots filters (CodeRabbit, Qodo, Greptile, Copilot), native Markdown, CI checks + `"Ask My CLI to Review"`, and `Approve` / `Request Changes` + Quick Commit.
-* **Surgical Editing, Previews & Fast Navigation:** Tree-sitter syntax highlighting, Nerd Font with ligatures, live file watching & auto-reload, embedded 256-color PTY terminal (`Cmd+J` / `Ctrl+\``), Fuzzy Finder (`Cmd+P`), `ripgrep` search (`Cmd+Shift+F`), rich file previews (MD/SVG/images), and top-bar branch/worktree switcher *(Roadmap)*.
-* **Zero Repo Pollution:** Declarative settings in `~/.config/quark/settings.json` (hot-reload) and local draft state in `~/.local/share/quark/workspaces/`.
+* **Review Triage & Closing Workflow:** Inline PR comment cards directly inside the code editor, per-file `"Viewed"` progress, Humans vs. Bots filters (CodeRabbit, Qodo, Greptile, Copilot), native Markdown, CI checks + `"Ask My CLI to Review"`, and `Approve` / `Request Changes` + Quick Commit.
+* **Surgical Editing, Previews & Fast Navigation:** Tree-sitter syntax highlighting, Nerd Font with ligatures, live file watching & auto-reload, embedded 256-color PTY terminal (`Cmd+J` / `Ctrl+\``), Fuzzy Finder (`Cmd+P`), `ripgrep` search (`Cmd+Shift+F`), rich file previews (Markdown, SVG, images), and top-bar branch/worktree switcher.
 
 ---
 
-## CLI Usage
+## Desktop App & Launching
 
-```bash
-quark .                 # Open repository workspace
-quark diff              # Open directly in Changes view
-quark pr [number]       # Open directly in Pull Requests view
-quark pr <github-url>   # Review any GitHub repo/PR remotely without cloning
-```
+Quark is built as a native desktop application (`Quark.app`):
+
+* **Desktop Launcher:** Open `Quark.app` directly to access Recent Repositories, pick a local repository via the native macOS folder dialog (`Cmd+O`), or paste any GitHub PR URL to review remotely.
+* **Optional Command-Line Launcher:** Install an optional `quark` shell launcher from the app so terminal users can still run `quark .` (or `quark /path/to/repo`) to open the current repository in `Quark.app`.
 
 ---
 

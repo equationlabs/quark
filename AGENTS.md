@@ -1,6 +1,6 @@
 # AGENTS.md — Quark
 
-Instructions for AI coding agents working on **Quark** (`quark`), the native code review surface for external AI coding CLIs.
+Instructions for AI coding agents working on **Quark** (`Quark.app`), the native code review desktop app for external AI coding CLIs.
 
 ## 1. Sources of Truth
 
@@ -32,7 +32,7 @@ Keep business logic decoupled from GPUI so core crates remain fast to compile an
 | `crates/quark-github` | `gh` CLI / GraphQL PR integration, remote PR review, `Viewed` state, bot detection | [docs/references/quark-github.md](docs/references/quark-github.md) |
 | `crates/quark-terminal` | OS-agnostic PTY terminal backend (`alacritty_terminal`) | [docs/references/quark-terminal.md](docs/references/quark-terminal.md) |
 | `crates/quark-ui` | GPUI / `gpui-kit` desktop window, themes, 3-view sidebar, Diff + Inline Threads, Markdown | [docs/references/quark-ui.md](docs/references/quark-ui.md) |
-| `crates/quark` | CLI entrypoint (`quark .`, `quark diff`, `quark pr [number\|url]`) | [docs/references/quark.md](docs/references/quark.md) |
+| `crates/quark` | Desktop app entrypoint (`Quark.app`; transitioning to optional single-path launcher `quark [path]` in `v0.16.0`) | [docs/references/quark.md](docs/references/quark.md) |
 
 ---
 

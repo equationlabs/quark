@@ -2,10 +2,13 @@
 
 ## 1. Core Engineering & UX Rules
 
-* **Strict MVP Scope (`v0.1.0`–`v1.0.0`):** Do **not** implement deferred `v1.1.0+` features (LSP, multi-cursor, code folding, visual Settings UI, Vim mode, Mechanism B `quark handoff` / `quark mcp`) unless explicitly asked.
-* **Zero Repo Pollution:**
-  * User config lives in `~/.config/quark/settings.json` (JSON, hot-reload).
-  * Draft local review comments and workspace UI state live in `~/.local/share/quark/workspaces/<repo-hash>/`. Never write untracked files into the target repository.
+* **Strict MVP Scope (`v0.1.0`–`v1.0.0`):** Do **not** implement deferred `v1.1.0+` features (LSP, multi-cursor, code folding, visual Settings UI, Vim mode, Mechanism B local handoff queue / MCP server) unless explicitly asked.
+* **Zero Repo Pollution (Native OS Storage):**
+  * Never write untracked files (comments, state, temp files) into the target repository.
+  * Target native OS storage layout (migrating in `v0.16.0`; `v0.15.x` uses XDG paths):
+    * **macOS:** `~/Library/Application Support/Quark/` (`settings.json`, `recent_workspaces.json`, `workspaces/<repo-hash>/`).
+    * **Linux (`v1.1.0+` / Docker):** `$XDG_CONFIG_HOME/quark/` (`~/.config/quark/`) and `$XDG_DATA_HOME/quark/` (`~/.local/share/quark/`).
+    * **Windows (`v1.1.0+`):** `%LOCALAPPDATA%\Quark\`.
 * **Layout & Visual Defaults:**
   * One native window per repository/workspace.
   * **3-View Sidebar** (*Files*, *Changes*, *Pull Requests*) + **Activity Rail** default to the **right** side (configurable).
