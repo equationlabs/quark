@@ -1,5 +1,6 @@
-# Internal product & design docs
+# Internal product, roadmap & design docs
 docs/internal/
+ROADMAP.md
 
 # Rust build artifacts
 /target/
