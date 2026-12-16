@@ -14,25 +14,6 @@ pub enum DiffMode {
     Split,
 }
 
-/// Origin of an inline review thread.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum InlineThreadKind {
-    Local { comment_id: String },
-    GitHubPr { resolved: bool, url: Option<String> },
-}
-
-/// Shared inline review thread model rendered beneath a target diff line.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct InlineThread {
-    pub id: String,
-    pub kind: InlineThreadKind,
-    pub author: String,
-    pub start_line: u32,
-    pub end_line: u32,
-    pub body: String,
-    pub hunk_context: String,
-}
-
 /// A paired row for side-by-side (`Split`) diff rendering.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SplitRow {

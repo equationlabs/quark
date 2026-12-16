@@ -11,3 +11,6 @@ description = "Embedded PTY terminal backend for Quark (Milestone 3)."
 [dependencies]
 alacritty_terminal.workspace = true
 thiserror.workspace = true
+
+[lints]
+workspace = true

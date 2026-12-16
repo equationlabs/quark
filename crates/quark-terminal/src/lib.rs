@@ -15,9 +15,6 @@ use alacritty_terminal::tty::{Options as TtyOptions, Shell};
 use alacritty_terminal::vte::ansi::{Color, NamedColor};
 use thiserror::Error;
 
-/// Crate identifier for workspace wiring checks.
-pub const CRATE_NAME: &str = "quark-terminal";
-
 /// Errors returned by PTY terminal session creation or I/O.
 #[derive(Debug, Error)]
 pub enum TerminalError {
@@ -431,11 +428,6 @@ mod tests {
     use std::time::{Duration, Instant};
 
     use super::*;
-
-    #[test]
-    fn crate_name_is_set() {
-        assert_eq!(CRATE_NAME, "quark-terminal");
-    }
 
     #[test]
     fn maps_xterm_256_indexed_colors() {

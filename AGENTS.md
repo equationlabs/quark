@@ -32,13 +32,13 @@ Keep business logic decoupled from GPUI so core crates remain fast to compile an
 | `crates/quark-github` | `gh` CLI / GraphQL PR integration, remote PR review, `Viewed` state, bot detection | [docs/references/quark-github.md](docs/references/quark-github.md) |
 | `crates/quark-terminal` | OS-agnostic PTY terminal backend (`alacritty_terminal`) | [docs/references/quark-terminal.md](docs/references/quark-terminal.md) |
 | `crates/quark-ui` | GPUI / `gpui-kit` desktop window, themes, 3-view sidebar, Diff + Inline Threads, Markdown | [docs/references/quark-ui.md](docs/references/quark-ui.md) |
-| `crates/quark` | Desktop app entrypoint (`Quark.app`; transitioning to optional single-path launcher `quark [path]` in `v0.16.0`) | [docs/references/quark.md](docs/references/quark.md) |
+| `crates/quark` | Desktop app entrypoint (`Quark.app` with optional single-path launcher `quark [path]`) | [docs/references/quark.md](docs/references/quark.md) |
 
 ---
 
 ## 4. Core Engineering & Rust Coding Guidelines
 
-Read [docs/rust-coding-guidelines.md](docs/rust-coding-guidelines.md) before writing or refactoring Rust/GPUI code (covers Zero Repo Pollution, layout/UX defaults, panic-free error handling, and GPUI `window`/`cx` conventions).
+Read [docs/rust-coding-guidelines.md](docs/rust-coding-guidelines.md) before writing or refactoring Rust/GPUI code (covers Zero Repo Pollution, layout/UX defaults, Clean Code, DDD & pragmatic Hexagonal Architecture, modularization guardrails, dead-code hygiene, panic-free error handling, and GPUI `window`/`cx` conventions).
 
 ---
 
