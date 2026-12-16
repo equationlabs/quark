@@ -72,18 +72,20 @@ fn strip_div_wrappers(input: &str) -> String {
 
 fn collapse_picture_blocks(input: &str, is_dark: bool) -> String {
     let mut out = String::with_capacity(input.len());
-    let mut rest = input;
+    let lower = input.to_ascii_lowercase();
+    let mut pos = 0usize;
     let target_scheme = if is_dark { "dark" } else { "light" };
 
-    while let Some(start) = find_case_insensitive(rest, "<picture") {
-        out.push_str(&rest[..start]);
-        let after_start = &rest[start..];
-        let Some(end_rel) = find_case_insensitive(after_start, "</picture>") else {
-            out.push_str(after_start);
+    while let Some(rel_start) = lower[pos..].find("<picture") {
+        let start = pos + rel_start;
+        out.push_str(&input[pos..start]);
+        let Some(end_rel) = lower[start..].find("</picture>") else {
+            out.push_str(&input[start..]);
             return out;
         };
-        let block = &after_start[..end_rel + "</picture>".len()];
-        rest = &after_start[end_rel + "</picture>".len()..];
+        let end = start + end_rel + "</picture>".len();
+        let block = &input[start..end];
+        pos = end;
 
         if let Some(img_tag) = resolve_picture_block(block, target_scheme) {
             out.push_str(&img_tag);
@@ -92,7 +94,7 @@ fn collapse_picture_blocks(input: &str, is_dark: bool) -> String {
         }
     }
 
-    out.push_str(rest);
+    out.push_str(&input[pos..]);
     out
 }
 
@@ -137,51 +139,60 @@ fn resolve_picture_block(block: &str, target_scheme: &str) -> Option<String> {
 
 fn convert_badge_paragraphs(input: &str) -> String {
     let mut out = String::with_capacity(input.len());
-    let mut rest = input;
+    let lower = input.to_ascii_lowercase();
+    let mut pos = 0usize;
 
-    while let Some(start) = find_case_insensitive(rest, "<p>") {
-        out.push_str(&rest[..start]);
-        let after_p = &rest[start + "<p>".len()..];
-        let Some(end_rel) = find_case_insensitive(after_p, "</p>") else {
-            out.push_str(&rest[start..]);
+    while let Some(rel_start) = lower[pos..].find("<p>") {
+        let start = pos + rel_start;
+        out.push_str(&input[pos..start]);
+        let inner_start = start + "<p>".len();
+        let Some(end_rel) = lower[inner_start..].find("</p>") else {
+            out.push_str(&input[start..]);
             return out;
         };
-        let inner = &after_p[..end_rel];
+        let inner_end = inner_start + end_rel;
+        let end = inner_end + "</p>".len();
+        let inner = &input[inner_start..inner_end];
         if let Some(inline_row) = try_parse_badge_row(inner) {
             out.push_str(&inline_row);
-            rest = &after_p[end_rel + "</p>".len()..];
         } else {
-            out.push_str(&rest[start..start + "<p>".len() + end_rel + "</p>".len()]);
-            rest = &after_p[end_rel + "</p>".len()..];
+            out.push_str(&input[start..end]);
         }
+        pos = end;
     }
 
-    out.push_str(rest);
+    out.push_str(&input[pos..]);
     out
 }
 
 fn try_parse_badge_row(inner: &str) -> Option<String> {
     let mut items = Vec::new();
-    let mut scan = inner.trim();
+    let trimmed = inner.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    let mut pos = 0usize;
 
-    while !scan.is_empty() {
-        let lower = scan.to_ascii_lowercase();
-        if lower.starts_with("<a ") || lower.starts_with("<a>") {
-            let open_end = scan.find('>')?;
-            let open_tag = &scan[..=open_end];
+    while pos < trimmed.len() {
+        let ws = trimmed[pos..].len() - trimmed[pos..].trim_start().len();
+        pos += ws;
+        if pos >= trimmed.len() {
+            break;
+        }
+        if lower[pos..].starts_with("<a ") || lower[pos..].starts_with("<a>") {
+            let open_end = trimmed[pos..].find('>')?;
+            let open_tag = &trimmed[pos..=pos + open_end];
             let href = decode_html_entities(&extract_attr(open_tag, "href")?);
-            let after_open = &scan[open_end + 1..];
-            let close_rel = find_case_insensitive(after_open, "</a>")?;
-            let link_body = after_open[..close_rel].trim();
+            let after_open = pos + open_end + 1;
+            let close_rel = lower[after_open..].find("</a>")?;
+            let link_body = trimmed[after_open..after_open + close_rel].trim();
             let (alt, src) = parse_single_img_tag(link_body)?;
             items.push(format!("[![{alt}]({src})]({href})"));
-            scan = after_open[close_rel + "</a>".len()..].trim_start();
-        } else if lower.starts_with("<img") {
-            let end = scan.find('>')?;
-            let img_tag = &scan[..=end];
+            pos = after_open + close_rel + "</a>".len();
+        } else if lower[pos..].starts_with("<img") {
+            let end = trimmed[pos..].find('>')?;
+            let img_tag = &trimmed[pos..=pos + end];
             let (alt, src) = parse_single_img_tag(img_tag)?;
             items.push(format!("![{alt}]({src})"));
-            scan = scan[end + 1..].trim_start();
+            pos += end + 1;
         } else {
             return None;
         }
@@ -265,11 +276,15 @@ fn is_closing_fence(trimmed: &str, fence_ch: char, fence_len: usize) -> bool {
 pub enum ImageTarget {
     Remote(String),
     Local(PathBuf),
+    Rejected,
 }
 
-/// Resolves a Markdown image URI into a remote URI or local filesystem path.
+/// Resolves a Markdown image URI into a remote URI or a repo-contained local regular file path.
+///
+/// Rejects absolute local paths, `..` traversal or symlinks escaping `repo_root`,
+/// non-regular files (such as FIFOs or `/dev/zero`), and files larger than `MAX_IMAGE_FILE_BYTES`.
 #[must_use]
-pub fn resolve_markdown_image_target(base_dir: &Path, uri: &str) -> ImageTarget {
+pub fn resolve_markdown_image_target(base_dir: &Path, repo_root: &Path, uri: &str) -> ImageTarget {
     let trimmed = uri.trim();
     if trimmed.starts_with("http://")
         || trimmed.starts_with("https://")
@@ -280,22 +295,39 @@ pub fn resolve_markdown_image_target(base_dir: &Path, uri: &str) -> ImageTarget 
 
     let path = Path::new(trimmed);
     if path.is_absolute() {
-        return ImageTarget::Local(PathBuf::from(trimmed));
+        return ImageTarget::Rejected;
     }
 
     let rel = trimmed
         .strip_prefix("./")
         .or_else(|| trimmed.strip_prefix(".\\"))
         .unwrap_or(trimmed);
-    ImageTarget::Local(base_dir.join(rel))
+    let candidate = base_dir.join(rel);
+    let Ok(canonical_root) = std::fs::canonicalize(repo_root) else {
+        return ImageTarget::Rejected;
+    };
+    let Ok(canonical_target) = std::fs::canonicalize(&candidate) else {
+        return ImageTarget::Rejected;
+    };
+    if !canonical_target.starts_with(&canonical_root) {
+        return ImageTarget::Rejected;
+    }
+    let Ok(meta) = std::fs::metadata(&canonical_target) else {
+        return ImageTarget::Rejected;
+    };
+    if !meta.is_file() || meta.len() > crate::language::MAX_IMAGE_FILE_BYTES {
+        return ImageTarget::Rejected;
+    }
+    ImageTarget::Local(canonical_target)
 }
 
-/// Resolves a Markdown image URI relative to `base_dir` (the Markdown file's parent directory).
+/// Resolves a Markdown image URI relative to `base_dir`, constrained within `repo_root`.
 #[must_use]
-pub fn resolve_markdown_image_source(base_dir: &Path, uri: &str) -> ImageSource {
-    match resolve_markdown_image_target(base_dir, uri) {
+pub fn resolve_markdown_image_source(base_dir: &Path, repo_root: &Path, uri: &str) -> ImageSource {
+    match resolve_markdown_image_target(base_dir, repo_root, uri) {
         ImageTarget::Remote(u) => ImageSource::from(SharedUri::from(u)),
         ImageTarget::Local(p) => ImageSource::from(p),
+        ImageTarget::Rejected => ImageSource::from(SharedUri::from("")),
     }
 }
 
@@ -343,18 +375,36 @@ mod tests {
 
     #[test]
     fn resolves_remote_data_and_relative_image_sources() {
-        let base = Path::new("/tmp/repo");
+        let repo = tempfile::tempdir().expect("tempdir");
+        let assets = repo.path().join("assets");
+        std::fs::create_dir_all(&assets).expect("mkdir");
+        let logo = assets.join("logo.svg");
+        std::fs::write(&logo, "<svg/>").expect("write");
+
+        let outside = tempfile::tempdir().expect("outside");
+        let secret = outside.path().join("secret.png");
+        std::fs::write(&secret, b"secret").expect("write secret");
+
         assert_eq!(
-            resolve_markdown_image_target(base, "https://example.com/a.svg"),
+            resolve_markdown_image_target(repo.path(), repo.path(), "https://example.com/a.svg"),
             ImageTarget::Remote("https://example.com/a.svg".to_string())
         );
         assert_eq!(
-            resolve_markdown_image_target(base, "data:image/png;base64,AAAA"),
+            resolve_markdown_image_target(repo.path(), repo.path(), "data:image/png;base64,AAAA"),
             ImageTarget::Remote("data:image/png;base64,AAAA".to_string())
         );
         assert_eq!(
-            resolve_markdown_image_target(base, "./assets/logo.svg"),
-            ImageTarget::Local(PathBuf::from("/tmp/repo/assets/logo.svg"))
+            resolve_markdown_image_target(repo.path(), repo.path(), "./assets/logo.svg"),
+            ImageTarget::Local(std::fs::canonicalize(&logo).expect("canon"))
+        );
+        // Reject absolute paths and parent traversal escaping repo_root.
+        assert_eq!(
+            resolve_markdown_image_target(repo.path(), repo.path(), &secret.to_string_lossy()),
+            ImageTarget::Rejected
+        );
+        assert_eq!(
+            resolve_markdown_image_target(repo.path(), repo.path(), "../../../etc/passwd"),
+            ImageTarget::Rejected
         );
     }
 }

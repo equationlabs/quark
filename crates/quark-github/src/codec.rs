@@ -312,7 +312,15 @@ pub fn parse_pr_checks_json(json: &str) -> Result<Vec<PrCheck>, GithubError> {
                 .or(item.bucket.filter(|b| !b.trim().is_empty()))
                 .unwrap_or_else(|| "UNKNOWN".to_owned());
             let workflow = item.workflow.filter(|w| !w.trim().is_empty());
-            let link = item.link.filter(|l| !l.trim().is_empty());
+            let link = item.link.and_then(|l| {
+                let trimmed = l.trim();
+                let lower = trimmed.to_ascii_lowercase();
+                if lower.starts_with("https://") || lower.starts_with("http://") {
+                    Some(trimmed.to_owned())
+                } else {
+                    None
+                }
+            });
 
             PrCheck {
                 name: item.name,
@@ -539,5 +547,26 @@ diff --git a/src/lib.rs b/src/lib.rs
         assert_eq!(prs.len(), 2);
         assert_eq!(prs[0].review_decision.as_deref(), Some("APPROVED"));
         assert_eq!(prs[1].review_decision, None);
+    }
+
+    #[test]
+    fn filters_non_http_schemes_from_pr_check_links() {
+        let json = r#"[
+            {"name":"ci","bucket":"pass","state":"SUCCESS","link":"https://github.com/org/repo/runs/1"},
+            {"name":"http-ok","bucket":"pass","state":"SUCCESS","link":"http://ci.internal/2"},
+            {"name":"evil-file","bucket":"fail","state":"FAILURE","link":"file:///etc/passwd"},
+            {"name":"evil-smb","bucket":"fail","state":"FAILURE","link":"smb://attacker/share"},
+            {"name":"evil-js","bucket":"fail","state":"FAILURE","link":"javascript:alert(1)"}
+        ]"#;
+        let checks = parse_pr_checks_json(json).expect("parse checks");
+        assert_eq!(checks.len(), 5);
+        assert_eq!(
+            checks[0].link.as_deref(),
+            Some("https://github.com/org/repo/runs/1")
+        );
+        assert_eq!(checks[1].link.as_deref(), Some("http://ci.internal/2"));
+        assert_eq!(checks[2].link, None);
+        assert_eq!(checks[3].link, None);
+        assert_eq!(checks[4].link, None);
     }
 }

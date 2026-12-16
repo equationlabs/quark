@@ -132,6 +132,8 @@ pub fn list_worktrees(root: &Path) -> Result<Vec<WorktreeEntry>, GitError> {
         });
     }
 
+    let main_commondir = fs::canonicalize(main_repo.commondir())
+        .unwrap_or_else(|_| main_repo.commondir().to_path_buf());
     let worktrees = main_repo.worktrees().map_err(GitError::WorktreeQuery)?;
     for wt_name in worktrees.iter() {
         let Some(wt_name) = wt_name.map_err(GitError::WorktreeQuery)? else {
@@ -140,12 +142,25 @@ pub fn list_worktrees(root: &Path) -> Result<Vec<WorktreeEntry>, GitError> {
         let Ok(wt) = main_repo.find_worktree(wt_name) else {
             continue;
         };
-        let raw_path = wt.path().to_path_buf();
-        let canonical_path = fs::canonicalize(&raw_path).unwrap_or(raw_path);
+        if wt.validate().is_err() {
+            continue;
+        }
+        let Ok(canonical_path) = fs::canonicalize(wt.path()) else {
+            continue;
+        };
+        if !canonical_path.is_dir() {
+            continue;
+        }
+        let Ok(wt_repo) = Repository::open(&canonical_path) else {
+            continue;
+        };
+        let wt_commondir = fs::canonicalize(wt_repo.commondir())
+            .unwrap_or_else(|_| wt_repo.commondir().to_path_buf());
+        if wt_commondir != main_commondir {
+            continue;
+        }
         let is_locked = !matches!(wt.is_locked(), Ok(WorktreeLockStatus::Unlocked));
-        let branch = Repository::open(&canonical_path)
-            .ok()
-            .and_then(|wt_repo| read_branch_name(&wt_repo).ok().flatten());
+        let branch = read_branch_name(&wt_repo).ok().flatten();
         let is_current = current_workdir
             .as_ref()
             .is_some_and(|current| current == &canonical_path);

@@ -5,6 +5,22 @@ All notable changes to **Quark IDE** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.23.0] - 2026-12-16
+
+### Added
+- `THREAT-MODEL.md`: Added Quark's formal Threat Model (`threat-model-format: 1`) documenting principals (`P1`–`P4`), assets (`A1`–`A4`), 7 attack surfaces (`S1`–`S7`), and 21 enforced security invariants (`I1`–`I21`, `G1`–`G2`), linked from `README.md`.
+- `Dockerfile`, `docker-compose.yml`, `Makefile`, `.gitignore`: Added zero-host-dependency security auditing infrastructure — pinned `cargo-geiger` (`0.14.0`), `cargo-deny` (`0.22.3`), and `cargo-llvm-cov` (`0.9.4`) inside `quark-core` (`rust:1-slim` by SHA-256 digest), added an offline `audit-node` (`node:lts-slim` + `git`, `network_mode: none`) service, added `make build-audit-docker`, `make audit-unsafe`, `make audit-unsafe-mac`, `make audit-secrets` (using `betterleaks` v2.0.3 pinned by SHA-256), `make audit-supply-chain`, and `make security-check`, and git-ignored `security/`.
+- Security regression tests across `quark-core`, `quark-git`, `quark-github`, `quark-terminal`, and `quark-ui` covering symlink escape, `discard_file_changes` traversal, prompt fence breakout, PR check URL scheme filtering, PTY paste-jacking, SSRF IP/scheme blocking, and Markdown image containment.
+
+### Security
+- **Repository Path & Symlink Containment (`quark-core`, `quark-git`, `quark-ui`):** Added `quark_core::resolve_safe_repo_path`, skipped symlinks in `FileTree::scan`, enforced canonical `repo_root` containment across editor open/reload/save, branch checkout reload, persisted tab restore, and PR diff navigation (with explicit exception only for `settings.json`), hardened `discard_file_changes` against `..` and intermediate directory symlinks, and required regular files bounded via `Read::take` in `read_file_for_editor` (blocking `/dev/zero`, `/dev/urandom`, and FIFOs).
+- **SSRF & Resource Hardening in Remote Image Fetcher (`quark-ui`):** Hardened `QuarkHttpClient` (`http_client.rs`) with `validate_remote_http_url` / `is_blocked_ip` (rejecting non-HTTP(S) schemes, credentials, `localhost`, loopback, RFC1918, CGNAT, ULA, and link-local/metadata IPs on every hop), manual redirect handling (max 3 hops), `--proto =http,https --proto-redir =http,https --max-redirs 0 --globoff --max-filesize --`, bounded concurrency (`8`), and bounded `Read::take` stdout reading.
+- **Markdown Image Containment & Linear Normalization (`quark-ui`):** Constrained `resolve_markdown_image_target` to regular files inside `repo_root` within `MAX_IMAGE_FILE_BYTES`, and eliminated quadratic `O(n²)` UI-thread scans in `collapse_picture_blocks`, `convert_badge_paragraphs`, and `try_parse_badge_row`.
+- **PTY Paste-Jacking Protection (`quark-terminal`, `quark-ui`):** Added `TerminalSession::paste_str` and `format_terminal_paste` honoring `TermMode::BRACKETED_PASTE`, stripping embedded `\x1b[200~`/`\x1b[201~`, and neutralizing CR/LF and ESC when bracketed paste is disabled.
+- **External URL Scheme Filtering (`quark-github`, `quark-ui`):** Restricted `PrCheck.link` in `parse_pr_checks_json` and `review_panel.rs` (`cx.open_url`) to `https://` and `http://` schemes only.
+- **Prompt Injection Hardening (`quark-core`):** Updated `"Copy for Agent"` and `"Ask My CLI to Review"` formatters (`review.rs`) with dynamic backtick fence lengths, inline metadata sanitization, and explicit untrusted-data framing.
+- **Defensive Resource & Worktree Limits (`quark-core`, `quark-git`, `quark-github`, `quark-ui`):** Added a 30s timeout and bounded stdout/stderr readers to `ProcessGhRunner::run`, bounded diff/patch/search/watcher memory and queue caps, validated linked worktrees via `wt.validate()` and matching `commondir`, and moved `extract_hunk_context` in `changes/diff_view.rs` from per-frame rendering to lazy on-click evaluation.
+
 ## [0.22.0] - 2026-12-16
 
 ### Added

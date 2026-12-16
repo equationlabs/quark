@@ -131,7 +131,10 @@ impl WorkspaceView {
                                         ("–", p.text_muted)
                                     }
                                 };
-                                let link = check.link.clone();
+                                let link = check.link.clone().filter(|u| {
+                                    let lower = u.trim().to_ascii_lowercase();
+                                    lower.starts_with("https://") || lower.starts_with("http://")
+                                });
                                 div()
                                     .id(("pr-check-row", c_idx))
                                     .px_1()

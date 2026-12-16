@@ -292,7 +292,7 @@ impl WorkspaceView {
                         && let Some(text) = item.text()
                         && let Some(session) = &view.terminal.session
                     {
-                        session.write_str(&text);
+                        session.paste_str(&text);
                         cx.stop_propagation();
                     }
                 }),

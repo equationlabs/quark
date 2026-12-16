@@ -136,12 +136,36 @@ impl WorkspaceView {
         }
     }
 
+    /// Verifies that `candidate` resolves inside `self.repo_root` (or equals `self.settings_path`),
+    /// blocking path traversal (`..`) and symlinks escaping the repository.
+    pub(super) fn resolve_allowed_editor_path(&self, candidate: &Path) -> Option<PathBuf> {
+        if candidate == self.settings_path {
+            return Some(self.settings_path.clone());
+        }
+        if let (Ok(canon_cand), Ok(canon_settings)) = (
+            fs::canonicalize(candidate),
+            fs::canonicalize(&self.settings_path),
+        ) && canon_cand == canon_settings
+        {
+            return Some(self.settings_path.clone());
+        }
+        quark_core::resolve_safe_repo_path(&self.repo_root, candidate)
+    }
+
     pub(super) fn open_file_path(
         &mut self,
         abs_path: &Path,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let Some(safe_path) = self.resolve_allowed_editor_path(abs_path) else {
+            self.shell.status_message =
+                Some("Blocked opening path outside repository root".to_owned());
+            cx.notify();
+            return;
+        };
+        let abs_path = safe_path.as_path();
+
         if let Some(existing) = self.editor.tabs.iter().position(|t| t.abs_path == abs_path) {
             self.select_tab(existing, window, cx);
             return;
@@ -260,11 +284,19 @@ impl WorkspaceView {
         }
         let saved_path = tab.abs_path.clone();
         let saved_title = tab.title.clone();
+        let Some(safe_path) = self.resolve_allowed_editor_path(&saved_path) else {
+            self.shell.status_message =
+                Some("Save blocked: path resolves outside repository root".to_owned());
+            cx.notify();
+            return;
+        };
         let content = self.editor.editor_state.read(cx).value().to_string();
-        match fs::write(&saved_path, content) {
+        match fs::write(&safe_path, content) {
             Ok(()) => {
-                tab.dirty = false;
-                if saved_path == self.settings_path {
+                if let Some(tab) = self.editor.tabs.get_mut(idx) {
+                    tab.dirty = false;
+                }
+                if safe_path == self.settings_path {
                     match Settings::load_from_path(&self.settings_path) {
                         Ok(new_settings) => {
                             self.settings = new_settings;
@@ -313,9 +345,14 @@ impl WorkspaceView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let Some(safe_abs) = quark_core::resolve_safe_repo_path(&self.repo_root, rel_path) else {
+            self.shell.status_message =
+                Some("Blocked opening path outside repository root".to_owned());
+            cx.notify();
+            return;
+        };
         self.shell.active_view = SidebarView::Files;
-        let abs = self.repo_root.join(rel_path);
-        self.open_file_path(&abs, window, cx);
+        self.open_file_path(&safe_abs, window, cx);
         let target = Position::new(line.saturating_sub(1), col.saturating_sub(1));
         self.editor.editor_state.update(cx, |state, cx| {
             state.set_cursor_position(target, window, cx);
@@ -616,8 +653,15 @@ impl WorkspaceView {
                                     )
                                     .selectable(true)
                                     .style(md_style)
-                                    .image_source(move |uri| {
-                                        resolve_markdown_image_source(&base_dir, uri.as_ref())
+                                    .image_source({
+                                        let repo_root = self.repo_root.clone();
+                                        move |uri| {
+                                            resolve_markdown_image_source(
+                                                &base_dir,
+                                                &repo_root,
+                                                uri.as_ref(),
+                                            )
+                                        }
                                     }),
                                 ),
                         )

@@ -66,4 +66,5 @@ Contributions are welcome! Please read [CONTRIBUTING.md](./CONTRIBUTING.md) for 
 
 * [Contributing Guide](./CONTRIBUTING.md)
 * [Agent Guidelines (AGENTS.md)](./AGENTS.md)
+* [Threat Model (THREAT-MODEL.md)](./THREAT-MODEL.md)
 * [Changelog](./CHANGELOG.md)

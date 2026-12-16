@@ -28,9 +28,14 @@ pub struct WorkspaceWatcher {
 impl WorkspaceWatcher {
     /// Starts watching `root` recursively, coalescing events over `debounce_ms`.
     pub fn new(root: &Path, debounce_ms: u64) -> Result<Self, CoreError> {
-        let (raw_tx, raw_rx) = mpsc::channel::<Vec<PathBuf>>();
-        let (out_tx, out_rx) = mpsc::channel::<WorkspaceEvent>();
+        const MAX_RAW_QUEUE: usize = 1024;
+        const MAX_OUT_QUEUE: usize = 64;
+        const MAX_PENDING_PATHS: usize = 2048;
+
+        let (raw_tx, raw_rx) = mpsc::sync_channel::<Vec<PathBuf>>(MAX_RAW_QUEUE);
+        let (out_tx, out_rx) = mpsc::sync_channel::<WorkspaceEvent>(MAX_OUT_QUEUE);
         let (stop_tx, stop_rx) = mpsc::channel::<()>();
+        let root_fallback = root.to_path_buf();
 
         let mut watcher = notify::recommended_watcher(move |res: Result<Event, notify::Error>| {
             let Ok(event) = res else {
@@ -42,15 +47,17 @@ impl WorkspaceWatcher {
                 .filter(|p| !is_noisy_git_internal(p))
                 .collect();
             if !paths.is_empty() {
-                let _ = raw_tx.send(paths);
+                let _ = raw_tx.try_send(paths);
             }
         })?;
 
         watcher.watch(root, RecursiveMode::Recursive)?;
 
         let debounce = Duration::from_millis(debounce_ms.max(10));
+        let max_wait = debounce.saturating_mul(4).max(Duration::from_millis(500));
         let worker = thread::spawn(move || {
             let mut pending: BTreeSet<PathBuf> = BTreeSet::new();
+            let mut first_event: Option<Instant> = None;
             let mut last_event: Option<Instant> = None;
 
             loop {
@@ -66,23 +73,37 @@ impl WorkspaceWatcher {
 
                 match raw_rx.recv_timeout(timeout) {
                     Ok(paths) => {
-                        pending.extend(paths);
-                        last_event = Some(Instant::now());
-                    }
-                    Err(RecvTimeoutError::Timeout) => {
-                        if let Some(ts) = last_event
-                            && ts.elapsed() >= debounce
-                            && !pending.is_empty()
-                        {
-                            let batch: Vec<PathBuf> = pending.iter().cloned().collect();
-                            pending.clear();
-                            last_event = None;
-                            if out_tx.send(WorkspaceEvent::FilesChanged(batch)).is_err() {
+                        for path in paths {
+                            if pending.len() >= MAX_PENDING_PATHS {
+                                pending.clear();
+                                pending.insert(root_fallback.clone());
                                 break;
                             }
+                            pending.insert(path);
                         }
+                        let now = Instant::now();
+                        if first_event.is_none() {
+                            first_event = Some(now);
+                        }
+                        last_event = Some(now);
                     }
+                    Err(RecvTimeoutError::Timeout) => {}
                     Err(RecvTimeoutError::Disconnected) => break,
+                }
+
+                let should_flush = !pending.is_empty()
+                    && (last_event.is_some_and(|ts| ts.elapsed() >= debounce)
+                        || first_event.is_some_and(|ts| ts.elapsed() >= max_wait));
+
+                if should_flush {
+                    let batch: Vec<PathBuf> = pending.iter().cloned().collect();
+                    pending.clear();
+                    first_event = None;
+                    last_event = None;
+                    match out_tx.try_send(WorkspaceEvent::FilesChanged(batch)) {
+                        Ok(()) | Err(mpsc::TrySendError::Full(_)) => {}
+                        Err(mpsc::TrySendError::Disconnected(_)) => break,
+                    }
                 }
             }
         });

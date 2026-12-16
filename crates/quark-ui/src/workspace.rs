@@ -397,21 +397,22 @@ impl WorkspaceView {
         cx: &mut Context<Self>,
     ) {
         for rel in open_files {
-            let abs = self.repo_root.join(rel);
-            if abs.is_file() {
-                self.open_file_path(&abs, window, cx);
+            if let Some(safe_abs) = quark_core::resolve_safe_repo_path(&self.repo_root, &rel)
+                && safe_abs.is_file()
+            {
+                self.open_file_path(&safe_abs, window, cx);
             }
         }
-        if let Some(active_rel) = active_file {
-            let active_abs = self.repo_root.join(active_rel);
-            if let Some(idx) = self
+        if let Some(active_rel) = active_file
+            && let Some(active_abs) =
+                quark_core::resolve_safe_repo_path(&self.repo_root, &active_rel)
+            && let Some(idx) = self
                 .editor
                 .tabs
                 .iter()
                 .position(|t| t.abs_path == active_abs)
-            {
-                self.select_tab(idx, window, cx);
-            }
+        {
+            self.select_tab(idx, window, cx);
         }
     }
 
@@ -484,7 +485,9 @@ impl WorkspaceView {
                 && changed_paths.iter().any(|p| p == &tab.abs_path)
             {
                 let path = tab.abs_path.clone();
-                self.reload_active_tab_from_disk(&path, window, cx);
+                if let Some(safe_path) = self.resolve_allowed_editor_path(&path) {
+                    self.reload_active_tab_from_disk(&safe_path, window, cx);
+                }
             }
             cx.notify();
         }

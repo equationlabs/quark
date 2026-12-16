@@ -1,12 +1,44 @@
 //! Minimalist workspace file tree respecting `.gitignore` with Git status badges.
 
 use std::collections::{BTreeMap, HashSet};
-use std::path::{Path, PathBuf};
+use std::fs;
+use std::path::{Component, Path, PathBuf};
 
 use ignore::WalkBuilder;
 use quark_git::FileGitStatus;
 
 use crate::error::CoreError;
+
+/// Resolves `candidate` (relative to `repo_root` or absolute) to a canonical path
+/// guaranteed to reside within canonicalized `repo_root`.
+///
+/// Rejects `..` components on relative inputs and rejects symlinks whose targets
+/// escape `repo_root`. Returns `None` if either path cannot be canonicalized or
+/// falls outside `repo_root`.
+#[must_use]
+pub fn resolve_safe_repo_path(repo_root: &Path, candidate: &Path) -> Option<PathBuf> {
+    let canonical_root = fs::canonicalize(repo_root).ok()?;
+    let joined = if candidate.is_absolute() {
+        candidate.to_path_buf()
+    } else {
+        if candidate.as_os_str().is_empty() {
+            return None;
+        }
+        for comp in candidate.components() {
+            match comp {
+                Component::Normal(_) | Component::CurDir => {}
+                Component::ParentDir | Component::RootDir | Component::Prefix(_) => return None,
+            }
+        }
+        canonical_root.join(candidate)
+    };
+    let canonical_target = fs::canonicalize(&joined).ok()?;
+    if canonical_target.starts_with(&canonical_root) {
+        Some(canonical_target)
+    } else {
+        None
+    }
+}
 
 /// A single entry in the workspace file tree.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -62,7 +94,13 @@ impl FileTree {
                 continue;
             }
 
-            let is_dir = entry.file_type().is_some_and(|ft| ft.is_dir());
+            let Some(file_type) = entry.file_type() else {
+                continue;
+            };
+            if file_type.is_symlink() {
+                continue;
+            }
+            let is_dir = file_type.is_dir();
             let depth = rel.components().count().saturating_sub(1);
             let name = entry.file_name().to_string_lossy().into_owned();
             let git_status = if is_dir {
@@ -207,5 +245,34 @@ mod tests {
                 PathBuf::from("Makefile"),
             ]
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn skips_symlinks_and_blocks_escaping_repo_paths() {
+        use std::os::unix::fs::symlink;
+        use std::path::Path;
+
+        let repo = tempdir().expect("repo");
+        let outside = tempdir().expect("outside");
+        let secret = outside.path().join("secret.txt");
+        fs::write(&secret, "top-secret").expect("write secret");
+        let inside = repo.path().join("README.md");
+        fs::write(&inside, "hello").expect("write readme");
+        let link = repo.path().join("leak.txt");
+        symlink(&secret, &link).expect("create symlink");
+
+        let tree = FileTree::scan(repo.path(), &BTreeMap::new()).expect("scan tree");
+        assert!(tree.nodes.iter().any(|n| n.path == Path::new("README.md")));
+        assert!(!tree.nodes.iter().any(|n| n.path == Path::new("leak.txt")));
+
+        assert!(super::resolve_safe_repo_path(repo.path(), Path::new("README.md")).is_some());
+        assert!(super::resolve_safe_repo_path(repo.path(), Path::new("leak.txt")).is_none());
+        assert!(super::resolve_safe_repo_path(repo.path(), &link).is_none());
+        assert!(
+            super::resolve_safe_repo_path(repo.path(), Path::new("../outside/secret.txt"))
+                .is_none()
+        );
+        assert!(super::resolve_safe_repo_path(repo.path(), &secret).is_none());
     }
 }

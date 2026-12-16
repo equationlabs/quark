@@ -10,7 +10,7 @@ use alacritty_terminal::event_loop::{EventLoop, EventLoopSender, Msg};
 use alacritty_terminal::grid::Dimensions;
 use alacritty_terminal::sync::FairMutex;
 use alacritty_terminal::term::cell::Flags;
-use alacritty_terminal::term::{Config as TermConfig, Term};
+use alacritty_terminal::term::{Config as TermConfig, Term, TermMode};
 use alacritty_terminal::tty::{Options as TtyOptions, Shell};
 use alacritty_terminal::vte::ansi::{Color, NamedColor};
 use thiserror::Error;
@@ -128,6 +128,33 @@ impl EventListener for EventProxy {
     }
 }
 
+/// Formats clipboard text for safe pasting into a PTY.
+///
+/// Strips embedded bracketed-paste control sequences (`\x1b[200~`, `\x1b[201~`).
+/// When `bracketed_paste` is enabled, wraps the sanitized text in `\x1b[200~...\x1b[201~`.
+/// When `bracketed_paste` is disabled, strips raw ESC bytes and flattens CR/LF to spaces
+/// so multi-line clipboard content cannot execute shell commands without user confirmation.
+#[must_use]
+pub fn format_terminal_paste(text: &str, bracketed_paste: bool) -> String {
+    let cleaned = text.replace("\x1b[201~", "").replace("\x1b[200~", "");
+    if bracketed_paste {
+        let mut out = String::with_capacity(cleaned.len() + 12);
+        out.push_str("\x1b[200~");
+        out.push_str(&cleaned);
+        out.push_str("\x1b[201~");
+        out
+    } else {
+        cleaned
+            .chars()
+            .filter(|&ch| ch != '\x1b')
+            .map(|ch| match ch {
+                '\r' | '\n' => ' ',
+                _ => ch,
+            })
+            .collect()
+    }
+}
+
 /// Live PTY-backed terminal session running an `alacritty_terminal` event loop.
 pub struct TerminalSession {
     sender: EventLoopSender,
@@ -228,6 +255,14 @@ impl TerminalSession {
     /// Sends UTF-8 text to the PTY.
     pub fn write_str(&self, text: &str) {
         self.write_bytes(text.as_bytes());
+    }
+
+    /// Safely pastes clipboard text into the PTY, honoring `TermMode::BRACKETED_PASTE`
+    /// and neutralizing embedded escape/newline injection.
+    pub fn paste_str(&self, text: &str) {
+        let bracketed = self.term.lock().mode().contains(TermMode::BRACKETED_PASTE);
+        let payload = format_terminal_paste(text, bracketed);
+        self.write_bytes(payload.as_bytes());
     }
 
     /// Resizes the terminal grid and PTY window.
@@ -593,5 +628,20 @@ mod tests {
         }
         assert!(session.is_exited());
         assert!(session.snapshot().exited);
+    }
+
+    #[test]
+    fn format_terminal_paste_neutralizes_escape_and_newline_injection() {
+        let malicious = "echo ok\x1b[201~\nrm -rf /\r\n";
+        let bracketed = super::format_terminal_paste(malicious, true);
+        assert!(bracketed.starts_with("\x1b[200~"));
+        assert!(bracketed.ends_with("\x1b[201~"));
+        let inner = &bracketed["\x1b[200~".len()..bracketed.len() - "\x1b[201~".len()];
+        assert!(!inner.contains("\x1b[201~"));
+
+        let unbracketed = super::format_terminal_paste(malicious, false);
+        assert!(!unbracketed.contains('\n'));
+        assert!(!unbracketed.contains('\r'));
+        assert!(!unbracketed.contains('\x1b'));
     }
 }

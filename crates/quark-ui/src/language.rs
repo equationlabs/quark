@@ -304,13 +304,22 @@ pub fn detect_indentation(
     }
 }
 
-/// Safely reads `path` for the editor, rejecting unsupported binary files and oversized files.
+/// Safely reads `path` for the editor, rejecting non-regular files, binary files, and oversized files.
 #[must_use]
 pub fn read_file_for_editor(path: &Path) -> FileContent {
-    let meta = match fs::metadata(path) {
+    use std::io::Read as _;
+
+    let file = match fs::File::open(path) {
+        Ok(f) => f,
+        Err(err) => return FileContent::ReadError(err.to_string()),
+    };
+    let meta = match file.metadata() {
         Ok(m) => m,
         Err(err) => return FileContent::ReadError(err.to_string()),
     };
+    if !meta.is_file() {
+        return FileContent::ReadError("not a regular file".to_owned());
+    }
 
     if detect_preview_kind(path) == Some(PreviewKind::RasterImage) {
         if meta.len() > MAX_IMAGE_FILE_BYTES {
@@ -329,10 +338,15 @@ pub fn read_file_for_editor(path: &Path) -> FileContent {
         };
     }
 
-    let bytes = match fs::read(path) {
-        Ok(b) => b,
-        Err(err) => return FileContent::ReadError(err.to_string()),
-    };
+    let mut bytes = Vec::with_capacity((meta.len() as usize).min(MAX_EDITOR_FILE_BYTES as usize));
+    if let Err(err) = file.take(MAX_EDITOR_FILE_BYTES + 1).read_to_end(&mut bytes) {
+        return FileContent::ReadError(err.to_string());
+    }
+    if bytes.len() as u64 > MAX_EDITOR_FILE_BYTES {
+        return FileContent::TooLarge {
+            size_bytes: bytes.len() as u64,
+        };
+    }
 
     let sample_len = bytes.len().min(8192);
     if bytes[..sample_len].contains(&0) {

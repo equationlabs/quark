@@ -168,8 +168,10 @@ impl WorkspaceView {
             && !tab.dirty
         {
             let path = tab.abs_path.clone();
-            if path.is_file() {
-                self.reload_active_tab_from_disk(&path, window, cx);
+            if let Some(safe_path) = self.resolve_allowed_editor_path(&path)
+                && safe_path.is_file()
+            {
+                self.reload_active_tab_from_disk(&safe_path, window, cx);
             }
         }
         self.pull_requests.loaded_once = false;
@@ -178,7 +180,21 @@ impl WorkspaceView {
     }
 
     fn switch_worktree(&mut self, target_path: &Path, window: &mut Window, cx: &mut Context<Self>) {
-        let canonical = fs::canonicalize(target_path).unwrap_or_else(|_| target_path.to_path_buf());
+        let Ok(canonical) = fs::canonicalize(target_path) else {
+            self.overlays.switcher_error =
+                Some("Selected worktree path does not exist.".to_owned());
+            cx.notify();
+            return;
+        };
+        let is_valid_worktree = list_worktrees(&self.repo_root)
+            .ok()
+            .is_some_and(|wts| wts.iter().any(|wt| wt.path == canonical));
+        if !canonical.is_dir() || !is_valid_worktree {
+            self.overlays.switcher_error =
+                Some("Selected path is not a valid linked worktree of this repository.".to_owned());
+            cx.notify();
+            return;
+        }
         if canonical == self.repo_root {
             self.overlays.active = None;
             self.overlays.switcher_error = None;
