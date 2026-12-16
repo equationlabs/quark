@@ -13,8 +13,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
-RUN rustup component add rustfmt clippy && \
-    cargo install --locked cargo-deny
+RUN rustup component add rustfmt clippy llvm-tools-preview && \
+    cargo install --locked cargo-deny cargo-llvm-cov
 
 # Stage 2: Non-root development & ephemeral test runner
 FROM base AS dev

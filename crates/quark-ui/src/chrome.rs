@@ -1,8 +1,9 @@
 //! Stateless GPUI visual primitives for Quark's Floating Islands design system (`v0.18.0`).
 
+use gpui_kit::base::ObservedElement;
 use gpui_kit::{
-    Div, ElementId, FontWeight, InteractiveElement, IntoElement, ParentElement, Stateful, Styled,
-    div, px,
+    Div, ElementId, FontWeight, InteractiveElement, IntoElement, ParentElement, Stateful,
+    StatefulInteractiveElement as _, Styled, TestSupportExt as _, div, px,
 };
 
 use crate::theme::{QuarkPalette, color, rgba_color, with_alpha};
@@ -44,9 +45,14 @@ pub fn island(p: QuarkPalette, bg_hex: u32) -> Div {
 
 /// Interactive button shell with consistent radius, borders, typography, and hover feedback.
 #[must_use]
-pub fn button(id: impl Into<ElementId>, p: QuarkPalette, tone: ButtonTone) -> Stateful<Div> {
+pub fn button(
+    id: impl Into<ElementId>,
+    p: QuarkPalette,
+    tone: ButtonTone,
+) -> ObservedElement<Stateful<Div>> {
     let base = div()
         .id(id)
+        .test_support()
         .px_2p5()
         .py(px(4.))
         .rounded(px(CONTROL_RADIUS))
@@ -100,6 +106,8 @@ pub fn loading_overlay(
     let label: gpui_kit::SharedString = label.into();
     div()
         .id(id)
+        .test_support()
+        .aria_label(label.clone())
         .absolute()
         .inset_0()
         .bg(rgba_color(with_alpha(p.bg_canvas, 0xCC)))
@@ -132,9 +140,14 @@ pub fn loading_overlay(
 
 /// Compact `28×28` icon-only chrome trigger with active tinting and hover feedback.
 #[must_use]
-pub fn icon_button(id: impl Into<ElementId>, p: QuarkPalette, active: bool) -> Stateful<Div> {
+pub fn icon_button(
+    id: impl Into<ElementId>,
+    p: QuarkPalette,
+    active: bool,
+) -> ObservedElement<Stateful<Div>> {
     let base = div()
         .id(id)
+        .test_support()
         .w(px(28.))
         .h(px(28.))
         .rounded(px(CONTROL_RADIUS))
@@ -173,9 +186,14 @@ pub fn segmented_track(p: QuarkPalette) -> Div {
 
 /// Individual capsule segment inside a [`segmented_track`].
 #[must_use]
-pub fn segment_item(id: impl Into<ElementId>, p: QuarkPalette, active: bool) -> Stateful<Div> {
+pub fn segment_item(
+    id: impl Into<ElementId>,
+    p: QuarkPalette,
+    active: bool,
+) -> ObservedElement<Stateful<Div>> {
     let base = div()
         .id(id)
+        .test_support()
         .px_2p5()
         .py(px(3.))
         .rounded(px(CONTROL_RADIUS))
@@ -225,9 +243,10 @@ pub fn accent_card(
     p: QuarkPalette,
     accent_hex: u32,
     body: impl IntoElement,
-) -> Stateful<Div> {
+) -> ObservedElement<Stateful<Div>> {
     div()
         .id(id)
+        .test_support()
         .rounded(px(ISLAND_RADIUS))
         .bg(color(p.bg_elevated))
         .border_1()
@@ -241,9 +260,14 @@ pub fn accent_card(
 
 /// Elevated floating command/modal overlay card.
 #[must_use]
-pub fn overlay_card(id: impl Into<ElementId>, p: QuarkPalette, width: f32) -> Stateful<Div> {
+pub fn overlay_card(
+    id: impl Into<ElementId>,
+    p: QuarkPalette,
+    width: f32,
+) -> ObservedElement<Stateful<Div>> {
     div()
         .id(id)
+        .test_support()
         .w(px(width))
         .rounded(px(OVERLAY_RADIUS))
         .bg(color(p.bg_elevated))

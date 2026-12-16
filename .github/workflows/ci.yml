@@ -33,7 +33,9 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
         with:
-          components: rustfmt, clippy
+          components: rustfmt, clippy, llvm-tools-preview
+
+      - uses: taiki-e/install-action@cargo-llvm-cov
 
       - uses: Swatinem/rust-cache@v2
         with:
@@ -45,8 +47,8 @@ jobs:
       - name: Run Clippy
         run: cargo clippy -p quark-core -p quark-git -p quark-github -p quark-terminal --all-targets -- -D warnings
 
-      - name: Run unit & integration tests
-        run: cargo test -p quark-core -p quark-git -p quark-github -p quark-terminal
+      - name: Run unit & integration tests with coverage summary
+        run: cargo llvm-cov -p quark-core -p quark-git -p quark-github -p quark-terminal --summary-only
 
   macos:
     name: macOS UI & CLI (clippy, test)
@@ -67,5 +69,5 @@ jobs:
       - name: Run Clippy on UI & CLI
         run: cargo clippy -p quark-ui -p quark --all-targets -- -D warnings
 
-      - name: Run UI & CLI tests
+      - name: Run UI unit & black-box E2E regression tests
         run: cargo test -p quark-ui -p quark

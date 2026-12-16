@@ -3,8 +3,8 @@
 use gpui_kit::component::input::Textarea;
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
-    Context, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled,
-    div, px,
+    Context, InteractiveElement, IntoElement, ParentElement, SharedString,
+    StatefulInteractiveElement, Styled, TestSupportExt as _, div, px,
 };
 use quark_github::{
     PrCheckStatus, PrChecksRollupState, PrReviewEvent, PullRequestDetail, summarize_pr_checks,
@@ -61,6 +61,7 @@ impl WorkspaceView {
                     .child(
                         div()
                             .id("pr-checks-toggle")
+                            .test_support()
                             .flex_1()
                             .px_2()
                             .py(px(3.))
@@ -216,6 +217,8 @@ impl WorkspaceView {
                         let is_active = self.pull_requests.review_event == event;
                         div()
                             .id(("pr-review-event", idx))
+                            .test_support()
+                            .aria_label(SharedString::from(label))
                             .flex_1()
                             .py(px(3.))
                             .rounded_sm()
@@ -245,6 +248,8 @@ impl WorkspaceView {
             )
             .child(
                 div()
+                    .id("pr-review-input")
+                    .test_support()
                     .h(px(72.))
                     .rounded_sm()
                     .border_1()
@@ -260,6 +265,7 @@ impl WorkspaceView {
                     .child(
                         div()
                             .id("pr-review-cancel")
+                            .test_support()
                             .px_2()
                             .py(px(3.))
                             .rounded_sm()
@@ -276,6 +282,7 @@ impl WorkspaceView {
                     .child(
                         div()
                             .id("pr-review-submit")
+                            .test_support()
                             .px_2()
                             .py(px(3.))
                             .rounded_sm()

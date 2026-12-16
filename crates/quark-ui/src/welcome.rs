@@ -8,11 +8,11 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
     AppContext, Context, Entity, InteractiveElement, IntoElement, MouseButton, ParentElement,
-    Render, SharedString, StatefulInteractiveElement, Styled, Window, div, px,
+    Render, SharedString, StatefulInteractiveElement, Styled, TestSupportExt as _, Window, div, px,
 };
 use quark_core::{
     RecentWorkspaceEntry, RecentWorkspaceTarget, RecentWorkspacesStore, Settings, ThemeMode,
-    default_data_dir, format_display_path,
+    format_display_path,
 };
 use quark_github::parse_github_target;
 
@@ -36,13 +36,12 @@ pub struct WelcomeView {
 impl WelcomeView {
     /// Initializes the Welcome Window, optionally focusing the GitHub PR URL input.
     pub fn new(focus_pr_input: bool, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let settings_path = Settings::default_path()
-            .unwrap_or_else(|| PathBuf::from("Library/Application Support/Quark/settings.json"));
+        let settings_path = crate::resolve_settings_path(cx);
         let settings = Settings::load_from_path(&settings_path).unwrap_or_default();
         let palette = QuarkPalette::from_settings(&settings);
         sync_gpui_theme(&settings, Some(window), cx);
 
-        let data_dir = default_data_dir();
+        let data_dir = crate::resolve_data_dir(cx);
         let recent = data_dir
             .as_deref()
             .map(RecentWorkspacesStore::load_or_default)
@@ -216,6 +215,8 @@ impl WelcomeView {
 
         div()
             .id(("welcome-recent-row", idx))
+            .test_support()
+            .aria_label(SharedString::from(entry.label.clone()))
             .w_full()
             .px_3()
             .py_2()
@@ -271,6 +272,7 @@ impl WelcomeView {
             .child(
                 div()
                     .id(("welcome-recent-remove", idx))
+                    .test_support()
                     .w(px(24.))
                     .h(px(24.))
                     .rounded(px(4.))
@@ -402,7 +404,13 @@ impl Render for WelcomeView {
                             .flex()
                             .items_center()
                             .gap_2()
-                            .child(div().flex_1().child(Input::new(&self.pr_url_input)))
+                            .child(
+                                div().flex_1().child(
+                                    Input::new(&self.pr_url_input)
+                                        .id("welcome-pr-url-input")
+                                        .aria_label("GitHub Pull Request URL"),
+                                ),
+                            )
                             .child(
                                 chrome::button("welcome-open-pr-url", p, ButtonTone::Secondary)
                                     .px_3()
@@ -419,6 +427,9 @@ impl Render for WelcomeView {
                     .when_some(self.error_message.as_ref(), |this, err| {
                         this.child(
                             div()
+                                .id("welcome-error")
+                                .test_support()
+                                .aria_label(SharedString::from(err.clone()))
                                 .px_2p5()
                                 .py_1p5()
                                 .rounded(px(CONTROL_RADIUS))

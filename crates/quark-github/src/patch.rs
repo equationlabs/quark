@@ -237,4 +237,40 @@ Binary files a/logo.png and b/logo.png differ
 
         assert!(files[4].is_binary);
     }
+
+    #[test]
+    fn handles_git_binary_patch_no_newline_multi_hunk_and_truncation() {
+        let mut big_patch = String::from(
+            "diff --git a/bin.dat b/bin.dat\n\
+             GIT binary patch\n\
+             literal 4\n\
+             LcmZQzU|<0R00031\n\
+             diff --git a/multi.rs b/multi.rs\n\
+             --- a/multi.rs\n\
+             +++ b/multi.rs\n\
+             @@ -1,2 +1,2 @@\n\
+             -old_a\n\
+             +new_a\n\
+             \\ No newline at end of file\n\
+             @@ -10,1 +10,2 @@\n\
+              ctx\n\
+             +added_b\n\
+             diff --git a/huge.txt b/huge.txt\n\
+             --- a/huge.txt\n\
+             +++ b/huge.txt\n\
+             @@ -0,0 +1,2005 @@\n",
+        );
+        for idx in 0..2_005 {
+            big_patch.push_str(&format!("+line {idx}\n"));
+        }
+
+        let files = parse_unified_diff(&big_patch);
+        assert_eq!(files.len(), 3);
+        assert!(files[0].is_binary);
+        assert_eq!(files[1].hunks.len(), 2);
+        assert_eq!(files[1].additions, 2);
+        assert_eq!(files[1].deletions, 1);
+        assert!(files[2].truncated);
+        assert_eq!(files[2].additions, quark_git::MAX_DIFF_LINES_PER_FILE);
+    }
 }

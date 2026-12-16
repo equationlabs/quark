@@ -3,8 +3,8 @@
 use gpui_kit::component::input::Textarea;
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
-    Context, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled,
-    div, px,
+    Context, InteractiveElement, IntoElement, ParentElement, SharedString,
+    StatefulInteractiveElement, Styled, TestSupportExt as _, div, px,
 };
 use quark_git::{DiffTarget, FileDiff};
 
@@ -163,6 +163,7 @@ impl WorkspaceView {
                             .child(
                                 div()
                                     .id("changes-unstage-all")
+                                    .test_support()
                                     .px_2()
                                     .py(px(1.))
                                     .rounded_sm()
@@ -197,6 +198,7 @@ impl WorkspaceView {
                             .child(
                                 div()
                                     .id("changes-stage-all")
+                                    .test_support()
                                     .px_2()
                                     .py(px(1.))
                                     .rounded_sm()
@@ -258,6 +260,7 @@ impl WorkspaceView {
                         el.child(
                             div()
                                 .id("clear-all-comments")
+                                .test_support()
                                 .px_2()
                                 .py(px(2.))
                                 .rounded_sm()
@@ -293,6 +296,8 @@ impl WorkspaceView {
                             };
                             div()
                                 .id(("pending-comment", idx))
+                                .test_support()
+                                .aria_label(SharedString::from(c.body.clone()))
                                 .p_2()
                                 .mb_1()
                                 .rounded_sm()
@@ -336,6 +341,8 @@ impl WorkspaceView {
                 .gap_1()
                 .child(
                     div()
+                        .id("changes-commit-input")
+                        .test_support()
                         .h(px(58.))
                         .rounded_sm()
                         .border_1()
@@ -345,6 +352,8 @@ impl WorkspaceView {
                 .child(
                     div()
                         .id("changes-quick-commit")
+                        .test_support()
+                        .aria_label(SharedString::from(commit_label.clone()))
                         .w_full()
                         .py(px(5.))
                         .rounded_sm()
@@ -409,6 +418,8 @@ impl WorkspaceView {
 
         div()
             .id((row_id_prefix, idx))
+            .test_support()
+            .aria_label(SharedString::from(diff.path.display().to_string()))
             .h(px(26.))
             .flex_shrink_0()
             .px_3()
@@ -480,6 +491,7 @@ impl WorkspaceView {
                         el.child(
                             div()
                                 .id(("discard-change", idx))
+                                .test_support()
                                 .px_1()
                                 .rounded_sm()
                                 .cursor_pointer()
@@ -495,6 +507,7 @@ impl WorkspaceView {
                         .child(
                             div()
                                 .id((toggle_id_prefix, idx))
+                                .test_support()
                                 .px_1()
                                 .rounded_sm()
                                 .cursor_pointer()

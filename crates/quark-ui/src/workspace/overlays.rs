@@ -7,8 +7,8 @@ use gpui_kit::component::Icon;
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
-    Context, Entity, InteractiveElement, IntoElement, KeyDownEvent, ParentElement,
-    StatefulInteractiveElement, Styled, Window, div, px,
+    Context, Entity, InteractiveElement, IntoElement, KeyDownEvent, ParentElement, SharedString,
+    StatefulInteractiveElement, Styled, TestSupportExt as _, Window, div, px,
 };
 use quark_core::{FuzzyMatch, SearchOptions, SearchResults, fuzzy_find_files, search_project};
 use quark_git::{BranchEntry, WorktreeEntry};
@@ -163,6 +163,8 @@ impl WorkspaceView {
                 list = list.child(
                     div()
                         .id(("fuzzy-hit", idx))
+                        .test_support()
+                        .aria_label(SharedString::from(rel_str.clone()))
                         .w_full()
                         .px_3()
                         .py(px(6.))
@@ -232,7 +234,7 @@ impl WorkspaceView {
                     .p_2p5()
                     .border_b_1()
                     .border_color(color(p.border_subtle))
-                    .child(Input::new(&self.overlays.fuzzy_input)),
+                    .child(Input::new(&self.overlays.fuzzy_input).id("fuzzy-input")),
             )
             .child(list)
             .child(
@@ -293,6 +295,8 @@ impl WorkspaceView {
                 list = list.child(
                     div()
                         .id(("search-hit", idx))
+                        .test_support()
+                        .aria_label(SharedString::from(location.clone()))
                         .w_full()
                         .px_3()
                         .py(px(6.))
@@ -360,9 +364,9 @@ impl WorkspaceView {
                     .items_center()
                     .gap_2()
                     .child(
-                        div()
-                            .flex_1()
-                            .child(Input::new(&self.overlays.search_input)),
+                        div().flex_1().child(
+                            Input::new(&self.overlays.search_input).id("project-search-input"),
+                        ),
                     )
                     .child(
                         chrome::button(

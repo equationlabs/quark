@@ -19,6 +19,8 @@ anyhow.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
+git2.workspace = true
+gpui-kit = { workspace = true, features = ["test-support"] }
 
 [lints]
 workspace = true

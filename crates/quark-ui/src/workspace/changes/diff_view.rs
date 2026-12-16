@@ -7,7 +7,7 @@ use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
     Context, InteractiveElement, IntoElement, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, div, px,
+    StatefulInteractiveElement, Styled, TestSupportExt as _, div, px,
 };
 use quark_core::ReviewComment;
 use quark_git::{DiffHunk, DiffLine, DiffLineKind, FileDiff};
@@ -447,6 +447,7 @@ impl WorkspaceView {
             .child(
                 div()
                     .id(("add-comment", elem_id))
+                    .test_support()
                     .w(px(24.))
                     .flex()
                     .items_center()
@@ -733,6 +734,8 @@ impl WorkspaceView {
                     )
                     .child(
                         div()
+                            .id("inline-comment-input")
+                            .test_support()
                             .h(px(72.))
                             .w_full()
                             .child(Textarea::new(&self.changes.comment_input).h_full()),
@@ -747,6 +750,7 @@ impl WorkspaceView {
                             .child(
                                 div()
                                     .id("save-inline-comment")
+                                    .test_support()
                                     .px_3()
                                     .py(px(4.))
                                     .rounded_sm()
@@ -763,6 +767,7 @@ impl WorkspaceView {
                             .child(
                                 div()
                                     .id("cancel-inline-comment")
+                                    .test_support()
                                     .px_3()
                                     .py(px(4.))
                                     .rounded_sm()
