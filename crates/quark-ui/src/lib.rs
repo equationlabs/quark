@@ -1,6 +1,7 @@
 //! Native GPUI desktop shell and Tree-sitter editor for Quark.
 
 pub mod assets;
+pub mod chrome;
 pub mod diff_view;
 pub mod http_client;
 pub mod language;

@@ -16,7 +16,8 @@ use quark_core::{
 };
 use quark_github::parse_github_target;
 
-use crate::theme::{QuarkPalette, color, hsla_color, sync_gpui_theme};
+use crate::chrome::{self, ButtonTone, CONTROL_RADIUS};
+use crate::theme::{QuarkPalette, color, hsla_color, rgba_color, sync_gpui_theme, with_alpha};
 use crate::{
     CloseActiveTab, CloseWindow, LaunchConfig, open_repository_picker, open_workspace_window,
     refresh_app_menus,
@@ -187,6 +188,17 @@ impl WelcomeView {
             }
         };
 
+        let is_github = matches!(entry.target, RecentWorkspaceTarget::RemoteGithub { .. });
+        let (badge_fg, badge_bg, badge_border) = if is_github {
+            (p.accent_brand, p.accent_tint, p.accent_border)
+        } else {
+            (
+                p.text_secondary,
+                with_alpha(p.bg_elevated, 0xFF),
+                with_alpha(p.border_subtle, 0xFF),
+            )
+        };
+
         let target_for_open = entry.target.clone();
         let target_for_remove = entry.target.clone();
 
@@ -195,11 +207,11 @@ impl WelcomeView {
             .w_full()
             .px_3()
             .py_2()
-            .rounded(px(6.))
+            .rounded(px(CONTROL_RADIUS))
             .border_1()
             .border_color(color(p.border_subtle))
-            .bg(color(p.bg_surface))
-            .hover(|s| s.border_color(color(p.accent_brand)))
+            .bg(color(p.bg_canvas))
+            .hover(move |s| s.bg(color(p.bg_hover)).border_color(color(p.border_strong)))
             .flex()
             .items_center()
             .justify_between()
@@ -232,14 +244,7 @@ impl WelcomeView {
                                     .child(entry.label.clone()),
                             )
                             .child(
-                                div()
-                                    .px_1p5()
-                                    .py(px(1.))
-                                    .rounded(px(4.))
-                                    .border_1()
-                                    .border_color(color(p.border_subtle))
-                                    .text_xs()
-                                    .text_color(color(p.text_muted))
+                                chrome::pill_badge(badge_fg, badge_bg, badge_border)
                                     .child(kind_label),
                             ),
                     )
@@ -254,12 +259,15 @@ impl WelcomeView {
             .child(
                 div()
                     .id(("welcome-recent-remove", idx))
-                    .px_1p5()
-                    .py_1()
+                    .w(px(24.))
+                    .h(px(24.))
                     .rounded(px(4.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
                     .text_xs()
                     .text_color(color(p.text_muted))
-                    .hover(|s| s.bg(color(p.bg_elevated)).text_color(color(p.text_primary)))
+                    .hover(move |s| s.bg(color(p.bg_active)).text_color(color(p.text_primary)))
                     .cursor_pointer()
                     .on_mouse_down(
                         MouseButton::Left,
@@ -288,12 +296,12 @@ impl Render for WelcomeView {
 
         div()
             .size_full()
-            .bg(color(p.bg_canvas))
+            .bg(color(p.bg_shell))
             .text_color(color(p.text_primary))
             .flex()
             .flex_col()
-            .p_6()
-            .gap_5()
+            .p_5()
+            .gap_4()
             .on_action(cx.listener(|_, _: &CloseActiveTab, window, _| {
                 window.remove_window();
             }))
@@ -325,34 +333,28 @@ impl Render for WelcomeView {
                                     .child(
                                         div()
                                             .text_xs()
-                                            .text_color(color(p.text_muted))
-                                            .child("The native code review surface for AI coding CLIs."),
+                                            .text_color(color(p.text_secondary))
+                                            .child(
+                                                "The native code review surface for AI coding CLIs.",
+                                            ),
                                     ),
                             ),
                     )
                     .child(
-                        div()
-                            .px_2()
-                            .py_0p5()
-                            .rounded(px(4.))
-                            .bg(color(p.bg_surface))
-                            .border_1()
-                            .border_color(color(p.border_subtle))
-                            .text_xs()
-                            .text_color(color(p.text_muted))
-                            .child(version_badge),
+                        chrome::pill_badge(
+                            p.text_secondary,
+                            with_alpha(p.bg_surface, 0xFF),
+                            with_alpha(p.border_subtle, 0xFF),
+                        )
+                        .child(version_badge),
                     ),
             )
             .child(
-                div()
+                chrome::island(p, p.bg_surface)
                     .flex()
                     .flex_col()
                     .gap_3()
                     .p_4()
-                    .rounded(px(8.))
-                    .bg(color(p.bg_surface))
-                    .border_1()
-                    .border_color(color(p.border_subtle))
                     .child(
                         div()
                             .flex()
@@ -360,19 +362,10 @@ impl Render for WelcomeView {
                             .justify_between()
                             .gap_3()
                             .child(
-                                div()
-                                    .id("welcome-open-local-repo")
-                                    .px_3()
+                                chrome::button("welcome-open-local-repo", p, ButtonTone::Primary)
+                                    .px_3p5()
                                     .py_2()
-                                    .rounded(px(6.))
-                                    .bg(color(p.accent_brand))
-                                    .text_color(color(p.bg_canvas))
                                     .text_sm()
-                                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                                    .flex()
-                                    .items_center()
-                                    .gap_2()
-                                    .cursor_pointer()
                                     .on_mouse_down(
                                         MouseButton::Left,
                                         cx.listener(|_view, _ev, window, cx| {
@@ -383,18 +376,15 @@ impl Render for WelcomeView {
                                     .child("Open Local Repository..."),
                             )
                             .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(color(p.text_muted))
-                                    .child("Cmd+O"),
+                                chrome::pill_badge(
+                                    p.text_secondary,
+                                    with_alpha(p.bg_elevated, 0xFF),
+                                    with_alpha(p.border_subtle, 0xFF),
+                                )
+                                .child("Cmd+O"),
                             ),
                     )
-                    .child(
-                        div()
-                            .h(px(1.))
-                            .w_full()
-                            .bg(color(p.border_subtle)),
-                    )
+                    .child(div().h(px(1.)).w_full().bg(color(p.border_subtle)))
                     .child(
                         div()
                             .flex()
@@ -402,18 +392,9 @@ impl Render for WelcomeView {
                             .gap_2()
                             .child(div().flex_1().child(Input::new(&self.pr_url_input)))
                             .child(
-                                div()
-                                    .id("welcome-open-pr-url")
+                                chrome::button("welcome-open-pr-url", p, ButtonTone::Secondary)
                                     .px_3()
                                     .py_1p5()
-                                    .rounded(px(6.))
-                                    .border_1()
-                                    .border_color(color(p.border_subtle))
-                                    .bg(color(p.bg_elevated))
-                                    .hover(|s| s.border_color(color(p.accent_brand)))
-                                    .text_xs()
-                                    .font_weight(gpui_kit::FontWeight::MEDIUM)
-                                    .cursor_pointer()
                                     .on_mouse_down(
                                         MouseButton::Left,
                                         cx.listener(|view, _ev, window, cx| {
@@ -428,19 +409,21 @@ impl Render for WelcomeView {
                             div()
                                 .px_2p5()
                                 .py_1p5()
-                                .rounded(px(4.))
+                                .rounded(px(CONTROL_RADIUS))
+                                .bg(rgba_color(with_alpha(p.status_danger, 0x1A)))
                                 .border_1()
-                                .border_color(hsla_color(p.diff_del_fg))
+                                .border_color(hsla_color(p.status_danger))
                                 .text_xs()
-                                .text_color(hsla_color(p.diff_del_fg))
+                                .text_color(hsla_color(p.status_danger))
                                 .child(err.clone()),
                         )
                     }),
             )
             .child(
-                div()
+                chrome::island(p, p.bg_surface)
                     .flex_1()
                     .min_h_0()
+                    .p_3()
                     .flex()
                     .flex_col()
                     .gap_2()
@@ -453,17 +436,13 @@ impl Render for WelcomeView {
                                 div()
                                     .text_xs()
                                     .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                                    .text_color(color(p.text_muted))
+                                    .text_color(color(p.text_secondary))
                                     .child("RECENT"),
                             )
                             .when(!self.recent.entries.is_empty(), |this| {
                                 this.child(
-                                    div()
-                                        .id("welcome-clear-recent")
-                                        .text_xs()
-                                        .text_color(color(p.text_muted))
-                                        .hover(|s| s.text_color(color(p.text_primary)))
-                                        .cursor_pointer()
+                                    chrome::button("welcome-clear-recent", p, ButtonTone::Ghost)
+                                        .py(px(1.))
                                         .on_mouse_down(
                                             MouseButton::Left,
                                             cx.listener(|view, _ev, _window, cx| {
@@ -487,7 +466,8 @@ impl Render for WelcomeView {
                                 this.child(
                                     div()
                                         .p_4()
-                                        .rounded(px(6.))
+                                        .rounded(px(CONTROL_RADIUS))
+                                        .bg(color(p.bg_canvas))
                                         .border_1()
                                         .border_color(color(p.border_subtle))
                                         .text_xs()

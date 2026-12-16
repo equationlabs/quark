@@ -5,6 +5,25 @@ All notable changes to **Quark IDE** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.18.0] - 2026-12-16
+
+### Added
+- `crates/quark-ui`: Added stateless UI primitive helpers (`chrome.rs`: `island`, `button(ButtonTone)`, `icon_button`, `segmented_track`, `segment_item`, `pill_badge`, `accent_card`, `overlay_card`) for consistent borders, radii, elevation, and hover/active states across Workspace and Welcome views.
+- `crates/quark-ui`: Added WCAG 2.1 `contrasting_foreground()`, `with_alpha()`, and `hsla_rgba()` helpers in `theme.rs` so custom `"accent"` hex overrides in `settings.json` automatically preserve readable foreground contrast, tints, and borders.
+- `crates/quark-ui`: Added a unified empty-canvas splash (`render_empty_canvas`) shared across **Files**, **Changes**, and **Pull Requests** when no file or PR is selected.
+
+### Changed
+- `crates/quark-ui`: Evolved `QuarkPalette` to **Warm Carbon** (Dark) and **Warm Paper** (Light) with **Electric Cyan** brand accent, refreshed syntax highlighting to **Quark Warm Editorial**, and upgraded `sync_gpui_theme()` to use `gpui-kit`'s drift-free `Theme::update(...)` path across inputs, textareas, scrollbars, carets, selections, and radii.
+- `crates/quark-ui`: Adopted a **Floating Islands** desktop silhouette (`bg_shell` frame + `8px` rounded inset panels with `6px` gutters) across Editor/Diff, Sidebar, Terminal, and Welcome Window.
+- `crates/quark-ui`: Replaced the vertical `44px` Activity Rail with a 3-zone top titlebar featuring a centered **Segmented Mode Switcher** (`Files | Changes | PRs` with live count badges), hero `Copy for Agent` CTA, and compact utility icon triggers (`Search`, `Terminal`, `Settings`, `Sidebar`), reclaiming horizontal space for side-by-side diffs.
+- `crates/quark-ui`: Upgraded editor tabs to capsule/pill tabs with a Quark orbital dot indicator, migrated diff/PR inline cards to `accent_card` with styled `BOT` badges, elevated modal overlays with keyboard-hint footers, and aligned terminal ANSI/cursor colors and `WelcomeView` with the new palette.
+- `docs/rust-coding-guidelines.md`: Updated layout defaults to reflect the right-default collapsible Sidebar Island paired with the top Segmented Mode Switcher.
+
+### Fixed
+- `crates/quark-ui`: Fixed GPUI border-color overwrite on local review and PR thread cards so the perimeter keeps `border_subtle` while only the dedicated `3px` left strip carries the semantic accent color.
+- `crates/quark-ui`: Replaced 31 hardcoded status/overlay hex colors in `workspace.rs` with calibrated semantic palette tokens for Dark and Light parity.
+- `crates/quark-ui`: Updated `compute_terminal_grid()` to use dynamic `sidebar_width` and Floating Island gutters instead of hardcoded Activity Rail (`44px`) and sidebar (`260px`) widths.
+
 ## [0.17.0] - 2026-12-15
 
 ### Added

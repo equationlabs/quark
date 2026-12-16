@@ -99,31 +99,38 @@ Quark follows **SemVer** strictly, releasing each milestone incrementally (`v0.1
 - [x] Wired into the native macOS menu bar (*Edit*, *Selection*, *View*) so shortcuts and menu items stay in sync
 
 ### `v0.18.0` — Milestone 17: Quark Visual Identity & UI Polish
-- [ ] Audit and evolve Quark's visual language (`docs/internal/visual_design_spec.md` + `quark-ui`) so the desktop UI has a distinct, unmistakable Quark identity (evolutionary refinement, not a full rewrite)
-- [ ] Refine chrome, surfaces, panel borders, button borders/variants, hover/active states, badges/pills, typography hierarchy, and spacing across Editor, Diff, Pull Requests, Sidebar, and Welcome Window
+- [x] Audit and evolve Quark's visual language (`docs/internal/visual_design_spec.md` + `quark-ui`) so the desktop UI has a distinct, unmistakable Quark identity (evolutionary refinement, not a full rewrite)
+- [x] Refine chrome, surfaces, panel borders, button borders/variants, hover/active states, badges/pills, typography hierarchy, and spacing across Editor, Diff, Pull Requests, Sidebar, and Welcome Window
 
-### `v0.19.0` — Milestone 18: Test Coverage Audit & Desktop UI E2E Testing
+### `v0.19.0` — Milestone 18: Clean Code Guidelines, DDD/Hexagonal Rules & Modularization
+- [ ] Update `docs/rust-coding-guidelines.md` (and crate references) with explicit **Clean Code**, **Domain-Driven Design (DDD)**, and **Hexagonal Architecture (Ports & Adapters)** rules tailored to Quark's Rust/GPUI workspace
+- [ ] Audit oversized modules/structs across the workspace (such as `crates/quark-ui/src/workspace.rs`) and establish clear modularization boundaries and refactoring guidelines to prevent monolithic files
+
+### `v0.20.0` — Milestone 19: UX Refining
+- [ ] Iterative user-experience refinement pass across Editor, Diff, Pull Requests, Sidebar, Overlays, and Welcome Window based on real-world usage feedback and micro-interaction polish
+
+### `v0.21.0` — Milestone 20: Test Coverage Audit & Desktop UI E2E Testing
 - [ ] Audit unit & integration test coverage across all crates (`cargo-llvm-cov`) and close critical coverage gaps
 - [ ] Automated Desktop UI E2E / regression test suite (GPUI headless `TestAppContext` / `#[gpui::test]` flows + macOS smoke tests) integrated into CI and locally with the Makefile when possible
 
-### `v0.20.0` — Milestone 19: Brand, Trademark & Asset Verification
+### `v0.22.0` — Milestone 21: Brand, Trademark & Asset Verification
 - [ ] Verify the **Quark** name, brand marks, and app/logo SVGs (`assets/quark_logo*.svg`, `assets/quark_app_icon.svg`) against existing trademarks and developer/code-review tools to avoid conflicts
 - [ ] Audit embedded images, icons, and third-party visual assets for license compliance and attribution
 
-### `v0.21.0` — Milestone 20: Security Audit & Hardening
+### `v0.23.0` — Milestone 22: Security Audit & Hardening
 > **Note:** Execute this audit by explicitly triggering the installed `/security-audit` skill (`security-audit`).
 - [ ] Run a comprehensive security audit across all crates (`quark-core`, `quark-git`, `quark-github`, `quark-terminal`, `quark-ui`, `quark`) covering command/argument injection (`gh`, `git`, PTY), path traversal, symlink/file-watcher handling, clipboard/URL parsing, and dependency advisories
 - [ ] Remediate any critical/high findings and document security invariants and regression tests
 
-### `v0.22.0` — Milestone 21: Landing Page & Publishing Pipeline
+### `v0.24.0` — Milestone 23: Landing Page & Publishing Pipeline
 - [ ] Lightweight landing & download page (`quark.equationlabs.io`, domain TBD) showcasing Quark features and GitHub Release downloads
 - [ ] Automated build and publishing pipeline (e.g., Cloudflare Pages)
 
-### `v0.23.0` — Milestone 22: Homebrew Distribution
+### `v0.25.0` — Milestone 24: Homebrew Distribution
 - [ ] Homebrew Cask (`brew install --cask quark`) tap/formula structure, live-check, and SHA-256 verification pointing to GitHub Releases
 - [ ] Automate or document Cask bump workflow as part of the PR-driven release process
 
-### `v1.0.0` — Milestone 23: Native macOS Packaging & Distribution
+### `v1.0.0` — Milestone 25: Native macOS Packaging & Distribution
 - [ ] Native macOS `.app` bundle (`Quark.app`, `.icns` generated from `assets/quark_app_icon.svg`)
 - [ ] `.dmg` distribution via GitHub Releases
 - [ ] Optional command-line launcher (*Install Command-Line Launcher...* -> `quark [path]` opening `Quark.app`)
