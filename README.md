@@ -50,12 +50,6 @@ Quark is built as a native desktop application (`Quark.app`):
 
 ---
 
-## Roadmap
-
-See [ROADMAP.md](./ROADMAP.md) for the full `v0.1.0`–`v1.0.0` release roadmap and `v1.1.0+` plans.
-
----
-
 ## Contributing
 
 Contributions are welcome! Please read [CONTRIBUTING.md](./CONTRIBUTING.md) for the development workflow, Docker/Make setup, and dependency guidelines.
@@ -64,13 +58,12 @@ Contributions are welcome! Please read [CONTRIBUTING.md](./CONTRIBUTING.md) for 
 
 ## License
 
-**Quark** is licensed under the **Apache License, Version 2.0** — see [LICENSE](./LICENSE) for details.
+**Quark** is licensed under the **Apache License, Version 2.0** — see [LICENSE](./LICENSE) and [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md) for details.
 
 ---
 
 ## Documentation
 
-* [Roadmap](./ROADMAP.md)
 * [Contributing Guide](./CONTRIBUTING.md)
 * [Agent Guidelines (AGENTS.md)](./AGENTS.md)
 * [Changelog](./CHANGELOG.md)
