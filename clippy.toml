@@ -1,0 +1,4 @@
+# Clippy configuration for Quark workspace
+# Production code forbids unwrap/expect via [workspace.lints.clippy]; tests remain ergonomic.
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true

@@ -29,8 +29,6 @@ pub enum ButtonTone {
     Tinted,
     /// Semantic danger button (e.g. Request Changes, Delete).
     Danger,
-    /// Semantic success button (e.g. Approve).
-    Success,
 }
 
 /// Floating Island panel container (`8px` radius, hairline `1px` perimeter, `overflow_hidden`).
@@ -87,12 +85,6 @@ pub fn button(id: impl Into<ElementId>, p: QuarkPalette, tone: ButtonTone) -> St
             .border_color(rgba_color(with_alpha(p.status_danger, 0x4D)))
             .text_color(color(p.status_danger))
             .hover(move |s| s.bg(rgba_color(with_alpha(p.status_danger, 0x30)))),
-        ButtonTone::Success => base
-            .bg(rgba_color(with_alpha(p.status_success, 0x1E)))
-            .border_1()
-            .border_color(rgba_color(with_alpha(p.status_success, 0x4D)))
-            .text_color(color(p.status_success))
-            .hover(move |s| s.bg(rgba_color(with_alpha(p.status_success, 0x30)))),
     }
 }
 

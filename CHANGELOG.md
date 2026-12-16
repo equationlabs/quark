@@ -5,6 +5,27 @@ All notable changes to **Quark IDE** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.19.0] - 2026-12-16
+
+### Added
+- `Cargo.toml`, `clippy.toml`: Configured centralized `[workspace.lints]` (`unsafe_code = "forbid"`, `clippy::unwrap_used = "warn"`, `clippy::expect_used = "warn"`) inherited across all 6 crates, paired with `allow-unwrap-in-tests = true` and `allow-expect-in-tests = true`.
+- `docs/rust-coding-guidelines.md`: Documented Quark's idiomatic Rust Clean Code, Domain-Driven Design (DDD), pragmatic Hexagonal Architecture (Bounded Contexts, Functional Core / Imperative Shell, static-dispatch `trait` Ports, explicit OOP anti-patterns), soft module/function size guardrails, dead-code audit & minimal visibility rules, and GPUI decomposition conventions.
+- `docs/references/quark-ui.md`: Added missing per-crate reference for `quark-ui` documenting its modular `workspace/` architecture, sub-state boundaries, and minimal public API.
+- `crates/quark-github`: Added the `GhCommandRunner` outbound port trait, `ProcessGhRunner` concrete adapter, `GhClient::with_runner(...)` static-dispatch constructor, and offline `FakeGhRunner` unit tests covering all `GhClient` operations.
+- `crates/quark-ui`: Added pure unit tests for extracted workspace domain helpers (`PrThreadFilter::matches`, `select_target_pr_number`, `viewed_progress`, `filter_switcher_entries`, `build_switcher_items`, `step_match_index`, `format_byte_size`, and `next_active_tab_after_close`).
+
+### Changed
+- `crates/quark-ui`: Decomposed the 7,608-line `workspace.rs` monolith into a slim 655-line root coordinator (`WorkspaceView`) backed by 6 cohesive sub-state structs (`ShellState`, `EditorWorkspaceState`, `ChangesState`, `PullRequestState`, `OverlayState`, `TerminalDrawerState`) and 16 vertical domain modules (`workspace/shell.rs`, `actions.rs`, `editor.rs`, `editor_pr_overlay.rs`, `changes/{sidebar,diff_view}.rs`, `pull_requests/{sidebar,review_panel,diff_view,thread_card}.rs`, `overlays/branch_switcher.rs`, `terminal.rs`).
+- `crates/quark-github`: Split the 1,376-line `src/lib.rs` into focused hexagonal modules (`error.rs`, `model.rs`, `codec.rs`, `patch.rs`, `client.rs`) with a backward-compatible facade in `lib.rs` and deduplicated `gh` CLI error classification.
+- `crates/quark-ui`: Narrowed internal module visibility in `src/lib.rs` from `pub mod` to crate-private `mod` so `rustc` automatically enforces dead-code detection.
+- `AGENTS.md`, `ROADMAP.md`, `docs/references/quark-core.md`, `docs/references/quark-github.md`, `docs/references/quark.md`: Synchronized crate references and removed stale `v0.15.x` / `v0.16.0` migration wording.
+
+### Fixed
+- `crates/quark-ui`: Replaced silent `let _ =` disk I/O error discards in `persist_state`, `persist_comments`, `on_open_settings`, and `RecentWorkspacesStore::save` so persistence failures surface in the status bar or stderr.
+
+### Removed
+- Removed confirmed dead code across the workspace: `quark_github::CRATE_NAME`, `quark_terminal::CRATE_NAME`, `quark_ui::diff_view::{InlineThread, InlineThreadKind}`, and `quark_ui::chrome::ButtonTone::Success`.
+
 ## [0.18.0] - 2026-12-16
 
 ### Added

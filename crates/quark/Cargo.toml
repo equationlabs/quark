@@ -10,3 +10,6 @@ description = "Quark desktop application entrypoint."
 
 [dependencies]
 quark-ui.workspace = true
+
+[lints]
+workspace = true

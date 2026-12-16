@@ -1,0 +1,651 @@
+//! Hexagonal outbound port (`GhCommandRunner`) and `gh` CLI client orchestration.
+
+use std::io::ErrorKind;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use crate::codec::{
+    parse_open_prs_response, parse_pr_checks_json, parse_pr_detail_response, parse_repo_slug,
+};
+use crate::error::GithubError;
+use crate::model::{
+    PrCheck, PrReviewEvent, PullRequestDetail, PullRequestSummary, RepoSlug,
+    validate_pr_review_input,
+};
+
+/// Raw stdout/stderr/exit result returned by a [`GhCommandRunner`] invocation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GhCommandOutput {
+    pub success: bool,
+    pub exit_code: Option<i32>,
+    pub stdout: String,
+    pub stderr: String,
+}
+
+/// Outbound port abstracting execution of the local `gh` CLI binary.
+pub trait GhCommandRunner {
+    /// Executes `gh` with `args` inside `working_dir`.
+    fn run(&self, working_dir: &Path, args: &[&str]) -> Result<GhCommandOutput, GithubError>;
+}
+
+/// Default OS subprocess adapter invoking the local `gh` binary via [`std::process::Command`].
+#[derive(Debug, Default, Clone, Copy)]
+pub struct ProcessGhRunner;
+
+impl GhCommandRunner for ProcessGhRunner {
+    fn run(&self, working_dir: &Path, args: &[&str]) -> Result<GhCommandOutput, GithubError> {
+        let output = Command::new("gh")
+            .args(args)
+            .current_dir(working_dir)
+            .output()
+            .map_err(|err| {
+                if err.kind() == ErrorKind::NotFound {
+                    GithubError::GhNotFound
+                } else {
+                    GithubError::CommandFailed(err.to_string())
+                }
+            })?;
+
+        Ok(GhCommandOutput {
+            success: output.status.success(),
+            exit_code: output.status.code(),
+            stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
+            stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+        })
+    }
+}
+
+/// Client wrapping the local `gh` CLI for GitHub Pull Request operations.
+#[derive(Debug, Clone)]
+pub struct GhClient<R = ProcessGhRunner> {
+    repo_root: PathBuf,
+    remote_slug: Option<RepoSlug>,
+    runner: R,
+}
+
+impl GhClient<ProcessGhRunner> {
+    /// Creates a new [`GhClient`] rooted at a local `repo_root`.
+    #[must_use]
+    pub fn new(repo_root: PathBuf) -> Self {
+        Self::with_runner(repo_root, None, ProcessGhRunner)
+    }
+
+    /// Creates a new [`GhClient`] targeting a remote GitHub repository without a local clone.
+    #[must_use]
+    pub fn for_remote(slug: RepoSlug) -> Self {
+        Self::with_runner(std::env::temp_dir(), Some(slug), ProcessGhRunner)
+    }
+}
+
+impl<R: GhCommandRunner> GhClient<R> {
+    /// Creates a [`GhClient`] backed by a custom [`GhCommandRunner`] adapter.
+    #[must_use]
+    pub fn with_runner(repo_root: PathBuf, remote_slug: Option<RepoSlug>, runner: R) -> Self {
+        Self {
+            repo_root,
+            remote_slug,
+            runner,
+        }
+    }
+
+    fn run_gh(&self, args: &[&str]) -> Result<String, GithubError> {
+        let output = self.runner.run(&self.repo_root, args)?;
+        if !output.success {
+            return Err(classify_gh_failure(&output.stderr, output.exit_code));
+        }
+        Ok(output.stdout)
+    }
+
+    /// Runs `gh pr checks`, tolerating non-zero exit codes (1 = failing, 8 = pending) when stdout holds valid JSON.
+    fn run_gh_checks(&self, args: &[&str]) -> Result<String, GithubError> {
+        let output = self.runner.run(&self.repo_root, args)?;
+        if output.stdout.trim_start().starts_with('[') {
+            return Ok(output.stdout);
+        }
+        if !output.success {
+            if output
+                .stderr
+                .to_ascii_lowercase()
+                .contains("no checks reported")
+            {
+                return Ok("[]".to_owned());
+            }
+            return Err(classify_gh_failure(&output.stderr, output.exit_code));
+        }
+        Ok(output.stdout)
+    }
+
+    /// Detects the GitHub `owner/name` slug for the current repository.
+    pub fn detect_repo(&self) -> Result<RepoSlug, GithubError> {
+        if let Some(slug) = &self.remote_slug {
+            return Ok(slug.clone());
+        }
+        let json = self.run_gh(&["repo", "view", "--json", "nameWithOwner"])?;
+        parse_repo_slug(&json)
+    }
+
+    /// Lists open Pull Requests for the current repository.
+    pub fn list_open_prs(&self) -> Result<Vec<PullRequestSummary>, GithubError> {
+        let slug = self.detect_repo()?;
+        let json = self.run_gh(&[
+            "api",
+            "graphql",
+            "-f",
+            &format!("query={OPEN_PRS_QUERY}"),
+            "-f",
+            &format!("owner={}", slug.owner),
+            "-f",
+            &format!("name={}", slug.name),
+        ])?;
+        parse_open_prs_response(&json)
+    }
+
+    /// Fetches full details, inline review threads, and unified diff for PR `number`.
+    pub fn fetch_pr_detail(&self, number: u64) -> Result<PullRequestDetail, GithubError> {
+        let slug = self.detect_repo()?;
+        let num_str = number.to_string();
+        let json = self.run_gh(&[
+            "api",
+            "graphql",
+            "-f",
+            &format!("query={PR_DETAIL_QUERY}"),
+            "-f",
+            &format!("owner={}", slug.owner),
+            "-f",
+            &format!("name={}", slug.name),
+            "-F",
+            &format!("number={num_str}"),
+        ])?;
+        let repo_flag = format!("{}/{}", slug.owner, slug.name);
+        let diff_text = self.run_gh(&["pr", "diff", &num_str, "-R", &repo_flag])?;
+        let mut detail = parse_pr_detail_response(&json, &diff_text)?;
+        if let Ok(checks) = self.fetch_pr_checks(number) {
+            detail.checks = checks;
+        }
+        Ok(detail)
+    }
+
+    /// Fetches CI check runs for Pull Request `number` via `gh pr checks`.
+    pub fn fetch_pr_checks(&self, number: u64) -> Result<Vec<PrCheck>, GithubError> {
+        let slug = self.detect_repo()?;
+        let repo_flag = format!("{}/{}", slug.owner, slug.name);
+        let num_str = number.to_string();
+        let json = self.run_gh_checks(&[
+            "pr",
+            "checks",
+            &num_str,
+            "-R",
+            &repo_flag,
+            "--json",
+            "name,state,bucket,link,workflow",
+        ])?;
+        parse_pr_checks_json(&json)
+    }
+
+    /// Posts a reply to an existing GitHub Pull Request review thread.
+    pub fn reply_to_thread(&self, thread_id: &str, body: &str) -> Result<(), GithubError> {
+        let _ = self.run_gh(&[
+            "api",
+            "graphql",
+            "-f",
+            &format!("query={REPLY_THREAD_MUTATION}"),
+            "-f",
+            &format!("threadId={thread_id}"),
+            "-f",
+            &format!("body={body}"),
+        ])?;
+        Ok(())
+    }
+
+    /// Resolves or unresolves a GitHub Pull Request review thread.
+    pub fn set_thread_resolved(&self, thread_id: &str, resolved: bool) -> Result<(), GithubError> {
+        let mutation = if resolved {
+            RESOLVE_THREAD_MUTATION
+        } else {
+            UNRESOLVE_THREAD_MUTATION
+        };
+        let _ = self.run_gh(&[
+            "api",
+            "graphql",
+            "-f",
+            &format!("query={mutation}"),
+            "-f",
+            &format!("threadId={thread_id}"),
+        ])?;
+        Ok(())
+    }
+
+    /// Creates a new inline review thread on a Pull Request file and line.
+    pub fn create_review_thread(
+        &self,
+        pr_node_id: &str,
+        path: &str,
+        line: u32,
+        body: &str,
+    ) -> Result<(), GithubError> {
+        let _ = self.run_gh(&[
+            "api",
+            "graphql",
+            "-f",
+            &format!("query={CREATE_THREAD_MUTATION}"),
+            "-f",
+            &format!("prId={pr_node_id}"),
+            "-f",
+            &format!("path={path}"),
+            "-F",
+            &format!("line={line}"),
+            "-f",
+            &format!("body={body}"),
+        ])?;
+        Ok(())
+    }
+
+    /// Marks or unmarks a file as viewed in a Pull Request.
+    pub fn set_file_viewed(
+        &self,
+        pr_node_id: &str,
+        path: &str,
+        viewed: bool,
+    ) -> Result<(), GithubError> {
+        let mutation = if viewed {
+            MARK_FILE_VIEWED_MUTATION
+        } else {
+            UNMARK_FILE_VIEWED_MUTATION
+        };
+        let _ = self.run_gh(&[
+            "api",
+            "graphql",
+            "-f",
+            &format!("query={mutation}"),
+            "-f",
+            &format!("prId={pr_node_id}"),
+            "-f",
+            &format!("path={path}"),
+        ])?;
+        Ok(())
+    }
+
+    /// Submits a Pull Request review (`Approve`, `RequestChanges`, or `Comment`).
+    pub fn submit_pr_review(
+        &self,
+        pr_node_id: &str,
+        event: PrReviewEvent,
+        body: Option<&str>,
+    ) -> Result<(), GithubError> {
+        let trimmed_body = validate_pr_review_input(pr_node_id, event, body)?;
+        let pr_id = pr_node_id.trim();
+        let event_str = event.as_graphql_event();
+
+        if let Some(comment_body) = trimmed_body {
+            let _ = self.run_gh(&[
+                "api",
+                "graphql",
+                "-f",
+                &format!("query={SUBMIT_REVIEW_WITH_BODY_MUTATION}"),
+                "-f",
+                &format!("prId={pr_id}"),
+                "-f",
+                &format!("event={event_str}"),
+                "-f",
+                &format!("body={comment_body}"),
+            ])?;
+        } else {
+            let _ = self.run_gh(&[
+                "api",
+                "graphql",
+                "-f",
+                &format!("query={SUBMIT_REVIEW_MUTATION}"),
+                "-f",
+                &format!("prId={pr_id}"),
+                "-f",
+                &format!("event={event_str}"),
+            ])?;
+        }
+
+        Ok(())
+    }
+}
+
+fn classify_gh_failure(raw_stderr: &str, exit_code: Option<i32>) -> GithubError {
+    let stderr = raw_stderr.trim().to_owned();
+    let lower = stderr.to_ascii_lowercase();
+    if lower.contains("not logged into")
+        || lower.contains("gh auth login")
+        || lower.contains("authentication")
+    {
+        return GithubError::NotAuthenticated(stderr);
+    }
+    GithubError::CommandFailed(if stderr.is_empty() {
+        match exit_code {
+            Some(code) => format!("exit status: {code}"),
+            None => "terminated by signal".to_owned(),
+        }
+    } else {
+        stderr
+    })
+}
+
+const OPEN_PRS_QUERY: &str = r"
+query($owner: String!, $name: String!) {
+  repository(owner: $owner, name: $name) {
+    pullRequests(first: 25, states: OPEN, orderBy: {field: UPDATED_AT, direction: DESC}) {
+      nodes {
+        id
+        number
+        title
+        url
+        isDraft
+        headRefName
+        baseRefName
+        additions
+        deletions
+        changedFiles
+        reviewDecision
+        author { login }
+        reviewThreads(first: 50) {
+          nodes { isResolved }
+        }
+      }
+    }
+  }
+}";
+
+const PR_DETAIL_QUERY: &str = r"
+query($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      id
+      number
+      title
+      body
+      url
+      isDraft
+      headRefName
+      baseRefName
+      additions
+      deletions
+      changedFiles
+      reviewDecision
+      author { login }
+      files(first: 100) {
+        nodes {
+          path
+          viewerViewedState
+        }
+      }
+      reviewThreads(first: 100) {
+        nodes {
+          id
+          isResolved
+          path
+          line
+          startLine
+          comments(first: 50) {
+            nodes {
+              id
+              body
+              url
+              createdAt
+              author { __typename login }
+            }
+          }
+        }
+      }
+    }
+  }
+}";
+
+const REPLY_THREAD_MUTATION: &str = r"
+mutation($threadId: ID!, $body: String!) {
+  addPullRequestReviewThreadReply(input: {pullRequestReviewThreadId: $threadId, body: $body}) {
+    comment { id }
+  }
+}";
+
+const RESOLVE_THREAD_MUTATION: &str = r"
+mutation($threadId: ID!) {
+  resolveReviewThread(input: {threadId: $threadId}) {
+    thread { id isResolved }
+  }
+}";
+
+const UNRESOLVE_THREAD_MUTATION: &str = r"
+mutation($threadId: ID!) {
+  unresolveReviewThread(input: {threadId: $threadId}) {
+    thread { id isResolved }
+  }
+}";
+
+const CREATE_THREAD_MUTATION: &str = r"
+mutation($prId: ID!, $path: String!, $line: Int!, $body: String!) {
+  addPullRequestReviewThread(input: {pullRequestId: $prId, path: $path, line: $line, side: RIGHT, body: $body}) {
+    thread { id }
+  }
+}";
+
+const MARK_FILE_VIEWED_MUTATION: &str = r"
+mutation($prId: ID!, $path: String!) {
+  markFileAsViewed(input: {pullRequestId: $prId, path: $path}) {
+    pullRequest { id }
+  }
+}";
+
+const UNMARK_FILE_VIEWED_MUTATION: &str = r"
+mutation($prId: ID!, $path: String!) {
+  unmarkFileAsViewed(input: {pullRequestId: $prId, path: $path}) {
+    pullRequest { id }
+  }
+}";
+
+const SUBMIT_REVIEW_WITH_BODY_MUTATION: &str = r"
+mutation($prId: ID!, $event: PullRequestReviewEvent!, $body: String!) {
+  addPullRequestReview(input: {pullRequestId: $prId, event: $event, body: $body}) {
+    pullRequestReview { id state }
+  }
+}";
+
+const SUBMIT_REVIEW_MUTATION: &str = r"
+mutation($prId: ID!, $event: PullRequestReviewEvent!) {
+  addPullRequestReview(input: {pullRequestId: $prId, event: $event}) {
+    pullRequestReview { id state }
+  }
+}";
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+    use std::collections::VecDeque;
+
+    use super::*;
+    use crate::model::PrCheckStatus;
+
+    struct FakeGhRunner {
+        responses: RefCell<VecDeque<Result<GhCommandOutput, GithubError>>>,
+        recorded: RefCell<Vec<Vec<String>>>,
+    }
+
+    impl FakeGhRunner {
+        fn with_responses(responses: Vec<Result<GhCommandOutput, GithubError>>) -> Self {
+            Self {
+                responses: RefCell::new(responses.into()),
+                recorded: RefCell::new(Vec::new()),
+            }
+        }
+
+        fn calls(&self) -> Vec<Vec<String>> {
+            self.recorded.borrow().clone()
+        }
+    }
+
+    impl GhCommandRunner for FakeGhRunner {
+        fn run(&self, _working_dir: &Path, args: &[&str]) -> Result<GhCommandOutput, GithubError> {
+            self.recorded
+                .borrow_mut()
+                .push(args.iter().map(|s| (*s).to_owned()).collect());
+            self.responses
+                .borrow_mut()
+                .pop_front()
+                .unwrap_or_else(|| Err(GithubError::CommandFailed("unexpected call".to_owned())))
+        }
+    }
+
+    fn ok_out(stdout: &str) -> Result<GhCommandOutput, GithubError> {
+        Ok(GhCommandOutput {
+            success: true,
+            exit_code: Some(0),
+            stdout: stdout.to_owned(),
+            stderr: String::new(),
+        })
+    }
+
+    #[test]
+    fn detect_repo_uses_remote_slug_without_invoking_runner() {
+        let runner = FakeGhRunner::with_responses(vec![]);
+        let slug = RepoSlug {
+            owner: "equationlabs".to_owned(),
+            name: "quark".to_owned(),
+        };
+        let client = GhClient::with_runner(PathBuf::from("/tmp"), Some(slug.clone()), runner);
+
+        assert_eq!(client.detect_repo().unwrap(), slug);
+        assert!(client.runner.calls().is_empty());
+    }
+
+    #[test]
+    fn detect_repo_classifies_auth_and_missing_binary_errors() {
+        let auth_runner = FakeGhRunner::with_responses(vec![Ok(GhCommandOutput {
+            success: false,
+            exit_code: Some(4),
+            stdout: String::new(),
+            stderr: "You are not logged into any GitHub hosts. Run `gh auth login`.".to_owned(),
+        })]);
+        let client = GhClient::with_runner(PathBuf::from("/tmp"), None, auth_runner);
+        assert!(matches!(
+            client.detect_repo(),
+            Err(GithubError::NotAuthenticated(_))
+        ));
+
+        let missing_runner = FakeGhRunner::with_responses(vec![Err(GithubError::GhNotFound)]);
+        let client = GhClient::with_runner(PathBuf::from("/tmp"), None, missing_runner);
+        assert!(matches!(client.detect_repo(), Err(GithubError::GhNotFound)));
+    }
+
+    #[test]
+    fn fetch_pr_checks_accepts_failing_exit_code_with_json_and_no_checks_message() {
+        let slug = RepoSlug {
+            owner: "equationlabs".to_owned(),
+            name: "quark".to_owned(),
+        };
+        let runner = FakeGhRunner::with_responses(vec![
+            Ok(GhCommandOutput {
+                success: false,
+                exit_code: Some(1),
+                stdout: r#"[{"name":"clippy","state":"FAILURE","bucket":"fail"}]"#.to_owned(),
+                stderr: String::new(),
+            }),
+            Ok(GhCommandOutput {
+                success: false,
+                exit_code: Some(1),
+                stdout: String::new(),
+                stderr: "no checks reported on the 'feat/x' branch".to_owned(),
+            }),
+        ]);
+        let client = GhClient::with_runner(PathBuf::from("/tmp"), Some(slug), runner);
+
+        let checks = client.fetch_pr_checks(42).unwrap();
+        assert_eq!(checks.len(), 1);
+        assert_eq!(checks[0].status, PrCheckStatus::Fail);
+
+        let empty = client.fetch_pr_checks(42).unwrap();
+        assert!(empty.is_empty());
+    }
+
+    #[test]
+    fn fetch_pr_detail_orchestrates_graphql_diff_and_checks() {
+        let detail_json = r#"{
+          "data": {
+            "repository": {
+              "pullRequest": {
+                "id": "PR_1",
+                "number": 7,
+                "title": "Hexagonal refactor",
+                "body": "Clean split",
+                "url": "https://github.com/equationlabs/quark/pull/7",
+                "isDraft": false,
+                "headRefName": "refactor/hex",
+                "baseRefName": "main",
+                "additions": 1,
+                "deletions": 0,
+                "changedFiles": 1,
+                "author": { "login": "raul" },
+                "files": { "nodes": [] },
+                "reviewThreads": { "nodes": [] }
+              }
+            }
+          }
+        }"#;
+        let diff = "diff --git a/a.rs b/a.rs\n--- a/a.rs\n+++ a/a.rs\n@@ -1 +1 @@\n-old\n+new\n";
+        let checks = r#"[{"name":"ci","state":"SUCCESS","bucket":"pass"}]"#;
+
+        let runner = FakeGhRunner::with_responses(vec![
+            ok_out(r#"{"nameWithOwner":"equationlabs/quark"}"#),
+            ok_out(detail_json),
+            ok_out(diff),
+            ok_out(r#"{"nameWithOwner":"equationlabs/quark"}"#),
+            ok_out(checks),
+        ]);
+        let client = GhClient::with_runner(PathBuf::from("/repo"), None, runner);
+
+        let detail = client.fetch_pr_detail(7).unwrap();
+        assert_eq!(detail.summary.number, 7);
+        assert_eq!(detail.files.len(), 1);
+        assert_eq!(detail.checks.len(), 1);
+        assert_eq!(detail.checks[0].name, "ci");
+    }
+
+    #[test]
+    fn submit_pr_review_validates_before_invoking_runner_and_wires_mutations() {
+        let slug = RepoSlug {
+            owner: "equationlabs".to_owned(),
+            name: "quark".to_owned(),
+        };
+        let runner = FakeGhRunner::with_responses(vec![
+            ok_out("{}"),
+            ok_out("{}"),
+            ok_out("{}"),
+            ok_out("{}"),
+            ok_out("{}"),
+            ok_out("{}"),
+        ]);
+        let client = GhClient::with_runner(PathBuf::from("/tmp"), Some(slug), runner);
+
+        // Domain validation must fail before invoking `gh`.
+        assert!(matches!(
+            client.submit_pr_review("PR_1", PrReviewEvent::RequestChanges, None),
+            Err(GithubError::InvalidInput(_))
+        ));
+        assert!(client.runner.calls().is_empty());
+
+        client
+            .submit_pr_review("PR_1", PrReviewEvent::Approve, None)
+            .unwrap();
+        client
+            .submit_pr_review("PR_1", PrReviewEvent::RequestChanges, Some("Please split"))
+            .unwrap();
+        client.reply_to_thread("T_1", "Done").unwrap();
+        client.set_thread_resolved("T_1", true).unwrap();
+        client
+            .create_review_thread("PR_1", "src/lib.rs", 12, "Nice")
+            .unwrap();
+        client.set_file_viewed("PR_1", "src/lib.rs", false).unwrap();
+
+        let calls = client.runner.calls();
+        assert_eq!(calls.len(), 6);
+        assert!(calls[0].iter().any(|a| a == "event=APPROVE"));
+        assert!(calls[1].iter().any(|a| a == "body=Please split"));
+        assert!(calls[2].iter().any(|a| a == "threadId=T_1"));
+        assert!(calls[3].iter().any(|a| a.contains("resolveReviewThread")));
+        assert!(calls[4].iter().any(|a| a == "line=12"));
+        assert!(calls[5].iter().any(|a| a.contains("unmarkFileAsViewed")));
+    }
+}

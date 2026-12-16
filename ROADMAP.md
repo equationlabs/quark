@@ -103,8 +103,8 @@ Quark follows **SemVer** strictly, releasing each milestone incrementally (`v0.1
 - [x] Refine chrome, surfaces, panel borders, button borders/variants, hover/active states, badges/pills, typography hierarchy, and spacing across Editor, Diff, Pull Requests, Sidebar, and Welcome Window
 
 ### `v0.19.0` — Milestone 18: Clean Code Guidelines, DDD/Hexagonal Rules & Modularization
-- [ ] Update `docs/rust-coding-guidelines.md` (and crate references) with explicit **Clean Code**, **Domain-Driven Design (DDD)**, and **Hexagonal Architecture (Ports & Adapters)** rules tailored to Quark's Rust/GPUI workspace
-- [ ] Audit oversized modules/structs across the workspace (such as `crates/quark-ui/src/workspace.rs`) and establish clear modularization boundaries and refactoring guidelines to prevent monolithic files
+- [x] Update `docs/rust-coding-guidelines.md` (and crate references) with explicit **Clean Code**, **Domain-Driven Design (DDD)**, and **Hexagonal Architecture (Ports & Adapters)** rules tailored to Quark's Rust/GPUI workspace
+- [x] Audit oversized modules/structs across the workspace (such as `crates/quark-ui/src/workspace.rs`) and establish clear modularization boundaries and refactoring guidelines to prevent monolithic files
 
 ### `v0.20.0` — Milestone 19: UX Refining
 - [ ] Iterative user-experience refinement pass across Editor, Diff, Pull Requests, Sidebar, Overlays, and Welcome Window based on real-world usage feedback and micro-interaction polish

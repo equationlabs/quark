@@ -7,11 +7,11 @@
 
 ## Module Map & Public APIs
 - `src/settings.rs`:
-  - `Settings`, `EditorSettings`, `SidebarPosition`, `ThemeMode` — declarative JSON config (`settings.json`; migrating to `~/Library/Application Support/Quark/settings.json` on macOS and `$XDG_CONFIG_HOME/quark/settings.json` on Linux in `v0.16.0`).
+  - `Settings`, `EditorSettings`, `SidebarPosition`, `ThemeMode` — declarative JSON config (`~/Library/Application Support/Quark/settings.json` on macOS; `$XDG_CONFIG_HOME/quark/settings.json` on Linux).
   - `SettingsWatcher` & `SettingsEvent` — live hot-reload via `notify` when `settings.json` changes.
 - `src/state.rs`:
-  - `WorkspaceState` — persisted open tabs, active file, sidebar visibility, and `modified_only_filter`.
-  - `default_data_dir()`, `workspace_hash()`, `workspace_state_dir()` — stores per-workspace state under `<data_dir>/workspaces/<repo-hash>/state.json` via atomic temp-file + rename (migrating `<data_dir>` to `~/Library/Application Support/Quark/` on macOS and `$XDG_DATA_HOME/quark/` on Linux in `v0.16.0`).
+  - `WorkspaceState`, `RecentWorkspacesStore`, `RecentWorkspaceEntry`, `RecentWorkspaceTarget` — persisted open tabs, active file, sidebar visibility, `modified_only_filter`, and recent repositories (`recent_workspaces.json`).
+  - `default_data_dir()`, `workspace_hash()`, `workspace_state_dir()` — stores per-workspace state under `<data_dir>/workspaces/<repo-hash>/state.json` via atomic temp-file + rename (`~/Library/Application Support/Quark/` on macOS; `$XDG_DATA_HOME/quark/` on Linux).
 - `src/review.rs`:
   - `ReviewStore`, `ReviewComment`, `HandoffContext` — local inline review comments persisted per workspace.
   - `format_comments_for_agent()` — serializes local review comments into structured Markdown for AI CLIs.

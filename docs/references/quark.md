@@ -5,10 +5,11 @@
 
 **Platform constraint:** Depends on `quark-ui`, so it builds and tests on the macOS host (`make check-mac`, `make test-ui`).
 
-## Architecture Direction (`v0.16.0+`)
+## Architecture & Launch Behavior
 Quark is a classic native desktop app (`Quark.app`), not a subcommand CLI tool:
-- **Current (`v0.15.x`):** Still parses legacy `clap` subcommands (`quark [PATH]`, `quark diff`, `quark pr [TARGET]`) until `v0.16.0`.
-- **Target (`v0.16.0+`):** Deprecate `clap` and CLI subcommands (`diff`, `pr`). Launching `Quark.app` with no arguments opens the native Welcome Window (*Recent Repositories*, *Open Local Repository...*, *Open GitHub PR URL...*). An optional single repository path argument (`quark [path]`) is retained so terminal users can launch the app via an optional shell launcher (`v1.0.0`).
+- Launching `Quark.app` (or `quark`) with no arguments opens the native Welcome Window (*Recent Repositories*, *Open Local Repository...*, *Open GitHub PR URL...*).
+- An optional single repository path argument (`quark [path]`) launches directly into a local workspace window (`LaunchTarget::Workspace(LaunchConfig::local(path))`).
+- `resolve_launch_target` ignores `argv[0]`, empty arguments, and macOS LaunchServices `-psn_*` flags.
 
 ## Key Conventions & Pitfalls
 - Keep `crates/quark/src/main.rs` minimal: startup/launch resolution only. All UI and business logic belongs in `quark-ui` or the core crates.

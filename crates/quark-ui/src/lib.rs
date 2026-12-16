@@ -1,15 +1,15 @@
 //! Native GPUI desktop shell and Tree-sitter editor for Quark.
 
-pub mod assets;
-pub mod chrome;
-pub mod diff_view;
-pub mod http_client;
-pub mod language;
-pub mod markdown;
-pub mod terminal_view;
-pub mod theme;
-pub mod welcome;
-pub mod workspace;
+mod assets;
+mod chrome;
+mod diff_view;
+mod http_client;
+mod language;
+mod markdown;
+mod terminal_view;
+mod theme;
+mod welcome;
+mod workspace;
 
 use std::path::{Path, PathBuf};
 
@@ -141,7 +141,9 @@ pub fn run(target: LaunchTarget) {
         cx.on_action(|_: &ClearRecentWorkspaces, cx| {
             if let Some(dir) = default_data_dir() {
                 let store = RecentWorkspacesStore::default();
-                let _ = store.save(&dir);
+                if let Err(err) = store.save(&dir) {
+                    eprintln!("Failed to clear recent workspaces: {err}");
+                }
             }
             refresh_app_menus(cx);
         });
@@ -256,7 +258,9 @@ pub fn open_workspace_window(config: LaunchConfig, cx: &mut App) {
         } else {
             store.record_local(&config.repo_root);
         }
-        let _ = store.save(&dir);
+        if let Err(err) = store.save(&dir) {
+            eprintln!("Failed to save recent workspaces: {err}");
+        }
     }
     refresh_app_menus(cx);
 
@@ -303,7 +307,9 @@ pub fn record_local_recent_and_refresh_menus(repo_root: &Path, cx: &mut App) {
     if let Some(dir) = default_data_dir() {
         let mut store = RecentWorkspacesStore::load_or_default(&dir);
         store.record_local(repo_root);
-        let _ = store.save(&dir);
+        if let Err(err) = store.save(&dir) {
+            eprintln!("Failed to save recent workspaces: {err}");
+        }
     }
     refresh_app_menus(cx);
 }
