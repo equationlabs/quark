@@ -279,6 +279,10 @@ impl WorkspaceView {
     }
 
     fn wire_input_subscriptions(&self, window: &mut Window, cx: &mut Context<Self>) {
+        cx.observe_window_bounds(window, |_, window, cx| {
+            crate::save_last_display_uuid(window, cx);
+        })
+        .detach();
         cx.observe(&self.editor.editor_state, |_view, _editor, cx| {
             cx.notify();
         })

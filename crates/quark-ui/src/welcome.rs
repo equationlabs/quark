@@ -75,6 +75,11 @@ impl WelcomeView {
             pr_url_input.update(cx, |state, cx| state.focus(window, cx));
         }
 
+        cx.observe_window_bounds(window, |_, window, cx| {
+            crate::save_last_display_uuid(window, cx);
+        })
+        .detach();
+
         Self {
             settings,
             palette,

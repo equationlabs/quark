@@ -233,11 +233,13 @@ pub fn refresh_app_menus(cx: &mut App) {
     ]);
 }
 
-/// Opens the centered Welcome / Launcher window.
+/// Opens the centered Welcome / Launcher window on the last used display (if still connected).
 pub fn open_welcome_window(focus_pr_input: bool, cx: &mut App) {
+    let display_id = load_last_display_id(cx);
     let window_options = WindowOptions {
+        display_id,
         window_bounds: Some(gpui_kit::WindowBounds::Windowed(
-            gpui_kit::Bounds::centered(None, size(px(720.), px(520.)), cx),
+            gpui_kit::Bounds::centered(display_id, size(px(720.), px(520.)), cx),
         )),
         window_min_size: Some(size(px(620.), px(440.))),
         ..Default::default()
@@ -251,7 +253,7 @@ pub fn open_welcome_window(focus_pr_input: bool, cx: &mut App) {
 
 /// Records the target in `recent_workspaces.json`, refreshes menus, and opens a Workspace Window.
 pub fn open_workspace_window(config: LaunchConfig, cx: &mut App) {
-    let display_id = active_display_id(cx);
+    let display_id = active_display_id(cx).or_else(|| load_last_display_id(cx));
     open_workspace_window_on_display(config, display_id, cx);
 }
 
@@ -299,6 +301,37 @@ fn display_id_for_handle(handle: AnyWindowHandle, cx: &mut App) -> Option<gpui_k
 fn active_display_id(cx: &mut App) -> Option<gpui_kit::DisplayId> {
     cx.active_window()
         .and_then(|handle| display_id_for_handle(handle, cx))
+}
+
+const LAST_DISPLAY_FILE: &str = "last_display_uuid";
+
+pub(crate) fn save_last_display_uuid(window: &gpui_kit::Window, cx: &App) {
+    let Some(dir) = default_data_dir() else {
+        return;
+    };
+    let Some(uuid) = window
+        .display(cx)
+        .and_then(|d| d.uuid().ok())
+        .map(|u| u.to_string())
+    else {
+        return;
+    };
+    if std::fs::create_dir_all(&dir).is_ok() {
+        let _ = std::fs::write(dir.join(LAST_DISPLAY_FILE), uuid);
+    }
+}
+
+fn load_last_display_id(cx: &App) -> Option<gpui_kit::DisplayId> {
+    let dir = default_data_dir()?;
+    let saved = std::fs::read_to_string(dir.join(LAST_DISPLAY_FILE)).ok()?;
+    let saved = saved.trim();
+    if saved.is_empty() {
+        return None;
+    }
+    cx.displays()
+        .into_iter()
+        .find(|d| d.uuid().ok().is_some_and(|u| u.to_string() == saved))
+        .map(|d| d.id())
 }
 
 /// Opens the native folder picker (`NSOpenPanel` on macOS) to select a local repository.
