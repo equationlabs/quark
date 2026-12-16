@@ -99,8 +99,8 @@ Quark follows **SemVer** strictly, releasing each milestone incrementally (`v0.1
 - [x] Wired into the native macOS menu bar (*Edit*, *Selection*, *View*) so shortcuts and menu items stay in sync
 
 ### `v0.18.0` — Milestone 17: Quark Visual Identity & UI Polish
-- [ ] Audit and evolve Quark's visual language (`docs/internal/visual_design_spec.md` + `quark-ui`) so the desktop UI has a distinct, unmistakable Quark identity (evolutionary refinement, not a full rewrite)
-- [ ] Refine chrome, surfaces, panel borders, button borders/variants, hover/active states, badges/pills, typography hierarchy, and spacing across Editor, Diff, Pull Requests, Sidebar, and Welcome Window
+- [x] Audit and evolve Quark's visual language (`docs/internal/visual_design_spec.md` + `quark-ui`) so the desktop UI has a distinct, unmistakable Quark identity (evolutionary refinement, not a full rewrite)
+- [x] Refine chrome, surfaces, panel borders, button borders/variants, hover/active states, badges/pills, typography hierarchy, and spacing across Editor, Diff, Pull Requests, Sidebar, and Welcome Window
 
 ### `v0.19.0` — Milestone 18: Test Coverage Audit & Desktop UI E2E Testing
 - [ ] Audit unit & integration test coverage across all crates (`cargo-llvm-cov`) and close critical coverage gaps

@@ -43,6 +43,7 @@ use quark_github::{
 use quark_terminal::{TerminalConfig, TerminalSession};
 
 use crate::assets::{FileIcon, resolve_file_icon};
+use crate::chrome::{self, ButtonTone, CONTROL_RADIUS, SHELL_GUTTER};
 use crate::diff_view::{
     DiffMode, build_split_rows, collect_diff_match_lines, extract_hunk_context, format_diff_patch,
 };
@@ -54,7 +55,7 @@ use crate::markdown::{normalize_markdown_for_preview, resolve_markdown_image_sou
 use crate::terminal_view::{
     keystroke_to_pty_bytes, resolve_terminal_colors, snapshot_to_clipboard_text,
 };
-use crate::theme::{QuarkPalette, color, hsla_color, rgba_color, sync_gpui_theme};
+use crate::theme::{QuarkPalette, color, hsla_color, rgba_color, sync_gpui_theme, with_alpha};
 use crate::{
     CloseActiveTab, CloseWindow, DismissOverlay, LaunchConfig, OpenFuzzyFinder, OpenProjectSearch,
     OpenSettings, SaveActiveFile, SidebarView, ToggleSidebar, ToggleTerminal, ZoomIn, ZoomOut,
@@ -1226,122 +1227,310 @@ impl WorkspaceView {
             .unwrap_or("no-git");
         let modified_count = self.repo_snapshot.as_ref().map_or(0, |s| s.statuses.len());
         let comment_count = self.review_store.comments.len();
+        let unresolved_pr_count: usize = self
+            .selected_pr
+            .as_ref()
+            .map(|d| d.threads.iter().filter(|t| !t.is_resolved).count())
+            .unwrap_or_else(|| self.pr_list.iter().map(|pr| pr.unresolved_threads).sum());
+        let pr_badge_count = if unresolved_pr_count > 0 {
+            unresolved_pr_count
+        } else {
+            self.pr_list.len()
+        };
+        let logo_path = match self.settings.theme {
+            quark_core::ThemeMode::QuarkDark => "brand/quark_logo.svg",
+            quark_core::ThemeMode::QuarkLight => "brand/quark_logo_light.svg",
+        };
+        let sidebar_icon = match self.settings.sidebar_position {
+            SidebarPosition::Right => IconName::PanelRight,
+            SidebarPosition::Left => IconName::PanelLeft,
+        };
+
+        let mode_items = [
+            (
+                "mode-files",
+                IconName::Folder,
+                "Files",
+                SidebarView::Files,
+                0usize,
+                false,
+            ),
+            (
+                "mode-changes",
+                IconName::FileDiff,
+                "Changes",
+                SidebarView::Changes,
+                modified_count,
+                false,
+            ),
+            (
+                "mode-prs",
+                IconName::GitPullRequest,
+                "PRs",
+                SidebarView::PullRequests,
+                pr_badge_count,
+                unresolved_pr_count > 0,
+            ),
+        ];
+
+        let left_zone = div()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .items_center()
+            .gap_2p5()
+            .child(gpui_kit::img(logo_path).size(px(20.)).flex_shrink_0())
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .text_sm()
+                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                    .text_color(color(p.text_primary))
+                    .child(self.repo_name.clone()),
+            )
+            .child(if self.remote_repo.is_some() {
+                chrome::pill_badge(p.accent_brand, p.accent_tint, p.accent_border)
+                    .flex_shrink_0()
+                    .child("Remote PR")
+                    .into_any_element()
+            } else {
+                let switcher_open = self.active_overlay == Some(OverlayKind::BranchSwitcher);
+                div()
+                    .id("titlebar-branch-switcher")
+                    .px_2()
+                    .py(px(3.))
+                    .rounded(px(CONTROL_RADIUS))
+                    .cursor_pointer()
+                    .flex_shrink_0()
+                    .max_w(px(240.))
+                    .bg(if switcher_open {
+                        rgba_color(p.accent_tint)
+                    } else {
+                        color(p.bg_surface)
+                    })
+                    .border_1()
+                    .border_color(if switcher_open {
+                        rgba_color(p.accent_border)
+                    } else {
+                        color(p.border_subtle)
+                    })
+                    .hover(move |s| s.bg(color(p.bg_hover)).border_color(color(p.border_strong)))
+                    .flex()
+                    .items_center()
+                    .gap_1p5()
+                    .text_xs()
+                    .text_color(color(p.text_secondary))
+                    .on_click(cx.listener(|view, _, window, cx| {
+                        view.open_branch_switcher(window, cx);
+                    }))
+                    .child(
+                        Icon::new(IconName::GitBranch)
+                            .size(px(12.))
+                            .text_color(color(p.accent_brand)),
+                    )
+                    .child(div().min_w_0().truncate().child(branch.to_owned()))
+                    .child(
+                        Icon::new(IconName::ChevronDown)
+                            .size(px(12.))
+                            .text_color(color(p.text_muted)),
+                    )
+                    .into_any_element()
+            });
+
+        let center_zone =
+            chrome::segmented_track(p)
+                .flex_shrink_0()
+                .children(mode_items.into_iter().map(
+                    |(id, icon_name, label, view_kind, count, is_warning)| {
+                        let active = self.active_view == view_kind;
+                        chrome::segment_item(id, p, active)
+                            .on_click(cx.listener(move |view, _, window, cx| {
+                                if view.active_view == view_kind {
+                                    view.sidebar_visible = !view.sidebar_visible;
+                                } else {
+                                    view.active_view = view_kind;
+                                    view.sidebar_visible = true;
+                                    if view_kind == SidebarView::PullRequests
+                                        && !view.pr_loaded_once
+                                    {
+                                        view.refresh_prs(None, window, cx);
+                                    }
+                                }
+                                view.persist_state();
+                                cx.notify();
+                            }))
+                            .child(Icon::new(icon_name).size(px(13.)).text_color(if active {
+                                color(p.accent_brand)
+                            } else {
+                                color(p.text_muted)
+                            }))
+                            .child(label)
+                            .when(count > 0, |el| {
+                                let badge_fg = if is_warning {
+                                    p.status_warning
+                                } else if active {
+                                    p.accent_brand
+                                } else {
+                                    p.text_secondary
+                                };
+                                let badge_bg = if is_warning {
+                                    with_alpha(p.status_warning, 0x24)
+                                } else if active {
+                                    p.accent_tint
+                                } else {
+                                    with_alpha(p.border_strong, 0x55)
+                                };
+                                let badge_border = if is_warning {
+                                    with_alpha(p.status_warning, 0x55)
+                                } else if active {
+                                    p.accent_border
+                                } else {
+                                    with_alpha(p.border_strong, 0x00)
+                                };
+                                el.child(
+                                    chrome::pill_badge(badge_fg, badge_bg, badge_border)
+                                        .child(format!("{count}")),
+                                )
+                            })
+                    },
+                ));
+
+        let right_zone = div()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .items_center()
+            .justify_end()
+            .gap_2()
+            .when(comment_count > 0, |el| {
+                el.child(
+                    chrome::button("copy-for-agent-global", p, ButtonTone::Primary)
+                        .flex_shrink_0()
+                        .on_click(cx.listener(|view, _, _, cx| {
+                            let cloned = view.review_store.comments.clone();
+                            let refs: Vec<&ReviewComment> = cloned.iter().collect();
+                            view.copy_comments_to_clipboard(&refs, cx);
+                        }))
+                        .child(Icon::new(IconName::Copy).size(px(12.)))
+                        .child(format!("Copy for Agent ({comment_count})")),
+                )
+            })
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .flex_shrink_0()
+                    .child(
+                        chrome::icon_button(
+                            "titlebar-search",
+                            p,
+                            self.active_overlay == Some(OverlayKind::ProjectSearch),
+                        )
+                        .on_click(cx.listener(|view, _, window, cx| {
+                            view.on_open_project_search(&OpenProjectSearch, window, cx);
+                        }))
+                        .child(Icon::new(IconName::Search).size(px(15.))),
+                    )
+                    .child(
+                        chrome::icon_button("titlebar-terminal", p, self.terminal_visible)
+                            .on_click(cx.listener(|view, _, window, cx| {
+                                view.toggle_terminal(window, cx);
+                            }))
+                            .child(Icon::new(IconName::SquareTerminal).size(px(15.))),
+                    )
+                    .child(
+                        chrome::icon_button("titlebar-settings", p, false)
+                            .on_click(cx.listener(|view, _, window, cx| {
+                                view.on_open_settings(&OpenSettings, window, cx);
+                            }))
+                            .child(Icon::new(IconName::Settings).size(px(15.))),
+                    )
+                    .child(
+                        chrome::icon_button("titlebar-toggle-sidebar", p, self.sidebar_visible)
+                            .on_click(cx.listener(|view, _, window, cx| {
+                                view.on_toggle_sidebar(&ToggleSidebar, window, cx);
+                            }))
+                            .child(Icon::new(sidebar_icon).size(px(15.))),
+                    ),
+            );
 
         div()
-            .h(px(36.))
+            .h(px(42.))
             .w_full()
-            .px_4()
+            .px_3()
             .flex()
             .items_center()
             .justify_between()
-            .bg(color(p.bg_surface))
-            .border_b_1()
-            .border_color(color(p.border_subtle))
+            .gap_3()
+            .bg(color(p.bg_shell))
+            .child(left_zone)
+            .child(center_zone)
+            .child(right_zone)
+    }
+
+    fn render_empty_canvas(&self, subtitle: Option<&str>) -> gpui_kit::AnyElement {
+        let p = self.palette;
+        let logo_path = match self.settings.theme {
+            quark_core::ThemeMode::QuarkDark => "brand/quark_logo.svg",
+            quark_core::ThemeMode::QuarkLight => "brand/quark_logo_light.svg",
+        };
+        let hints = [
+            ("Cmd+P", "Quick Open"),
+            ("Cmd+Shift+F", "Search"),
+            ("Cmd+B", "Sidebar"),
+            ("Cmd+J", "Terminal"),
+            ("Cmd+,", "Settings"),
+        ];
+
+        div()
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap_4()
+            .child(gpui_kit::img(logo_path).size(px(136.)).opacity(0.35))
+            .when_some(subtitle, |el, text| {
+                el.child(
+                    div()
+                        .text_xs()
+                        .text_color(color(p.text_muted))
+                        .child(text.to_owned()),
+                )
+            })
             .child(
                 div()
                     .flex()
+                    .flex_wrap()
                     .items_center()
-                    .gap_3()
-                    .child(
+                    .justify_center()
+                    .gap_2()
+                    .children(hints.into_iter().map(|(key, label)| {
                         div()
-                            .text_sm()
-                            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                            .text_color(color(p.text_primary))
-                            .child(self.repo_name.clone()),
-                    )
-                    .child(if self.remote_repo.is_some() {
-                        div()
-                            .px_2()
-                            .py(px(2.))
-                            .rounded_sm()
-                            .bg(color(p.bg_elevated))
+                            .px_2p5()
+                            .py_1()
+                            .rounded(px(CONTROL_RADIUS))
+                            .bg(color(p.bg_surface))
                             .border_1()
                             .border_color(color(p.border_subtle))
-                            .text_xs()
-                            .text_color(color(p.text_muted))
-                            .child("Remote PR Review")
-                            .into_any_element()
-                    } else {
-                        div()
-                            .id("titlebar-branch-switcher")
-                            .px_2()
-                            .py(px(2.))
-                            .rounded_sm()
-                            .cursor_pointer()
-                            .bg(color(p.bg_elevated))
-                            .border_1()
-                            .border_color(
-                                if self.active_overlay == Some(OverlayKind::BranchSwitcher) {
-                                    color(p.accent_brand)
-                                } else {
-                                    color(p.border_subtle)
-                                },
-                            )
                             .flex()
                             .items_center()
                             .gap_1p5()
                             .text_xs()
-                            .text_color(color(p.text_primary))
-                            .on_click(cx.listener(|view, _, window, cx| {
-                                view.open_branch_switcher(window, cx);
-                            }))
-                            .child(
-                                Icon::new(IconName::GitBranch)
-                                    .size(px(12.))
-                                    .text_color(color(p.accent_brand)),
-                            )
-                            .child(format!("{branch} · {modified_count} changed"))
-                            .child(div().text_color(color(p.text_muted)).child("▾"))
-                            .into_any_element()
-                    }),
-            )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_3()
-                    .when(comment_count > 0, |el| {
-                        el.child(
-                            div()
-                                .id("copy-for-agent-global")
-                                .px_3()
-                                .py(px(4.))
-                                .rounded_sm()
-                                .cursor_pointer()
-                                .bg(color(p.accent_brand))
-                                .text_xs()
-                                .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                                .text_color(color(p.bg_canvas))
-                                .on_click(cx.listener(|view, _, _, cx| {
-                                    let cloned = view.review_store.comments.clone();
-                                    let refs: Vec<&ReviewComment> = cloned.iter().collect();
-                                    view.copy_comments_to_clipboard(&refs, cx);
-                                }))
-                                .child(format!("Copy for Agent ({comment_count})")),
-                        )
-                    })
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_1p5()
-                            .child(
-                                gpui_kit::img(match self.settings.theme {
-                                    quark_core::ThemeMode::QuarkDark => "brand/quark_logo.svg",
-                                    quark_core::ThemeMode::QuarkLight => {
-                                        "brand/quark_logo_light.svg"
-                                    }
-                                })
-                                .size(px(22.)),
-                            )
                             .child(
                                 div()
-                                    .text_xs()
-                                    .text_color(color(p.text_muted))
-                                    .child(concat!("v", env!("CARGO_PKG_VERSION"))),
-                            ),
-                    ),
+                                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                                    .text_color(color(p.text_secondary))
+                                    .child(key),
+                            )
+                            .child(div().text_color(color(p.text_muted)).child(label))
+                    })),
             )
+            .into_any_element()
     }
 
     fn render_editor_area(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -1371,11 +1560,13 @@ impl WorkspaceView {
         let pr_number_for_tab = self.selected_pr.as_ref().map(|d| d.summary.number);
 
         let tab_bar = div()
-            .h(px(32.))
+            .h(px(36.))
             .w_full()
+            .px_2()
             .flex()
             .items_center()
             .justify_between()
+            .gap_2()
             .bg(color(p.bg_surface))
             .border_b_1()
             .border_color(color(p.border_subtle))
@@ -1387,31 +1578,46 @@ impl WorkspaceView {
                     .min_w_0()
                     .flex()
                     .items_center()
+                    .gap_1()
                     .overflow_x_hidden()
                     .children(self.tabs.iter().enumerate().map(|(idx, tab)| {
                         let is_active = self.active_tab == Some(idx);
-                        let title = if tab.dirty {
-                            format!("● {}", tab.title)
-                        } else {
-                            tab.title.clone()
-                        };
+                        let is_dirty = tab.dirty;
+                        let title = tab.title.clone();
 
                         div()
                             .id(("tab", idx))
-                            .h_full()
-                            .px_3()
+                            .h(px(26.))
+                            .px_2p5()
+                            .rounded(px(CONTROL_RADIUS))
                             .flex()
                             .items_center()
-                            .gap_2()
+                            .gap_1p5()
                             .cursor_pointer()
                             .bg(if is_active {
                                 color(p.bg_canvas)
                             } else {
-                                color(p.bg_surface)
+                                rgba_color(0x0000_0000)
                             })
-                            .border_r_1()
-                            .border_color(color(p.border_subtle))
+                            .border_1()
+                            .border_color(if is_active {
+                                color(p.border_subtle)
+                            } else {
+                                rgba_color(0x0000_0000)
+                            })
+                            .hover(move |s| {
+                                if is_active {
+                                    s
+                                } else {
+                                    s.bg(color(p.bg_hover)).text_color(color(p.text_primary))
+                                }
+                            })
                             .text_xs()
+                            .font_weight(if is_active {
+                                gpui_kit::FontWeight::MEDIUM
+                            } else {
+                                gpui_kit::FontWeight::NORMAL
+                            })
                             .text_color(if is_active {
                                 color(p.text_primary)
                             } else {
@@ -1420,13 +1626,27 @@ impl WorkspaceView {
                             .on_click(cx.listener(move |view, _, window, cx| {
                                 view.select_tab(idx, window, cx);
                             }))
+                            .when(is_active || is_dirty, |el| {
+                                el.child(div().w(px(6.)).h(px(6.)).rounded_full().bg(if is_dirty {
+                                    color(p.status_warning)
+                                } else {
+                                    color(p.accent_brand)
+                                }))
+                            })
                             .child(title)
                             .child(
                                 div()
                                     .id(("tab-close", idx))
-                                    .px_1()
-                                    .rounded_sm()
+                                    .w(px(16.))
+                                    .h(px(16.))
+                                    .rounded(px(4.))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
                                     .text_color(color(p.text_muted))
+                                    .hover(move |s| {
+                                        s.bg(color(p.bg_hover)).text_color(color(p.text_primary))
+                                    })
                                     .on_click(cx.listener(move |view, _, window, cx| {
                                         cx.stop_propagation();
                                         view.close_tab(idx, window, cx);
@@ -1437,35 +1657,26 @@ impl WorkspaceView {
             )
             .when_some(active_preview_toggle, |el, is_preview| {
                 el.child(
-                    div()
-                        .id("editor-toggle-preview")
-                        .mr_2()
-                        .px_2()
-                        .py(px(3.))
-                        .rounded_sm()
-                        .cursor_pointer()
-                        .flex_shrink_0()
-                        .text_xs()
-                        .bg(if is_preview {
-                            color(p.accent_brand)
+                    chrome::button(
+                        "editor-toggle-preview",
+                        p,
+                        if is_preview {
+                            ButtonTone::Tinted
                         } else {
-                            color(p.bg_elevated)
-                        })
-                        .text_color(if is_preview {
-                            color(p.bg_canvas)
-                        } else {
-                            color(p.text_primary)
-                        })
-                        .on_click(cx.listener(|view, _, _, cx| {
-                            if let Some(idx) = view.active_tab
-                                && let Some(tab) = view.tabs.get_mut(idx)
-                            {
-                                tab.preview_mode = !tab.preview_mode;
-                                view.sync_editor_pr_spacers(cx);
-                                cx.notify();
-                            }
-                        }))
-                        .child(if is_preview { "Source" } else { "Preview" }),
+                            ButtonTone::Secondary
+                        },
+                    )
+                    .flex_shrink_0()
+                    .on_click(cx.listener(|view, _, _, cx| {
+                        if let Some(idx) = view.active_tab
+                            && let Some(tab) = view.tabs.get_mut(idx)
+                        {
+                            tab.preview_mode = !tab.preview_mode;
+                            view.sync_editor_pr_spacers(cx);
+                            cx.notify();
+                        }
+                    }))
+                    .child(if is_preview { "Source" } else { "Preview" }),
                 )
             })
             .when(!file_pr_threads.is_empty(), |el| {
@@ -1477,83 +1688,46 @@ impl WorkspaceView {
                         .flex()
                         .items_center()
                         .gap_1()
-                        .mr_2()
+                        .flex_shrink_0()
                         .child(
-                            div()
-                                .id("editor-toggle-inline-pr-cards")
-                                .px_2()
-                                .py(px(3.))
-                                .rounded_sm()
-                                .cursor_pointer()
-                                .flex_shrink_0()
-                                .text_xs()
-                                .bg(if inline_on {
-                                    color(p.accent_brand)
+                            chrome::button(
+                                "editor-toggle-inline-pr-cards",
+                                p,
+                                if inline_on {
+                                    ButtonTone::Tinted
                                 } else {
-                                    color(p.bg_elevated)
-                                })
-                                .text_color(if inline_on {
-                                    color(p.bg_canvas)
-                                } else {
-                                    color(p.text_primary)
-                                })
-                                .on_click(cx.listener(|view, _, _, cx| {
-                                    view.editor_inline_pr_cards_enabled =
-                                        !view.editor_inline_pr_cards_enabled;
-                                    view.sync_editor_pr_spacers(cx);
-                                    cx.notify();
-                                }))
-                                .child("Inline"),
+                                    ButtonTone::Secondary
+                                },
+                            )
+                            .on_click(cx.listener(|view, _, _, cx| {
+                                view.editor_inline_pr_cards_enabled =
+                                    !view.editor_inline_pr_cards_enabled;
+                                view.sync_editor_pr_spacers(cx);
+                                cx.notify();
+                            }))
+                            .child("Inline"),
                         )
                         .child(
-                            div()
-                                .id("editor-toggle-pr-threads")
-                                .px_2()
-                                .py(px(3.))
-                                .rounded_sm()
-                                .cursor_pointer()
-                                .flex_shrink_0()
-                                .text_xs()
-                                .bg(if self.editor_pr_threads_visible {
-                                    color(p.accent_brand)
+                            chrome::button(
+                                "editor-toggle-pr-threads",
+                                p,
+                                if self.editor_pr_threads_visible {
+                                    ButtonTone::Tinted
                                 } else {
-                                    color(p.bg_elevated)
-                                })
-                                .text_color(if self.editor_pr_threads_visible {
-                                    color(p.bg_canvas)
-                                } else {
-                                    color(p.text_primary)
-                                })
-                                .on_click(cx.listener(|view, _, _, cx| {
-                                    view.editor_pr_threads_visible =
-                                        !view.editor_pr_threads_visible;
-                                    cx.notify();
-                                }))
-                                .child(format!("PR #{pr_num} · {count} threads")),
+                                    ButtonTone::Secondary
+                                },
+                            )
+                            .on_click(cx.listener(|view, _, _, cx| {
+                                view.editor_pr_threads_visible = !view.editor_pr_threads_visible;
+                                cx.notify();
+                            }))
+                            .child(format!("PR #{pr_num} · {count} threads")),
                         ),
                 )
             });
 
         let body = if self.active_tab.is_none() {
-            let logo_path = match self.settings.theme {
-                quark_core::ThemeMode::QuarkDark => "brand/quark_logo.svg",
-                quark_core::ThemeMode::QuarkLight => "brand/quark_logo_light.svg",
-            };
-            div()
-                .flex_1()
-                .flex()
-                .flex_col()
-                .items_center()
-                .justify_center()
-                .gap_4()
-                .child(gpui_kit::img(logo_path).size(px(200.)).opacity(0.45))
-                .child(
-                    div()
-                        .text_sm()
-                        .text_color(color(p.text_muted))
-                        .child("Select a file from the sidebar · Cmd+B Sidebar · Cmd+, Settings"),
-                )
-                .into_any_element()
+            self.render_empty_canvas(None)
         } else if let Some(notice) = active_notice {
             div()
                 .flex_1()
@@ -1722,15 +1896,13 @@ impl WorkspaceView {
             body
         };
 
-        div()
+        chrome::island(p, p.bg_canvas)
             .flex_1()
             .min_w_0()
             .min_h_0()
             .w_full()
-            .overflow_hidden()
             .flex()
             .flex_col()
-            .bg(color(p.bg_canvas))
             .child(tab_bar)
             .child(content_row)
     }
@@ -1745,7 +1917,7 @@ impl WorkspaceView {
         };
 
         let header = div()
-            .h(px(32.))
+            .h(px(36.))
             .px_3()
             .flex()
             .items_center()
@@ -1756,34 +1928,27 @@ impl WorkspaceView {
                 div()
                     .text_xs()
                     .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                    .text_color(color(p.text_muted))
+                    .text_color(color(p.text_secondary))
                     .child(header_title),
             )
             .when(self.active_view == SidebarView::Files, |el| {
                 el.child(
-                    div()
-                        .id("modified-only-toggle")
-                        .px_2()
-                        .py(px(2.))
-                        .rounded_sm()
-                        .cursor_pointer()
-                        .text_xs()
-                        .bg(if self.modified_only {
-                            color(p.accent_brand)
+                    chrome::button(
+                        "modified-only-toggle",
+                        p,
+                        if self.modified_only {
+                            ButtonTone::Tinted
                         } else {
-                            color(p.bg_elevated)
-                        })
-                        .text_color(if self.modified_only {
-                            color(p.bg_canvas)
-                        } else {
-                            color(p.text_muted)
-                        })
-                        .on_click(cx.listener(|view, _, _, cx| {
-                            view.modified_only = !view.modified_only;
-                            view.persist_state();
-                            cx.notify();
-                        }))
-                        .child("Modified"),
+                            ButtonTone::Secondary
+                        },
+                    )
+                    .py(px(2.))
+                    .on_click(cx.listener(|view, _, _, cx| {
+                        view.modified_only = !view.modified_only;
+                        view.persist_state();
+                        cx.notify();
+                    }))
+                    .child("Modified"),
                 )
             });
 
@@ -1842,21 +2007,32 @@ impl WorkspaceView {
 
                         div()
                             .id(("tree-node", idx))
-                            .h(px(24.))
+                            .mx_1p5()
+                            .h(px(26.))
                             .pl(indent)
-                            .pr_3()
+                            .pr_2()
+                            .rounded(px(CONTROL_RADIUS))
                             .flex()
                             .items_center()
                             .justify_between()
                             .cursor_pointer()
                             .bg(if is_active {
-                                color(p.bg_elevated)
+                                color(p.bg_active)
                             } else {
-                                color(p.bg_surface)
+                                rgba_color(0x0000_0000)
+                            })
+                            .hover(move |s| {
+                                if is_active {
+                                    s
+                                } else {
+                                    s.bg(color(p.bg_hover))
+                                }
                             })
                             .text_xs()
-                            .text_color(if node.is_dir {
-                                color(p.text_muted)
+                            .text_color(if is_active {
+                                color(p.text_primary)
+                            } else if node.is_dir {
+                                color(p.text_secondary)
                             } else {
                                 color(p.text_primary)
                             })
@@ -1897,10 +2073,10 @@ impl WorkspaceView {
                                 let bubble_total = file_threads.len();
                                 let bubble_unresolved =
                                     file_threads.iter().filter(|t| !t.is_resolved).count();
-                                let bubble_bg = if bubble_unresolved > 0 {
-                                    0xEAB308
+                                let bubble_fg = if bubble_unresolved > 0 {
+                                    p.status_warning
                                 } else {
-                                    0x22C55E
+                                    p.status_success
                                 };
                                 let bubble_label = if bubble_unresolved > 0 {
                                     format!("{bubble_unresolved}")
@@ -1916,26 +2092,23 @@ impl WorkspaceView {
                                     .flex_shrink_0()
                                     .when(bubble_total > 0, |el| {
                                         el.child(
-                                            div()
-                                                .id(("files-pr-bubble", idx))
-                                                .px_1()
-                                                .rounded_sm()
-                                                .cursor_pointer()
-                                                .bg(color(bubble_bg))
-                                                .text_xs()
-                                                .text_color(color(p.bg_canvas))
-                                                .on_click(cx.listener(move |view, _, _, cx| {
-                                                    if !view
-                                                        .expanded_comment_files
-                                                        .remove(&bubble_path)
-                                                    {
-                                                        view.expanded_comment_files
-                                                            .insert(bubble_path.clone());
-                                                    }
-                                                    cx.stop_propagation();
-                                                    cx.notify();
-                                                }))
-                                                .child(bubble_label),
+                                            chrome::pill_badge(
+                                                bubble_fg,
+                                                with_alpha(bubble_fg, 0x22),
+                                                with_alpha(bubble_fg, 0x4D),
+                                            )
+                                            .id(("files-pr-bubble", idx))
+                                            .cursor_pointer()
+                                            .on_click(cx.listener(move |view, _, _, cx| {
+                                                if !view.expanded_comment_files.remove(&bubble_path)
+                                                {
+                                                    view.expanded_comment_files
+                                                        .insert(bubble_path.clone());
+                                                }
+                                                cx.stop_propagation();
+                                                cx.notify();
+                                            }))
+                                            .child(bubble_label),
                                         )
                                     })
                                     .when_some(badge, |el, (text, fg)| {
@@ -1955,16 +2128,12 @@ impl WorkspaceView {
             SidebarView::PullRequests => self.render_prs_sidebar(cx),
         };
 
-        div()
+        chrome::island(p, p.bg_surface)
             .w(px(self.sidebar_width))
             .flex_shrink_0()
             .h_full()
             .flex()
             .flex_col()
-            .bg(color(p.bg_surface))
-            .border_l_1()
-            .border_r_1()
-            .border_color(color(p.border_subtle))
             .child(header)
             .child(content)
     }
@@ -1975,16 +2144,13 @@ impl WorkspaceView {
 
         div()
             .id("sidebar-resize-handle")
-            .w(px(4.))
+            .w(px(SHELL_GUTTER))
             .h_full()
             .flex_shrink_0()
+            .flex()
+            .items_center()
+            .justify_center()
             .cursor_col_resize()
-            .bg(if is_dragging {
-                color(p.accent_brand)
-            } else {
-                color(p.bg_canvas)
-            })
-            .hover(|s| s.bg(color(p.bg_elevated)))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|view, ev: &MouseDownEvent, _, cx| {
@@ -1992,142 +2158,17 @@ impl WorkspaceView {
                     cx.notify();
                 }),
             )
-    }
-
-    fn render_activity_rail(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let p = self.palette;
-        let rail_items = [
-            ("rail-files", IconName::Folder, SidebarView::Files),
-            ("rail-changes", IconName::FileDiff, SidebarView::Changes),
-            (
-                "rail-prs",
-                IconName::GitPullRequest,
-                SidebarView::PullRequests,
-            ),
-        ];
-
-        div()
-            .w(px(44.))
-            .flex_shrink_0()
-            .h_full()
-            .py_2()
-            .flex()
-            .flex_col()
-            .items_center()
-            .justify_between()
-            .bg(color(p.bg_surface))
-            .child(div().flex().flex_col().items_center().gap_2().children(
-                rail_items.into_iter().map(|(id, icon_name, view_kind)| {
-                    let active = self.sidebar_visible && self.active_view == view_kind;
-                    div()
-                        .id(id)
-                        .w(px(34.))
-                        .h(px(32.))
-                        .rounded_sm()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .cursor_pointer()
-                        .bg(if active {
-                            color(p.bg_elevated)
-                        } else {
-                            color(p.bg_surface)
-                        })
-                        .text_color(if active {
-                            color(p.accent_brand)
-                        } else {
-                            color(p.text_muted)
-                        })
-                        .on_click(cx.listener(move |view, _, window, cx| {
-                            if view.active_view == view_kind && view.sidebar_visible {
-                                view.sidebar_visible = false;
-                            } else {
-                                view.active_view = view_kind;
-                                view.sidebar_visible = true;
-                                if view_kind == SidebarView::PullRequests && !view.pr_loaded_once {
-                                    view.refresh_prs(None, window, cx);
-                                }
-                            }
-                            view.persist_state();
-                            cx.notify();
-                        }))
-                        .child(Icon::new(icon_name).size(px(18.)))
-                }),
-            ))
             .child(
                 div()
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .gap_2()
-                    .child(
-                        div()
-                            .id("rail-search")
-                            .w(px(34.))
-                            .h(px(32.))
-                            .rounded_sm()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .cursor_pointer()
-                            .bg(if self.active_overlay == Some(OverlayKind::ProjectSearch) {
-                                color(p.bg_elevated)
-                            } else {
-                                color(p.bg_surface)
-                            })
-                            .text_color(
-                                if self.active_overlay == Some(OverlayKind::ProjectSearch) {
-                                    color(p.accent_brand)
-                                } else {
-                                    color(p.text_muted)
-                                },
-                            )
-                            .on_click(cx.listener(|view, _, window, cx| {
-                                view.on_open_project_search(&OpenProjectSearch, window, cx);
-                            }))
-                            .child(Icon::new(IconName::Search).size(px(18.))),
-                    )
-                    .child(
-                        div()
-                            .id("rail-terminal")
-                            .w(px(34.))
-                            .h(px(32.))
-                            .rounded_sm()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .cursor_pointer()
-                            .bg(if self.terminal_visible {
-                                color(p.bg_elevated)
-                            } else {
-                                color(p.bg_surface)
-                            })
-                            .text_color(if self.terminal_visible {
-                                color(p.accent_brand)
-                            } else {
-                                color(p.text_muted)
-                            })
-                            .on_click(cx.listener(|view, _, window, cx| {
-                                view.toggle_terminal(window, cx);
-                            }))
-                            .child(Icon::new(IconName::SquareTerminal).size(px(18.))),
-                    )
-                    .child(
-                        div()
-                            .id("rail-settings")
-                            .w(px(34.))
-                            .h(px(32.))
-                            .rounded_sm()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .cursor_pointer()
-                            .text_color(color(p.text_muted))
-                            .on_click(cx.listener(|view, _, window, cx| {
-                                view.on_open_settings(&OpenSettings, window, cx);
-                            }))
-                            .child(Icon::new(IconName::Settings).size(px(18.))),
-                    ),
+                    .w(px(2.))
+                    .h(px(36.))
+                    .rounded_full()
+                    .bg(if is_dragging {
+                        color(p.accent_brand)
+                    } else {
+                        rgba_color(0x0000_0000)
+                    })
+                    .hover(move |s| s.bg(color(p.border_strong))),
             )
     }
 
@@ -2171,80 +2212,90 @@ impl WorkspaceView {
         };
 
         div()
-            .h(px(24.))
+            .h(px(26.))
             .w_full()
-            .px_4()
+            .px_3()
             .flex()
             .items_center()
             .justify_between()
-            .bg(color(p.bg_surface))
-            .border_t_1()
-            .border_color(color(p.border_subtle))
+            .gap_3()
+            .bg(color(p.bg_shell))
             .text_xs()
             .text_color(color(p.text_muted))
             .child(
                 div()
+                    .min_w_0()
                     .flex()
                     .items_center()
-                    .gap_3()
-                    .child(branch.to_owned())
+                    .gap_2p5()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_1p5()
+                            .text_color(color(p.text_secondary))
+                            .child(
+                                div()
+                                    .w(px(6.))
+                                    .h(px(6.))
+                                    .rounded_full()
+                                    .bg(color(p.accent_brand)),
+                            )
+                            .child(branch.to_owned()),
+                    )
                     .when_some(pr_badge, |el, (pr_num, unresolved)| {
+                        let (fg, bg, border) = if unresolved > 0 {
+                            (
+                                p.status_warning,
+                                with_alpha(p.status_warning, 0x20),
+                                with_alpha(p.status_warning, 0x4D),
+                            )
+                        } else {
+                            (
+                                p.text_secondary,
+                                with_alpha(p.bg_surface, 0xFF),
+                                with_alpha(p.border_subtle, 0xFF),
+                            )
+                        };
                         el.child(
-                            div()
+                            chrome::pill_badge(fg, bg, border)
                                 .id("status-pr-badge")
-                                .px_1p5()
-                                .py(px(1.))
-                                .rounded_sm()
                                 .cursor_pointer()
-                                .bg(color(p.bg_elevated))
-                                .border_1()
-                                .border_color(color(p.border_subtle))
-                                .text_color(if unresolved > 0 {
-                                    color(p.pr_unresolved)
-                                } else {
-                                    color(p.text_muted)
-                                })
                                 .on_click(cx.listener(|view, _, _, cx| {
                                     view.active_view = SidebarView::PullRequests;
                                     view.sidebar_visible = true;
                                     cx.notify();
                                 }))
-                                .child(format!("PR #{pr_num} · {unresolved} unresolved")),
+                                .child(format!("PR #{pr_num} · {unresolved} open")),
                         )
                     })
                     .when(!status_note.is_empty(), |el| {
-                        el.child(status_note.to_owned())
-                    })
+                        el.child(
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .text_color(color(p.text_secondary))
+                                .child(status_note.to_owned()),
+                        )
+                    }),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .flex_shrink_0()
                     .child(
                         div()
-                            .id("status-toggle-terminal")
-                            .px_2()
-                            .py(px(1.))
-                            .rounded_sm()
-                            .border_1()
-                            .border_color(color(p.border_subtle))
-                            .flex()
-                            .items_center()
-                            .gap_1()
-                            .cursor_pointer()
-                            .bg(if self.terminal_visible {
-                                color(p.bg_elevated)
-                            } else {
-                                color(p.bg_surface)
-                            })
-                            .text_color(if self.terminal_visible {
-                                color(p.accent_brand)
-                            } else {
-                                color(p.text_muted)
-                            })
-                            .on_click(cx.listener(|view, _, window, cx| {
-                                view.toggle_terminal(window, cx);
-                            }))
-                            .child(Icon::new(IconName::Terminal).size(px(12.)))
-                            .child("Terminal (Cmd+J)"),
+                            .text_color(color(p.text_secondary))
+                            .child(right_status),
+                    )
+                    .child(
+                        div()
+                            .text_color(color(p.text_muted))
+                            .child(concat!("v", env!("CARGO_PKG_VERSION"))),
                     ),
             )
-            .child(right_status)
     }
 }
 
@@ -2267,7 +2318,14 @@ impl Render for WorkspaceView {
             }
         }
 
-        let mut body = div().flex_1().w_full().flex().flex_row().overflow_hidden();
+        let mut body = div()
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .px(px(SHELL_GUTTER))
+            .flex()
+            .flex_row()
+            .overflow_hidden();
 
         let main_pane = match self.active_view {
             SidebarView::Changes => self.render_diff_viewer(cx).into_any_element(),
@@ -2281,6 +2339,7 @@ impl Render for WorkspaceView {
             .h_full()
             .flex()
             .flex_col()
+            .gap(px(SHELL_GUTTER))
             .overflow_hidden()
             .child(main_pane)
             .when(self.terminal_visible, |el| {
@@ -2296,10 +2355,8 @@ impl Render for WorkspaceView {
                         .child(self.render_sidebar_resize_handle(cx))
                         .child(self.render_sidebar(cx));
                 }
-                body = body.child(self.render_activity_rail(cx));
             }
             SidebarPosition::Left => {
-                body = body.child(self.render_activity_rail(cx));
                 if self.sidebar_visible {
                     body = body
                         .child(self.render_sidebar(cx))
@@ -2314,7 +2371,7 @@ impl Render for WorkspaceView {
             .size_full()
             .flex()
             .flex_col()
-            .bg(color(self.palette.bg_canvas))
+            .bg(color(self.palette.bg_shell))
             .on_mouse_move(cx.listener(|view, ev: &MouseMoveEvent, _, cx| {
                 if let Some((start_y, start_h)) = view.pr_summary_resize_drag {
                     let dy = f32::from(ev.position.y) - start_y;
@@ -2389,80 +2446,40 @@ impl WorkspaceView {
             .py_2()
             .flex()
             .items_center()
-            .gap_1()
+            .gap_1p5()
             .border_b_1()
             .border_color(color(p.border_subtle))
             .child(
-                div()
-                    .id("diff-target-working")
+                chrome::segmented_track(p)
                     .flex_1()
-                    .py(px(4.))
-                    .rounded_sm()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .cursor_pointer()
-                    .text_xs()
-                    .bg(if is_working_tree {
-                        color(p.accent_brand)
-                    } else {
-                        color(p.bg_elevated)
-                    })
-                    .text_color(if is_working_tree {
-                        color(p.bg_canvas)
-                    } else {
-                        color(p.text_muted)
-                    })
-                    .on_click(cx.listener(|view, _, _, cx| {
-                        view.diff_target = DiffTarget::WorkingTree;
-                        view.refresh_repo_and_tree();
-                        cx.notify();
-                    }))
-                    .child("Working Tree"),
+                    .bg(color(p.bg_canvas))
+                    .child(
+                        chrome::segment_item("diff-target-working", p, is_working_tree)
+                            .flex_1()
+                            .on_click(cx.listener(|view, _, _, cx| {
+                                view.diff_target = DiffTarget::WorkingTree;
+                                view.refresh_repo_and_tree();
+                                cx.notify();
+                            }))
+                            .child("Working Tree"),
+                    )
+                    .when_some(self.base_branch.clone(), |el, branch| {
+                        el.child(
+                            chrome::segment_item("diff-target-base", p, !is_working_tree)
+                                .flex_1()
+                                .on_click(cx.listener(move |view, _, _, cx| {
+                                    view.diff_target = DiffTarget::BaseBranch(branch.clone());
+                                    view.refresh_repo_and_tree();
+                                    cx.notify();
+                                }))
+                                .child(base_label),
+                        )
+                    }),
             )
-            .when_some(self.base_branch.clone(), |el, branch| {
-                el.child(
-                    div()
-                        .id("diff-target-base")
-                        .flex_1()
-                        .py(px(4.))
-                        .rounded_sm()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .cursor_pointer()
-                        .text_xs()
-                        .bg(if !is_working_tree {
-                            color(p.accent_brand)
-                        } else {
-                            color(p.bg_elevated)
-                        })
-                        .text_color(if !is_working_tree {
-                            color(p.bg_canvas)
-                        } else {
-                            color(p.text_muted)
-                        })
-                        .on_click(cx.listener(move |view, _, _, cx| {
-                            view.diff_target = DiffTarget::BaseBranch(branch.clone());
-                            view.refresh_repo_and_tree();
-                            cx.notify();
-                        }))
-                        .child(base_label),
-                )
-            })
             .when(!self.file_diffs.is_empty(), |el| {
                 el.child(
-                    div()
-                        .id("changes-ask-cli-review")
-                        .px_2()
-                        .py(px(4.))
-                        .rounded_sm()
-                        .cursor_pointer()
-                        .bg(color(p.bg_elevated))
-                        .border_1()
-                        .border_color(color(p.border_subtle))
-                        .text_xs()
-                        .text_color(color(p.accent_brand))
+                    chrome::button("changes-ask-cli-review", p, ButtonTone::Tinted)
+                        .flex_shrink_0()
                         .on_click(cx.listener(|view, _, _, cx| {
                             view.copy_local_review_request_for_agent(cx);
                         }))
@@ -2550,7 +2567,7 @@ impl WorkspaceView {
                                 div()
                                     .text_xs()
                                     .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                                    .text_color(color(0x22C55E))
+                                    .text_color(color(p.status_success))
                                     .child(format!("STAGED CHANGES ({staged_len})")),
                             )
                             .child(
@@ -2881,7 +2898,7 @@ impl WorkspaceView {
                                 .text_color(if is_staged_section {
                                     color(p.text_muted)
                                 } else {
-                                    color(0x22C55E)
+                                    color(p.status_success)
                                 })
                                 .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                                 .on_click(cx.listener(move |view, _, _, cx| {
@@ -2906,26 +2923,25 @@ impl WorkspaceView {
             .and_then(|path| self.file_diffs.iter().find(|d| &d.path == path));
 
         let Some(diff) = selected else {
-            return div()
+            return chrome::island(p, p.bg_canvas)
                 .flex_1()
+                .min_w_0()
                 .min_h_0()
                 .w_full()
                 .flex()
-                .items_center()
-                .justify_center()
-                .bg(color(p.bg_canvas))
-                .text_sm()
-                .text_color(color(p.text_muted))
-                .child("No uncommitted changes in this workspace.");
+                .flex_col()
+                .child(
+                    self.render_empty_canvas(Some("No uncommitted changes in this workspace.")),
+                );
         };
 
         let is_split = self.diff_mode == DiffMode::Split;
         let open_path = self.repo_root.join(&diff.path);
 
         let header = div()
-            .h(px(32.))
+            .h(px(36.))
             .w_full()
-            .px_4()
+            .px_3()
             .flex()
             .items_center()
             .justify_between()
@@ -2936,25 +2952,32 @@ impl WorkspaceView {
                 div()
                     .flex()
                     .items_center()
-                    .gap_3()
+                    .gap_2p5()
+                    .min_w_0()
                     .child(
                         div()
+                            .min_w_0()
+                            .truncate()
                             .text_xs()
                             .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                             .text_color(color(p.text_primary))
                             .child(diff.path.display().to_string()),
                     )
                     .child(
-                        div()
-                            .text_xs()
-                            .text_color(color(p.diff_add_fg))
-                            .child(format!("+{}", diff.additions)),
+                        chrome::pill_badge(
+                            p.diff_add_fg,
+                            with_alpha(p.diff_add_fg, 0x1E),
+                            with_alpha(p.diff_add_fg, 0x40),
+                        )
+                        .child(format!("+{}", diff.additions)),
                     )
                     .child(
-                        div()
-                            .text_xs()
-                            .text_color(color(p.diff_del_fg))
-                            .child(format!("-{}", diff.deletions)),
+                        chrome::pill_badge(
+                            p.diff_del_fg,
+                            with_alpha(p.diff_del_fg, 0x1E),
+                            with_alpha(p.diff_del_fg, 0x40),
+                        )
+                        .child(format!("-{}", diff.deletions)),
                     ),
             )
             .child(
@@ -2962,64 +2985,32 @@ impl WorkspaceView {
                     .flex()
                     .items_center()
                     .gap_2()
+                    .flex_shrink_0()
                     .child(
-                        div()
-                            .id("diff-mode-inline")
-                            .px_2()
-                            .py(px(2.))
-                            .rounded_sm()
-                            .cursor_pointer()
-                            .text_xs()
-                            .bg(if !is_split {
-                                color(p.accent_brand)
-                            } else {
-                                color(p.bg_elevated)
-                            })
-                            .text_color(if !is_split {
-                                color(p.bg_canvas)
-                            } else {
-                                color(p.text_muted)
-                            })
-                            .on_click(cx.listener(|view, _, _, cx| {
-                                view.diff_mode = DiffMode::Inline;
-                                cx.notify();
-                            }))
-                            .child("Inline"),
+                        chrome::segmented_track(p)
+                            .bg(color(p.bg_canvas))
+                            .child(
+                                chrome::segment_item("diff-mode-inline", p, !is_split)
+                                    .py(px(2.))
+                                    .on_click(cx.listener(|view, _, _, cx| {
+                                        view.diff_mode = DiffMode::Inline;
+                                        cx.notify();
+                                    }))
+                                    .child("Inline"),
+                            )
+                            .child(
+                                chrome::segment_item("diff-mode-split", p, is_split)
+                                    .py(px(2.))
+                                    .on_click(cx.listener(|view, _, _, cx| {
+                                        view.diff_mode = DiffMode::Split;
+                                        cx.notify();
+                                    }))
+                                    .child("Split"),
+                            ),
                     )
                     .child(
-                        div()
-                            .id("diff-mode-split")
-                            .px_2()
-                            .py(px(2.))
-                            .rounded_sm()
-                            .cursor_pointer()
-                            .text_xs()
-                            .bg(if is_split {
-                                color(p.accent_brand)
-                            } else {
-                                color(p.bg_elevated)
-                            })
-                            .text_color(if is_split {
-                                color(p.bg_canvas)
-                            } else {
-                                color(p.text_muted)
-                            })
-                            .on_click(cx.listener(|view, _, _, cx| {
-                                view.diff_mode = DiffMode::Split;
-                                cx.notify();
-                            }))
-                            .child("Split"),
-                    )
-                    .child(
-                        div()
-                            .id("diff-open-in-editor")
-                            .px_2()
-                            .py(px(2.))
-                            .rounded_sm()
-                            .cursor_pointer()
-                            .bg(color(p.bg_elevated))
-                            .text_xs()
-                            .text_color(color(p.text_primary))
+                        chrome::button("diff-open-in-editor", p, ButtonTone::Secondary)
+                            .py(px(3.))
                             .on_click(cx.listener(move |view, _, window, cx| {
                                 view.active_view = SidebarView::Files;
                                 view.open_file_path(&open_path, window, cx);
@@ -3154,15 +3145,13 @@ impl WorkspaceView {
             None
         };
 
-        div()
+        chrome::island(p, p.bg_canvas)
             .flex_1()
             .min_w_0()
             .min_h_0()
             .w_full()
-            .overflow_hidden()
             .flex()
             .flex_col()
-            .bg(color(p.bg_canvas))
             .child(header)
             .children(find_bar)
             .child(body)
@@ -3459,106 +3448,94 @@ impl WorkspaceView {
             let comment_for_edit = comment.clone();
             let delete_id = comment.id.clone();
 
+            let card_body = div()
+                .p_3()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap_2()
+                        .text_xs()
+                        .child(
+                            chrome::pill_badge(p.accent_brand, p.accent_tint, p.accent_border)
+                                .child(format!("Local Review · {range_label}")),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_1p5()
+                                .child(
+                                    chrome::button(
+                                        SharedString::from(format!("edit-{}", comment.id)),
+                                        p,
+                                        ButtonTone::Ghost,
+                                    )
+                                    .py(px(2.))
+                                    .on_click(cx.listener(move |view, _, window, cx| {
+                                        view.composing_comment = Some(CommentDraft {
+                                            file_path: comment_for_edit.file_path.clone(),
+                                            start_line: comment_for_edit.start_line,
+                                            end_line: comment_for_edit.end_line,
+                                            hunk_context: comment_for_edit.hunk_context.clone(),
+                                            editing_id: Some(comment_for_edit.id.clone()),
+                                        });
+                                        let body = comment_for_edit.body.clone();
+                                        view.comment_input.update(cx, |input, cx| {
+                                            input.set_value(body, window, cx);
+                                        });
+                                        cx.notify();
+                                    }))
+                                    .child("Edit"),
+                                )
+                                .child(
+                                    chrome::button(
+                                        SharedString::from(format!("del-{}", comment.id)),
+                                        p,
+                                        ButtonTone::Danger,
+                                    )
+                                    .py(px(2.))
+                                    .on_click(cx.listener(move |view, _, _, cx| {
+                                        view.review_store.delete(&delete_id);
+                                        view.persist_comments();
+                                        cx.notify();
+                                    }))
+                                    .child("Delete"),
+                                )
+                                .child(
+                                    chrome::button(
+                                        SharedString::from(format!("copy-{}", comment.id)),
+                                        p,
+                                        ButtonTone::Primary,
+                                    )
+                                    .py(px(2.))
+                                    .on_click(cx.listener(move |view, _, _, cx| {
+                                        view.copy_comments_to_clipboard(&[&comment_for_copy], cx);
+                                    }))
+                                    .child("Copy for Agent"),
+                                ),
+                        ),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(color(p.text_primary))
+                        .child(comment.body.clone()),
+                );
+
             wrapper = wrapper.child(
-                div()
-                    .mx_6()
-                    .my_1()
-                    .p_3()
-                    .rounded_sm()
-                    .bg(color(p.bg_elevated))
-                    .border_1()
-                    .border_color(color(p.border_subtle))
-                    .border_l_4()
-                    .border_color(color(p.accent_brand))
-                    .flex()
-                    .flex_col()
-                    .gap_2()
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .text_xs()
-                            .child(
-                                div()
-                                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                                    .text_color(color(p.accent_brand))
-                                    .child(format!("Local Review · {range_label}")),
-                            )
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap_2()
-                                    .child(
-                                        div()
-                                            .id(SharedString::from(format!("edit-{}", comment.id)))
-                                            .px_2()
-                                            .py(px(2.))
-                                            .rounded_sm()
-                                            .cursor_pointer()
-                                            .bg(color(p.bg_surface))
-                                            .text_color(color(p.text_muted))
-                                            .on_click(cx.listener(move |view, _, window, cx| {
-                                                view.composing_comment = Some(CommentDraft {
-                                                    file_path: comment_for_edit.file_path.clone(),
-                                                    start_line: comment_for_edit.start_line,
-                                                    end_line: comment_for_edit.end_line,
-                                                    hunk_context: comment_for_edit
-                                                        .hunk_context
-                                                        .clone(),
-                                                    editing_id: Some(comment_for_edit.id.clone()),
-                                                });
-                                                let body = comment_for_edit.body.clone();
-                                                view.comment_input.update(cx, |input, cx| {
-                                                    input.set_value(body, window, cx);
-                                                });
-                                                cx.notify();
-                                            }))
-                                            .child("Edit"),
-                                    )
-                                    .child(
-                                        div()
-                                            .id(SharedString::from(format!("del-{}", comment.id)))
-                                            .px_2()
-                                            .py(px(2.))
-                                            .rounded_sm()
-                                            .cursor_pointer()
-                                            .bg(color(p.bg_surface))
-                                            .text_color(color(p.diff_del_fg))
-                                            .on_click(cx.listener(move |view, _, _, cx| {
-                                                view.review_store.delete(&delete_id);
-                                                view.persist_comments();
-                                                cx.notify();
-                                            }))
-                                            .child("Delete"),
-                                    )
-                                    .child(
-                                        div()
-                                            .id(SharedString::from(format!("copy-{}", comment.id)))
-                                            .px_2()
-                                            .py(px(2.))
-                                            .rounded_sm()
-                                            .cursor_pointer()
-                                            .bg(color(p.accent_brand))
-                                            .text_color(color(p.bg_canvas))
-                                            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                                            .on_click(cx.listener(move |view, _, _, cx| {
-                                                view.copy_comments_to_clipboard(
-                                                    &[&comment_for_copy],
-                                                    cx,
-                                                );
-                                            }))
-                                            .child("Copy for Agent"),
-                                    ),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(color(p.text_primary))
-                            .child(comment.body.clone()),
-                    ),
+                chrome::accent_card(
+                    SharedString::from(format!("local-comment-card-{}", comment.id)),
+                    p,
+                    p.accent_brand,
+                    card_body,
+                )
+                .mx_6()
+                .my_1p5(),
             );
         }
 
@@ -3904,8 +3881,6 @@ impl WorkspaceView {
 
     fn compute_terminal_grid(&self, window: &Window) -> (u16, u16) {
         let viewport_w: f32 = window.viewport_size().width.into();
-        let sidebar_w = if self.sidebar_visible { 260.0 } else { 0.0 };
-        let avail_w = (viewport_w - 44.0 - sidebar_w - 20.0).max(160.0);
         let font_px = f32::from(self.effective_font_size().saturating_sub(1).max(11));
         let font = gpui_kit::Font {
             family: SharedString::from(self.settings.font_family.clone()),
@@ -3921,7 +3896,8 @@ impl WorkspaceView {
         } else {
             font_px * 0.65
         };
-        let cols = ((avail_w / char_w).floor() as i32 - 2).clamp(20, 300) as u16;
+        let cols =
+            compute_terminal_cols(viewport_w, self.sidebar_visible, self.sidebar_width, char_w);
         (cols, 13)
     }
 
@@ -4013,7 +3989,7 @@ impl WorkspaceView {
             .is_some_and(TerminalSession::is_exited);
 
         let header = div()
-            .h(px(28.))
+            .h(px(32.))
             .w_full()
             .px_3()
             .flex()
@@ -4028,41 +4004,35 @@ impl WorkspaceView {
                     .items_center()
                     .gap_2()
                     .text_xs()
-                    .text_color(color(p.text_primary))
+                    .font_weight(gpui_kit::FontWeight::MEDIUM)
+                    .text_color(color(p.text_secondary))
+                    .child(
+                        Icon::new(IconName::SquareTerminal)
+                            .size(px(13.))
+                            .text_color(color(p.accent_brand)),
+                    )
                     .child(format!("TERMINAL · {shell_label}"))
                     .when(exited, |el| {
-                        el.child(div().text_color(color(0xEF4444)).child("(exited)"))
+                        el.child(div().text_color(color(p.status_danger)).child("(exited)"))
                     }),
             )
             .child(
                 div()
                     .flex()
                     .items_center()
-                    .gap_2()
+                    .gap_1()
                     .child(
-                        div()
-                            .id("terminal-restart-btn")
-                            .px_2()
+                        chrome::button("terminal-restart-btn", p, ButtonTone::Secondary)
                             .py(px(2.))
-                            .rounded_sm()
-                            .cursor_pointer()
-                            .text_xs()
-                            .bg(color(p.bg_elevated))
-                            .text_color(color(p.text_muted))
                             .on_click(cx.listener(|view, _, window, cx| {
                                 view.restart_terminal(window, cx);
                             }))
                             .child("Restart"),
                     )
                     .child(
-                        div()
-                            .id("terminal-close-btn")
-                            .px_2()
+                        chrome::button("terminal-close-btn", p, ButtonTone::Ghost)
+                            .px_1p5()
                             .py(px(2.))
-                            .rounded_sm()
-                            .cursor_pointer()
-                            .text_xs()
-                            .text_color(color(p.text_muted))
                             .on_click(cx.listener(|view, _, window, cx| {
                                 view.toggle_terminal(window, cx);
                             }))
@@ -4075,7 +4045,7 @@ impl WorkspaceView {
                 .flex_1()
                 .p_3()
                 .text_xs()
-                .text_color(color(0xEF4444))
+                .text_color(color(p.status_danger))
                 .child(format!("Failed to start terminal: {err}"))
                 .into_any_element()
         } else if let Some(session) = &self.terminal_session {
@@ -4130,16 +4100,13 @@ impl WorkspaceView {
                 .into_any_element()
         };
 
-        div()
+        chrome::island(p, p.bg_canvas)
             .id("terminal-drawer")
             .h(px(240.))
             .w_full()
             .flex_shrink_0()
             .flex()
             .flex_col()
-            .bg(color(p.bg_canvas))
-            .border_t_1()
-            .border_color(color(p.border_subtle))
             .key_context("Terminal")
             .track_focus(&self.terminal_focus)
             .on_action(
@@ -4187,6 +4154,7 @@ impl WorkspaceView {
     }
 
     fn render_overlay(&self, kind: OverlayKind, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
+        let p = self.palette;
         let modal = match kind {
             OverlayKind::FuzzyFinder => self.render_fuzzy_finder(cx),
             OverlayKind::ProjectSearch => self.render_project_search(cx),
@@ -4197,7 +4165,7 @@ impl WorkspaceView {
             .id("workspace-overlay-backdrop")
             .absolute()
             .inset_0()
-            .bg(rgba_color(0x00000088))
+            .bg(rgba_color(p.overlay_scrim))
             .flex()
             .justify_center()
             .pt(px(64.))
@@ -4279,17 +4247,8 @@ impl WorkspaceView {
             }
         }
 
-        div()
-            .id("fuzzy-finder-modal")
-            .w(px(580.))
-            .max_h(px(440.))
-            .bg(color(p.bg_surface))
-            .border_1()
-            .border_color(color(p.border_subtle))
-            .rounded_md()
-            .flex()
-            .flex_col()
-            .overflow_hidden()
+        chrome::overlay_card("fuzzy-finder-modal", p, 580.)
+            .max_h(px(460.))
             .on_click(|_, _, cx| cx.stop_propagation())
             .on_key_down(cx.listener(|view, event: &KeyDownEvent, _, cx| {
                 match event.keystroke.key.as_str() {
@@ -4312,12 +4271,23 @@ impl WorkspaceView {
             }))
             .child(
                 div()
-                    .p_2()
+                    .p_2p5()
                     .border_b_1()
                     .border_color(color(p.border_subtle))
                     .child(Input::new(&self.fuzzy_input)),
             )
             .child(list)
+            .child(
+                div()
+                    .px_3()
+                    .py_1p5()
+                    .bg(color(p.bg_surface))
+                    .border_t_1()
+                    .border_color(color(p.border_subtle))
+                    .text_xs()
+                    .text_color(color(p.text_muted))
+                    .child("↑↓ Navigate · ↵ Open · Esc Close"),
+            )
             .into_any_element()
     }
 
@@ -4559,17 +4529,8 @@ impl WorkspaceView {
             );
         }
 
-        div()
-            .id("branch-switcher-modal")
-            .w(px(560.))
-            .max_h(px(480.))
-            .bg(color(p.bg_surface))
-            .border_1()
-            .border_color(color(p.border_subtle))
-            .rounded_md()
-            .flex()
-            .flex_col()
-            .overflow_hidden()
+        chrome::overlay_card("branch-switcher-modal", p, 560.)
+            .max_h(px(490.))
             .on_click(|_, _, cx| cx.stop_propagation())
             .on_key_down(cx.listener(move |view, event: &KeyDownEvent, _, cx| {
                 if total_items == 0 {
@@ -4595,7 +4556,7 @@ impl WorkspaceView {
             }))
             .child(
                 div()
-                    .p_2()
+                    .p_2p5()
                     .border_b_1()
                     .border_color(color(p.border_subtle))
                     .child(Input::new(&self.switcher_filter_input)),
@@ -4607,13 +4568,24 @@ impl WorkspaceView {
                         .py_2()
                         .border_b_1()
                         .border_color(color(p.border_subtle))
-                        .bg(color(p.bg_elevated))
+                        .bg(color(p.bg_surface))
                         .text_xs()
-                        .text_color(color(p.diff_del_fg))
+                        .text_color(color(p.status_danger))
                         .child(err),
                 )
             })
             .child(list)
+            .child(
+                div()
+                    .px_3()
+                    .py_1p5()
+                    .bg(color(p.bg_surface))
+                    .border_t_1()
+                    .border_color(color(p.border_subtle))
+                    .text_xs()
+                    .text_color(color(p.text_muted))
+                    .child("↑↓ Select · ↵ Checkout / Switch · Esc Close"),
+            )
             .into_any_element()
     }
 
@@ -4637,7 +4609,7 @@ impl WorkspaceView {
                     .px_3()
                     .py_3()
                     .text_xs()
-                    .text_color(color(0xEF4444))
+                    .text_color(color(p.status_danger))
                     .child(err.clone()),
             );
         } else if self.search_results.matches.is_empty() {
@@ -4716,21 +4688,12 @@ impl WorkspaceView {
             )
         };
 
-        div()
-            .id("project-search-modal")
-            .w(px(680.))
+        chrome::overlay_card("project-search-modal", p, 680.)
             .max_h(px(520.))
-            .bg(color(p.bg_surface))
-            .border_1()
-            .border_color(color(p.border_subtle))
-            .rounded_md()
-            .flex()
-            .flex_col()
-            .overflow_hidden()
             .on_click(|_, _, cx| cx.stop_propagation())
             .child(
                 div()
-                    .p_2()
+                    .p_2p5()
                     .border_b_1()
                     .border_color(color(p.border_subtle))
                     .flex()
@@ -4738,57 +4701,41 @@ impl WorkspaceView {
                     .gap_2()
                     .child(div().flex_1().child(Input::new(&self.search_input)))
                     .child(
-                        div()
-                            .id("search-toggle-case")
-                            .px_2()
-                            .py(px(4.))
-                            .rounded_sm()
-                            .cursor_pointer()
-                            .text_xs()
-                            .bg(if case_on {
-                                color(p.accent_brand)
+                        chrome::button(
+                            "search-toggle-case",
+                            p,
+                            if case_on {
+                                ButtonTone::Tinted
                             } else {
-                                color(p.bg_elevated)
-                            })
-                            .text_color(if case_on {
-                                color(p.bg_canvas)
-                            } else {
-                                color(p.text_muted)
-                            })
-                            .on_click(cx.listener(|view, _, _, cx| {
-                                view.search_options.case_sensitive =
-                                    !view.search_options.case_sensitive;
-                                let q = view.search_input.read(cx).value().to_string();
-                                view.run_project_search(&q);
-                                cx.notify();
-                            }))
-                            .child("Aa"),
+                                ButtonTone::Secondary
+                            },
+                        )
+                        .on_click(cx.listener(|view, _, _, cx| {
+                            view.search_options.case_sensitive =
+                                !view.search_options.case_sensitive;
+                            let q = view.search_input.read(cx).value().to_string();
+                            view.run_project_search(&q);
+                            cx.notify();
+                        }))
+                        .child("Aa"),
                     )
                     .child(
-                        div()
-                            .id("search-toggle-regex")
-                            .px_2()
-                            .py(px(4.))
-                            .rounded_sm()
-                            .cursor_pointer()
-                            .text_xs()
-                            .bg(if regex_on {
-                                color(p.accent_brand)
+                        chrome::button(
+                            "search-toggle-regex",
+                            p,
+                            if regex_on {
+                                ButtonTone::Tinted
                             } else {
-                                color(p.bg_elevated)
-                            })
-                            .text_color(if regex_on {
-                                color(p.bg_canvas)
-                            } else {
-                                color(p.text_muted)
-                            })
-                            .on_click(cx.listener(|view, _, _, cx| {
-                                view.search_options.use_regex = !view.search_options.use_regex;
-                                let q = view.search_input.read(cx).value().to_string();
-                                view.run_project_search(&q);
-                                cx.notify();
-                            }))
-                            .child(".*"),
+                                ButtonTone::Secondary
+                            },
+                        )
+                        .on_click(cx.listener(|view, _, _, cx| {
+                            view.search_options.use_regex = !view.search_options.use_regex;
+                            let q = view.search_input.read(cx).value().to_string();
+                            view.run_project_search(&q);
+                            cx.notify();
+                        }))
+                        .child(".*"),
                     ),
             )
             .child(list)
@@ -4796,7 +4743,8 @@ impl WorkspaceView {
                 el.child(
                     div()
                         .px_3()
-                        .py_1()
+                        .py_1p5()
+                        .bg(color(p.bg_surface))
                         .border_t_1()
                         .border_color(color(p.border_subtle))
                         .text_xs()
@@ -5597,7 +5545,7 @@ impl WorkspaceView {
                                     div()
                                         .h_full()
                                         .w(gpui_kit::relative(pct))
-                                        .bg(color(0x22C55E)),
+                                        .bg(color(p.status_success)),
                                 ),
                         )
                 })
@@ -5614,21 +5562,21 @@ impl WorkspaceView {
                                 "✓ {}/{} checks",
                                 checks_summary.passed, checks_summary.total
                             ),
-                            0x22C55E,
+                            p.status_success,
                         ),
                         PrChecksRollupState::Failing => (
                             format!(
                                 "✕ {} failing · {}/{}",
                                 checks_summary.failed, checks_summary.passed, checks_summary.total
                             ),
-                            0xEF4444,
+                            p.status_danger,
                         ),
                         PrChecksRollupState::Pending => (
                             format!(
                                 "● {} pending · {}/{}",
                                 checks_summary.pending, checks_summary.passed, checks_summary.total
                             ),
-                            0xEAB308,
+                            p.status_warning,
                         ),
                         PrChecksRollupState::Empty => ("No CI checks".to_owned(), p.text_muted),
                     };
@@ -5701,11 +5649,11 @@ impl WorkspaceView {
                                     .children(detail.checks.iter().enumerate().map(
                                         |(c_idx, check)| {
                                             let (icon, icon_color) = match check.status {
-                                                PrCheckStatus::Pass => ("✓", 0x22C55E),
+                                                PrCheckStatus::Pass => ("✓", p.status_success),
                                                 PrCheckStatus::Fail | PrCheckStatus::Cancel => {
-                                                    ("✕", 0xEF4444)
+                                                    ("✕", p.status_danger)
                                                 }
-                                                PrCheckStatus::Pending => ("●", 0xEAB308),
+                                                PrCheckStatus::Pending => ("●", p.status_warning),
                                                 PrCheckStatus::Skipping
                                                 | PrCheckStatus::Unknown => ("–", p.text_muted),
                                             };
@@ -5760,9 +5708,9 @@ impl WorkspaceView {
                 })
                 .when_some(detail.summary.review_decision.clone(), |el, decision| {
                     let (label, fg) = match decision.as_str() {
-                        "APPROVED" => ("Approved", 0x22C55E),
-                        "CHANGES_REQUESTED" => ("Changes Requested", 0xEF4444),
-                        "REVIEW_REQUIRED" => ("Review Required", 0xEAB308),
+                        "APPROVED" => ("Approved", p.status_success),
+                        "CHANGES_REQUESTED" => ("Changes Requested", p.status_danger),
+                        "REVIEW_REQUIRED" => ("Review Required", p.status_warning),
                         other => (other, p.text_muted),
                     };
                     el.child(
@@ -5875,8 +5823,8 @@ impl WorkspaceView {
                         }
                     };
                     let submit_bg = match self.pr_review_event {
-                        PrReviewEvent::Approve => 0x22C55E,
-                        PrReviewEvent::RequestChanges => 0xEF4444,
+                        PrReviewEvent::Approve => p.status_success,
+                        PrReviewEvent::RequestChanges => p.status_danger,
                         PrReviewEvent::Comment => p.accent_brand,
                     };
                     el.child(
@@ -5893,11 +5841,11 @@ impl WorkspaceView {
                             .child(
                                 div().flex().items_center().gap_1().children(
                                     [
-                                        (PrReviewEvent::Approve, "Approve", 0x22C55E),
+                                        (PrReviewEvent::Approve, "Approve", p.status_success),
                                         (
                                             PrReviewEvent::RequestChanges,
                                             "Request Changes",
-                                            0xEF4444,
+                                            p.status_danger,
                                         ),
                                         (PrReviewEvent::Comment, "Comment", p.accent_brand),
                                     ]
@@ -6010,9 +5958,9 @@ impl WorkspaceView {
                     let unresolved_file_count =
                         file_threads.iter().filter(|t| !t.is_resolved).count();
                     let bubble_bg = if unresolved_file_count > 0 {
-                        0xEAB308
+                        p.status_warning
                     } else {
-                        0x22C55E
+                        p.status_success
                     };
                     let bubble_label = if unresolved_file_count > 0 {
                         format!("{unresolved_file_count}")
@@ -6064,12 +6012,12 @@ impl WorkspaceView {
                                                 .rounded_sm()
                                                 .border_1()
                                                 .border_color(if is_viewed {
-                                                    color(0x22C55E)
+                                                    color(p.status_success)
                                                 } else {
                                                     color(p.border_subtle)
                                                 })
                                                 .bg(if is_viewed {
-                                                    color(0x22C55E)
+                                                    color(p.status_success)
                                                 } else {
                                                     color(p.bg_canvas)
                                                 })
@@ -6136,12 +6084,12 @@ impl WorkspaceView {
                                         })
                                         .child(
                                             div()
-                                                .text_color(color(0x22C55E))
+                                                .text_color(color(p.status_success))
                                                 .child(format!("+{}", diff.additions)),
                                         )
                                         .child(
                                             div()
-                                                .text_color(color(0xEF4444))
+                                                .text_color(color(p.status_danger))
                                                 .child(format!("-{}", diff.deletions)),
                                         ),
                                 ),
@@ -6188,9 +6136,9 @@ impl WorkspaceView {
                                     .child(
                                         div().w(px(6.)).h(px(6.)).rounded_sm().flex_shrink_0().bg(
                                             if t.is_resolved {
-                                                color(0x22C55E)
+                                                color(p.status_success)
                                             } else {
-                                                color(0xEAB308)
+                                                color(p.status_warning)
                                             },
                                         ),
                                     )
@@ -6256,7 +6204,7 @@ impl WorkspaceView {
             div()
                 .p_3()
                 .text_xs()
-                .text_color(color(0xEF4444))
+                .text_color(color(p.status_danger))
                 .child(err.clone())
                 .into_any_element()
         } else if self.pr_list.is_empty() {
@@ -6346,16 +6294,16 @@ impl WorkspaceView {
     fn render_pr_diff_viewer(&mut self, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
         let p = self.palette;
         let Some(detail) = &self.selected_pr else {
-            return div()
+            return chrome::island(p, p.bg_canvas)
                 .flex_1()
+                .min_w_0()
                 .min_h_0()
                 .w_full()
                 .flex()
-                .items_center()
-                .justify_center()
-                .text_sm()
-                .text_color(color(p.text_muted))
-                .child("Select a Pull Request from the sidebar to review its diff and threads.")
+                .flex_col()
+                .child(self.render_empty_canvas(Some(
+                    "Select a Pull Request from the sidebar to review its diff and threads.",
+                )))
                 .into_any_element();
         };
 
@@ -6365,16 +6313,16 @@ impl WorkspaceView {
             .and_then(|path| detail.files.iter().find(|d| &d.path == path));
 
         let Some(diff) = selected else {
-            return div()
+            return chrome::island(p, p.bg_canvas)
                 .flex_1()
+                .min_w_0()
                 .min_h_0()
                 .w_full()
                 .flex()
-                .items_center()
-                .justify_center()
-                .text_sm()
-                .text_color(color(p.text_muted))
-                .child("Select a changed file in the Pull Request sidebar.")
+                .flex_col()
+                .child(self.render_empty_canvas(Some(
+                    "Select a changed file in the Pull Request sidebar.",
+                )))
                 .into_any_element();
         };
 
@@ -6531,12 +6479,12 @@ impl WorkspaceView {
                     )
                     .child(
                         div()
-                            .text_color(color(0x22C55E))
+                            .text_color(color(p.status_success))
                             .child(format!("+{}", diff.additions)),
                     )
                     .child(
                         div()
-                            .text_color(color(0xEF4444))
+                            .text_color(color(p.status_danger))
                             .child(format!("-{}", diff.deletions)),
                     ),
             )
@@ -6626,12 +6574,12 @@ impl WorkspaceView {
                             .cursor_pointer()
                             .border_1()
                             .border_color(if is_viewed {
-                                color(0x22C55E)
+                                color(p.status_success)
                             } else {
                                 color(p.border_subtle)
                             })
                             .bg(if is_viewed {
-                                color(0x22C55E)
+                                color(p.status_success)
                             } else {
                                 color(p.bg_elevated)
                             })
@@ -6701,15 +6649,13 @@ impl WorkspaceView {
                 .into_any_element()
         };
 
-        div()
+        chrome::island(p, p.bg_canvas)
             .flex_1()
             .min_w_0()
             .min_h_0()
             .w_full()
-            .overflow_hidden()
             .flex()
             .flex_col()
-            .bg(color(p.bg_canvas))
             .child(pr_summary_bar)
             .when_some(pr_summary_panel, |el, panel| el.child(panel))
             .child(header)
@@ -7108,40 +7054,23 @@ impl WorkspaceView {
         let jump_line = thread.line.max(1);
         let is_remote = self.remote_repo.is_some();
 
-        div()
-            .id(SharedString::from(format!(
-                "{id_prefix}-pr-thread-card-{}",
-                thread.id
-            )))
-            .when(jump_on_click, |el| el.mx_4().my_2())
+        let accent_hex = if thread.is_resolved {
+            p.status_success
+        } else {
+            p.pr_unresolved
+        };
+        let status_label = if thread.is_resolved {
+            "Resolved"
+        } else {
+            "Unresolved"
+        };
+
+        let card_body = div()
             .p_3()
-            .rounded_md()
-            .bg(color(p.bg_surface))
-            .border_1()
-            .border_color(color(p.border_subtle))
-            .border_l_4()
-            .border_color(if thread.is_resolved {
-                color(0x22C55E)
-            } else {
-                color(0xEAB308)
-            })
             .font_family(SharedString::from(self.settings.font_family.clone()))
             .text_size(px(f32::from(
                 self.settings.font_size.saturating_sub(1).max(10),
             )))
-            .when(jump_on_click && !is_remote, |el| {
-                el.cursor_pointer()
-                    .on_click(cx.listener(move |view, _, window, cx| {
-                        if !view.editor_inline_pr_cards_enabled {
-                            view.editor_pr_threads_visible = true;
-                        }
-                        view.open_file_at_line(&jump_path, jump_line, 1, window, cx);
-                        cx.notify();
-                    }))
-            })
-            .on_mouse_down(gpui_kit::MouseButton::Left, |_, _, cx| {
-                cx.stop_propagation();
-            })
             .flex()
             .flex_col()
             .gap_2()
@@ -7155,95 +7084,84 @@ impl WorkspaceView {
                     .gap_2()
                     .text_xs()
                     .child(
-                        div()
-                            .text_color(if thread.is_resolved {
-                                color(0x22C55E)
-                            } else {
-                                color(0xEAB308)
-                            })
-                            .child(if thread.is_resolved {
-                                "Resolved"
-                            } else {
-                                "Unresolved"
-                            }),
+                        chrome::pill_badge(
+                            accent_hex,
+                            with_alpha(accent_hex, 0x20),
+                            with_alpha(accent_hex, 0x4D),
+                        )
+                        .child(status_label),
                     )
                     .child(
                         div()
                             .flex()
                             .flex_wrap()
                             .items_center()
-                            .gap_1()
+                            .gap_1p5()
                             .text_xs()
                             .when(!thread.is_resolved, |el| {
                                 el.child(
-                                    div()
-                                        .id(SharedString::from(format!(
+                                    chrome::button(
+                                        SharedString::from(format!(
                                             "{id_prefix}-pr-thread-reply-{}",
                                             thread.id
-                                        )))
-                                        .px_2()
-                                        .py(px(2.))
-                                        .rounded_sm()
-                                        .cursor_pointer()
-                                        .bg(color(p.bg_elevated))
-                                        .text_color(color(p.text_primary))
-                                        .on_click(cx.listener(move |view, _, window, cx| {
-                                            view.replying_thread_id = Some(thread_id_reply.clone());
-                                            view.pr_input
-                                                .update(cx, |s, cx| s.set_value("", window, cx));
-                                            view.pr_input.update(cx, |s, cx| s.focus(window, cx));
-                                            view.sync_editor_pr_spacers(cx);
-                                            cx.stop_propagation();
-                                            cx.notify();
-                                        }))
-                                        .child("Reply"),
+                                        )),
+                                        p,
+                                        ButtonTone::Secondary,
+                                    )
+                                    .py(px(2.))
+                                    .on_click(cx.listener(move |view, _, window, cx| {
+                                        view.replying_thread_id = Some(thread_id_reply.clone());
+                                        view.pr_input
+                                            .update(cx, |s, cx| s.set_value("", window, cx));
+                                        view.pr_input.update(cx, |s, cx| s.focus(window, cx));
+                                        view.sync_editor_pr_spacers(cx);
+                                        cx.stop_propagation();
+                                        cx.notify();
+                                    }))
+                                    .child("Reply"),
                                 )
                             })
                             .child(
-                                div()
-                                    .id(SharedString::from(format!(
+                                chrome::button(
+                                    SharedString::from(format!(
                                         "{id_prefix}-pr-thread-resolve-{}",
                                         thread.id
-                                    )))
-                                    .px_2()
-                                    .py(px(2.))
-                                    .rounded_sm()
-                                    .cursor_pointer()
-                                    .bg(color(p.bg_elevated))
-                                    .text_color(color(p.text_muted))
-                                    .on_click(cx.listener(move |view, _, window, cx| {
-                                        view.toggle_pr_thread_resolved(
-                                            thread_id_resolve.clone(),
-                                            next_resolved,
-                                            pr_number,
-                                            window,
-                                            cx,
-                                        );
-                                        cx.stop_propagation();
-                                    }))
-                                    .child(if thread.is_resolved {
-                                        "Unresolve"
-                                    } else {
-                                        "Resolve"
-                                    }),
+                                    )),
+                                    p,
+                                    ButtonTone::Ghost,
+                                )
+                                .py(px(2.))
+                                .on_click(cx.listener(move |view, _, window, cx| {
+                                    view.toggle_pr_thread_resolved(
+                                        thread_id_resolve.clone(),
+                                        next_resolved,
+                                        pr_number,
+                                        window,
+                                        cx,
+                                    );
+                                    cx.stop_propagation();
+                                }))
+                                .child(if thread.is_resolved {
+                                    "Unresolve"
+                                } else {
+                                    "Resolve"
+                                }),
                             )
                             .child(
-                                div()
-                                    .id(SharedString::from(format!(
+                                chrome::button(
+                                    SharedString::from(format!(
                                         "{id_prefix}-pr-thread-copy-{}",
                                         thread.id
-                                    )))
-                                    .px_2()
-                                    .py(px(2.))
-                                    .rounded_sm()
-                                    .cursor_pointer()
-                                    .bg(color(p.accent_brand))
-                                    .text_color(color(p.bg_canvas))
-                                    .on_click(cx.listener(move |view, _, _, cx| {
-                                        view.copy_pr_threads_for_agent(&[&thread_copy], cx);
-                                        cx.stop_propagation();
-                                    }))
-                                    .child("Copy for Agent"),
+                                    )),
+                                    p,
+                                    ButtonTone::Primary,
+                                )
+                                .py(px(2.))
+                                .on_click(cx.listener(move |view, _, _, cx| {
+                                    view.copy_pr_threads_for_agent(&[&thread_copy], cx);
+                                    cx.stop_propagation();
+                                }))
+                                .child("Copy for Agent"),
                             ),
                     ),
             )
@@ -7252,7 +7170,7 @@ impl WorkspaceView {
                     .flex()
                     .flex_col()
                     .gap_1()
-                    .pt_1()
+                    .pt_1p5()
                     .border_t_1()
                     .border_color(color(p.border_subtle))
                     .child(
@@ -7269,16 +7187,16 @@ impl WorkspaceView {
                             )
                             .when(c.author_is_bot, |el| {
                                 el.child(
-                                    div()
-                                        .px(px(4.))
-                                        .py(px(1.))
-                                        .rounded_sm()
-                                        .bg(color(p.bg_elevated))
-                                        .border_1()
-                                        .border_color(color(p.border_subtle))
-                                        .text_xs()
-                                        .text_color(color(p.accent_brand))
-                                        .child("BOT"),
+                                    chrome::pill_badge(
+                                        p.accent_brand,
+                                        p.accent_tint,
+                                        p.accent_border,
+                                    )
+                                    .flex()
+                                    .items_center()
+                                    .gap_1()
+                                    .child(Icon::new(IconName::Bot).size(px(11.)))
+                                    .child("BOT"),
                                 )
                             }),
                     )
@@ -7313,53 +7231,62 @@ impl WorkspaceView {
                                 .items_center()
                                 .gap_2()
                                 .child(
-                                    div()
-                                        .id(SharedString::from(format!(
+                                    chrome::button(
+                                        SharedString::from(format!(
                                             "{id_prefix}-pr-reply-send-{}",
                                             thread.id
-                                        )))
-                                        .px_3()
-                                        .py(px(4.))
-                                        .rounded_sm()
-                                        .cursor_pointer()
-                                        .bg(color(p.accent_brand))
-                                        .text_xs()
-                                        .text_color(color(p.bg_canvas))
-                                        .on_click(cx.listener(move |view, _, window, cx| {
-                                            view.submit_pr_reply(
-                                                tid.clone(),
-                                                pr_number,
-                                                window,
-                                                cx,
-                                            );
-                                            cx.stop_propagation();
-                                        }))
-                                        .child("Send Reply"),
+                                        )),
+                                        p,
+                                        ButtonTone::Primary,
+                                    )
+                                    .on_click(cx.listener(move |view, _, window, cx| {
+                                        view.submit_pr_reply(tid.clone(), pr_number, window, cx);
+                                        cx.stop_propagation();
+                                    }))
+                                    .child("Send Reply"),
                                 )
                                 .child(
-                                    div()
-                                        .id(SharedString::from(format!(
+                                    chrome::button(
+                                        SharedString::from(format!(
                                             "{id_prefix}-pr-reply-cancel-{}",
                                             thread.id
-                                        )))
-                                        .px_2()
-                                        .py(px(4.))
-                                        .rounded_sm()
-                                        .cursor_pointer()
-                                        .text_xs()
-                                        .text_color(color(p.text_muted))
-                                        .on_click(cx.listener(|view, _, _, cx| {
-                                            view.replying_thread_id = None;
-                                            view.sync_editor_pr_spacers(cx);
-                                            cx.stop_propagation();
-                                            cx.notify();
-                                        }))
-                                        .child("Cancel"),
+                                        )),
+                                        p,
+                                        ButtonTone::Ghost,
+                                    )
+                                    .on_click(cx.listener(|view, _, _, cx| {
+                                        view.replying_thread_id = None;
+                                        view.sync_editor_pr_spacers(cx);
+                                        cx.stop_propagation();
+                                        cx.notify();
+                                    }))
+                                    .child("Cancel"),
                                 ),
                         ),
                 )
-            })
-            .into_any_element()
+            });
+
+        chrome::accent_card(
+            SharedString::from(format!("{id_prefix}-pr-thread-card-{}", thread.id)),
+            p,
+            accent_hex,
+            card_body,
+        )
+        .when(jump_on_click, |el| el.mx_4().my_2())
+        .when(jump_on_click && !is_remote, |el| {
+            el.cursor_pointer()
+                .on_click(cx.listener(move |view, _, window, cx| {
+                    if !view.editor_inline_pr_cards_enabled {
+                        view.editor_pr_threads_visible = true;
+                    }
+                    view.open_file_at_line(&jump_path, jump_line, 1, window, cx);
+                    cx.notify();
+                }))
+        })
+        .on_mouse_down(gpui_kit::MouseButton::Left, |_, _, cx| {
+            cx.stop_propagation();
+        })
+        .into_any_element()
     }
 }
 
@@ -7597,6 +7524,21 @@ fn clamp_zoomed_font_size(base: u16, offset: i16) -> u16 {
     (base_i + offset).clamp(9, 28) as u16
 }
 
+fn compute_terminal_cols(
+    viewport_w: f32,
+    sidebar_visible: bool,
+    sidebar_width: f32,
+    char_w: f32,
+) -> u16 {
+    let sidebar_deduction = if sidebar_visible {
+        sidebar_width + SHELL_GUTTER
+    } else {
+        0.0
+    };
+    let avail_w = (viewport_w - (SHELL_GUTTER * 2.0) - sidebar_deduction - 20.0).max(160.0);
+    ((avail_w / char_w).floor() as i32 - 2).clamp(20, 300) as u16
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
@@ -7652,5 +7594,15 @@ mod tests {
         assert_eq!(super::clamp_zoomed_font_size(13, 3), 16);
         assert_eq!(super::clamp_zoomed_font_size(13, -10), 9);
         assert_eq!(super::clamp_zoomed_font_size(13, 50), 28);
+    }
+
+    #[test]
+    fn terminal_cols_accounts_for_island_gutters_and_dynamic_sidebar_width() {
+        let without_sidebar = super::compute_terminal_cols(1280.0, false, 280.0, 8.0);
+        let with_sidebar = super::compute_terminal_cols(1280.0, true, 280.0, 8.0);
+        let with_wide_sidebar = super::compute_terminal_cols(1280.0, true, 420.0, 8.0);
+        assert!(without_sidebar > with_sidebar);
+        assert!(with_sidebar > with_wide_sidebar);
+        assert!(super::compute_terminal_cols(200.0, true, 280.0, 8.0) >= 20);
     }
 }

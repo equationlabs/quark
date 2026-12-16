@@ -61,7 +61,7 @@ pub fn resolve_terminal_colors(
     show_cursor: bool,
 ) -> (u32, Option<u32>) {
     if span.is_cursor && show_cursor {
-        return (palette.bg_canvas, Some(palette.accent_brand));
+        return (palette.accent_fg, Some(palette.accent_brand));
     }
 
     let fg = if span.dim && span.fg == TerminalColor::Default {
@@ -88,13 +88,13 @@ pub fn resolve_terminal_fg(color: TerminalColor, palette: &QuarkPalette) -> u32 
         TerminalColor::Default => palette.text_primary,
         TerminalColor::Rgb(r, g, b) => (u32::from(r) << 16) | (u32::from(g) << 8) | u32::from(b),
         TerminalColor::Named(idx) => match idx {
-            0 => 0x1E222B,
-            1 => 0xEF4444,
-            2 => 0x22C55E,
-            3 => 0xEAB308,
-            4 => 0x3B82F6,
-            5 => 0xC084FC,
-            6 => 0x38BDF8,
+            0 => palette.bg_elevated,
+            1 => palette.status_danger,
+            2 => palette.status_success,
+            3 => palette.status_warning,
+            4 => 0x60A5FA,
+            5 => 0xD89CF6,
+            6 => palette.accent_brand,
             7 => palette.text_primary,
             8 => palette.text_muted,
             9 => 0xF87171,

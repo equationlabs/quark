@@ -11,7 +11,7 @@
     * **Windows (`v1.1.0+`):** `%LOCALAPPDATA%\Quark\`.
 * **Layout & Visual Defaults:**
   * One native window per repository/workspace.
-  * **3-View Sidebar** (*Files*, *Changes*, *Pull Requests*) + **Activity Rail** default to the **right** side (configurable).
+  * **3-View Collapsible Sidebar Island** (*Files*, *Changes*, *Pull Requests*) defaults to the **right** side (configurable), paired with the top **Segmented Mode Switcher** in the titlebar.
   * **Nerd Font with ligatures** enabled by default (`FiraCode Nerd Font`, `CaskaydiaCove Nerd Font`, or `Google Sans Code`).
 * **Shared Diff + Inline Threads Engine:** Reuse the exact same diff + inline-card component for both local *Changes* and GitHub *Pull Requests*.
 * **Live Reload:** External disk edits from the user's CLI agent must auto-reload clean buffers and refresh Git status/diffs without losing scroll position or pending comments.
