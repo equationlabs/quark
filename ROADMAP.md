@@ -114,24 +114,29 @@ Quark follows **SemVer** strictly, releasing each milestone incrementally (`v0.1
 - [x] Automated Desktop UI E2E / regression test suite (GPUI headless `TestAppContext` / `#[gpui::test]` flows + macOS smoke tests) integrated into CI and locally with the Makefile when possible
 
 ### `v0.22.0` — Milestone 21: Brand, Trademark & Asset Verification
-- [ ] Verify the **Quark** name, brand marks, and app/logo SVGs (`assets/quark_logo*.svg`, `assets/quark_app_icon.svg`) against existing trademarks and developer/code-review tools to avoid conflicts
-- [ ] Audit embedded images, icons, and third-party visual assets for license compliance and attribution
+- [x] Verify the **Quark** name, brand marks, and app/logo SVGs (`assets/quark_logo*.svg`, `assets/quark_app_icon.svg`) against existing trademarks and developer/code-review tools to avoid conflicts
+- [x] Audit embedded images, icons, and third-party visual assets for license compliance and attribution
 
 ### `v0.23.0` — Milestone 22: Security Audit & Hardening
 > **Note:** Execute this audit by explicitly triggering the installed `/security-audit` skill (`security-audit`).
 - [ ] Run a comprehensive security audit across all crates (`quark-core`, `quark-git`, `quark-github`, `quark-terminal`, `quark-ui`, `quark`) covering command/argument injection (`gh`, `git`, PTY), path traversal, symlink/file-watcher handling, clipboard/URL parsing, and dependency advisories
 - [ ] Remediate any critical/high findings and document security invariants and regression tests
 
-### `v0.24.0` — Milestone 23: Landing Page & Publishing Pipeline
+### `v0.24.0` — Milestone 23: Landing Page, Publishing Pipeline & Release Distribution Security
 - [ ] Lightweight landing & download page (`quark.equationlabs.io`, domain TBD) showcasing Quark features and GitHub Release downloads
 - [ ] Automated build and publishing pipeline (e.g., Cloudflare Pages)
+- [ ] Validate end-to-end native macOS desktop app distribution workflow (Apple Developer Program enrollment, Gatekeeper requirements, `.app`/`.dmg` release lifecycle, and update/delivery best practices)
+- [ ] Harden distributable artifact security: Apple Developer ID code signing (Hardened Runtime + timestamp), Apple notarization & stapling (`notarytool` / `stapler`), and published SHA-256 checksums / provenance attestations
+- [ ] Protect official artifacts against malicious forks and impersonation (canonical Bundle ID & Apple Team ID verification, GitHub Artifact Attestations / Sigstore provenance bound to the official repository, and clear download verification instructions for users)
+- [ ] Run final live USPTO TSDR / EUIPO eSearch Plus sanity check for `QUARK` (Class 9 — developer tools / code review), lock in canonical Bundle ID (`io.equationlabs.quark`), and complete repository rename to `equationlabs/quark`
 
 ### `v0.25.0` — Milestone 24: Homebrew Distribution
 - [ ] Homebrew Cask (`brew install --cask quark`) tap/formula structure, live-check, and SHA-256 verification pointing to GitHub Releases
 - [ ] Automate or document Cask bump workflow as part of the PR-driven release process
 
 ### `v1.0.0` — Milestone 25: Native macOS Packaging & Distribution
-- [ ] Native macOS `.app` bundle (`Quark.app`, `.icns` generated from `assets/quark_app_icon.svg`)
+- [ ] Sync `assets/quark_app_icon.svg` squircle tile colors (`#181B22`/`#272C36` -> Warm Carbon `#141416`/`#28282E`) before generating `.icns`
+- [ ] Native macOS `.app` bundle (`Quark.app`, `.icns` generated from `assets/quark_app_icon.svg`) bundling `LICENSE` and `THIRD_PARTY_NOTICES.md` inside `Quark.app/Contents/Resources/` for ISC/Apache-2.0 binary compliance
 - [ ] `.dmg` distribution via GitHub Releases
 - [ ] Optional command-line launcher (*Install Command-Line Launcher...* -> `quark [path]` opening `Quark.app`)
 

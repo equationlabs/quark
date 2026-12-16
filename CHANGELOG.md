@@ -5,6 +5,15 @@ All notable changes to **Quark IDE** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.22.0] - 2026-12-16
+
+### Added
+- `THIRD_PARTY_NOTICES.md`: Added centralized third-party license attributions and trademark notices covering Lucide Icons (ISC License via `gpui-kit`), Simple Icons (CC0-1.0 artwork dedication + nominative trademark disclaimer for the 12 embedded language file-type SVGs), `gpui-kit` / `gpui` (Apache-2.0), and `cargo-deny` crate auditing.
+
+### Changed
+- `README.md`: Linked `THIRD_PARTY_NOTICES.md` under the License section.
+- `ROADMAP.md`: Completed Milestone 21 (`v0.22.0` — Brand, Trademark & Asset Verification), expanded `v0.24.0` with native macOS distribution security, Apple Developer signing/notarization, anti-fork provenance/attestations, and final USPTO/EUIPO sanity check, and added binary notice bundling (`LICENSE` + `THIRD_PARTY_NOTICES.md`) plus Warm Carbon app icon alignment to `v1.0.0`.
+
 ## [0.21.0] - 2026-12-16
 
 ### Added

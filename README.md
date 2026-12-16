@@ -64,7 +64,7 @@ Contributions are welcome! Please read [CONTRIBUTING.md](./CONTRIBUTING.md) for 
 
 ## License
 
-**Quark** is licensed under the **Apache License, Version 2.0** — see [LICENSE](./LICENSE) for details.
+**Quark** is licensed under the **Apache License, Version 2.0** — see [LICENSE](./LICENSE) and [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md) for details.
 
 ---
 
