@@ -476,7 +476,23 @@ impl WorkspaceView {
                             .child(format!("+{} -{}", diff.additions, diff.deletions)),
                     )
                     .when(show_stage_toggle, |el| {
+                        let discard_path = stage_path.clone();
                         el.child(
+                            div()
+                                .id(("discard-change", idx))
+                                .px_1()
+                                .rounded_sm()
+                                .cursor_pointer()
+                                .bg(color(p.bg_elevated))
+                                .text_color(color(p.status_warning))
+                                .hover(|s| s.bg(color(p.bg_hover)))
+                                .on_click(cx.listener(move |view, _, window, cx| {
+                                    cx.stop_propagation();
+                                    view.discard_file_changes(discard_path.clone(), window, cx);
+                                }))
+                                .child("↺"),
+                        )
+                        .child(
                             div()
                                 .id((toggle_id_prefix, idx))
                                 .px_1()

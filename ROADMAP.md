@@ -107,7 +107,7 @@ Quark follows **SemVer** strictly, releasing each milestone incrementally (`v0.1
 - [x] Audit oversized modules/structs across the workspace (such as `crates/quark-ui/src/workspace.rs`) and establish clear modularization boundaries and refactoring guidelines to prevent monolithic files
 
 ### `v0.20.0` — Milestone 19: UX Refining
-- [ ] Iterative user-experience refinement pass across Editor, Diff, Pull Requests, Sidebar, Overlays, and Welcome Window based on real-world usage feedback and micro-interaction polish
+- [x] Iterative user-experience refinement pass across Editor, Diff, Pull Requests, Sidebar, Overlays, and Welcome Window based on real-world usage feedback and micro-interaction polish (PRs as default primary view, 50/50 split diff with independent horizontal scrollbars, local file rollback in Files & Changes, modified filename status coloring, PR list/detail loading overlays without auto-selection)
 
 ### `v0.21.0` — Milestone 20: Test Coverage Audit & Desktop UI E2E Testing
 - [ ] Audit unit & integration test coverage across all crates (`cargo-llvm-cov`) and close critical coverage gaps

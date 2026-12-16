@@ -83,7 +83,7 @@ impl LaunchConfig {
     pub fn local(repo_root: PathBuf) -> Self {
         Self {
             repo_root,
-            initial_view: SidebarView::Files,
+            initial_view: SidebarView::PullRequests,
             pr_number: None,
             remote_repo: None,
         }

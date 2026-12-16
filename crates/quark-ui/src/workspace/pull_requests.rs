@@ -57,6 +57,8 @@ impl PrThreadFilter {
 pub(super) struct PullRequestState {
     pub(super) list: Vec<PullRequestSummary>,
     pub(super) loading: bool,
+    pub(super) list_loading: bool,
+    pub(super) detail_loading: bool,
     pub(super) error: Option<String>,
     pub(super) loaded_once: bool,
     pub(super) selected: Option<PullRequestDetail>,
@@ -78,6 +80,7 @@ pub(super) struct PullRequestState {
     pub(super) pending_scroll_thread: Option<String>,
 }
 
+#[cfg(test)]
 /// Pure selection heuristic: explicit `auto_select` > currently open PR > PR matching active Git branch.
 pub(super) fn select_target_pr_number(
     auto_select: Option<u64>,
@@ -125,10 +128,11 @@ impl WorkspaceView {
         cx: &mut Context<Self>,
     ) {
         self.pull_requests.loading = true;
+        self.pull_requests.list_loading = true;
         self.pull_requests.error = None;
         self.pull_requests.loaded_once = true;
         let client = self.gh_client();
-        let current_branch = self.repo_snapshot.as_ref().and_then(|s| s.branch.clone());
+        let _current_branch = self.repo_snapshot.as_ref().and_then(|s| s.branch.clone());
         let already_selected = self
             .pull_requests
             .selected
@@ -143,14 +147,10 @@ impl WorkspaceView {
 
             let _ = this.update_in(cx, |view, window, cx| {
                 view.pull_requests.loading = false;
+                view.pull_requests.list_loading = false;
                 match result {
                     Ok(prs) => {
-                        let target_pr = select_target_pr_number(
-                            auto_select,
-                            already_selected,
-                            current_branch.as_deref(),
-                            &prs,
-                        );
+                        let target_pr = auto_select.or(already_selected);
                         view.pull_requests.list = prs;
                         view.pull_requests.error = None;
                         if let Some(num) = target_pr {
@@ -220,6 +220,7 @@ impl WorkspaceView {
         cx: &mut Context<Self>,
     ) {
         self.pull_requests.loading = true;
+        self.pull_requests.detail_loading = true;
         self.pull_requests.error = None;
         let client = self.gh_client();
 
@@ -231,6 +232,7 @@ impl WorkspaceView {
 
             let _ = this.update_in(cx, |view, _window, cx| {
                 view.pull_requests.loading = false;
+                view.pull_requests.detail_loading = false;
                 match result {
                     Ok(detail) => {
                         let switched_pr = view
@@ -286,6 +288,7 @@ impl WorkspaceView {
 
             let _ = this.update_in(cx, |view, window, cx| {
                 view.pull_requests.loading = false;
+                view.pull_requests.list_loading = false;
                 match result {
                     Ok(()) => {
                         view.pull_requests.replying_thread_id = None;
@@ -325,6 +328,7 @@ impl WorkspaceView {
 
             let _ = this.update_in(cx, |view, window, cx| {
                 view.pull_requests.loading = false;
+                view.pull_requests.list_loading = false;
                 match result {
                     Ok(()) => {
                         view.shell.status_message = Some(if resolved {
@@ -371,6 +375,7 @@ impl WorkspaceView {
 
             let _ = this.update_in(cx, |view, window, cx| {
                 view.pull_requests.loading = false;
+                view.pull_requests.list_loading = false;
                 match result {
                     Ok(()) => {
                         view.pull_requests.new_comment = None;

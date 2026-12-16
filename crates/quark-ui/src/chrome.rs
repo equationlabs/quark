@@ -88,6 +88,48 @@ pub fn button(id: impl Into<ElementId>, p: QuarkPalette, tone: ButtonTone) -> St
     }
 }
 
+pub fn loading_overlay(
+    id: impl Into<ElementId>,
+    p: QuarkPalette,
+    label: impl Into<gpui_kit::SharedString>,
+) -> gpui_kit::AnyElement {
+    use gpui_kit::component::Icon;
+    use gpui_kit::component::spinner::Spinner;
+    use gpui_kit::component::{Sizable as _, Size};
+
+    let label: gpui_kit::SharedString = label.into();
+    div()
+        .id(id)
+        .absolute()
+        .inset_0()
+        .bg(rgba_color(with_alpha(p.bg_canvas, 0xCC)))
+        .flex()
+        .items_center()
+        .justify_center()
+        .occlude()
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap_4()
+                .child(
+                    Spinner::new()
+                        .icon(Icon::default().path("brand/quark_logo.svg"))
+                        .with_size(Size::Size(px(128.)))
+                        .color(color(p.accent_brand).into()),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .font_weight(gpui_kit::FontWeight::MEDIUM)
+                        .text_color(color(p.text_primary))
+                        .child(label),
+                ),
+        )
+        .into_any_element()
+}
+
 /// Compact `28×28` icon-only chrome trigger with active tinting and hover feedback.
 #[must_use]
 pub fn icon_button(id: impl Into<ElementId>, p: QuarkPalette, active: bool) -> Stateful<Div> {

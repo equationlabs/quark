@@ -221,6 +221,8 @@ impl WorkspaceView {
             pull_requests: PullRequestState {
                 list: Vec::new(),
                 loading: false,
+                list_loading: false,
+                detail_loading: false,
                 error: None,
                 loaded_once: false,
                 selected: None,

@@ -71,6 +71,14 @@ impl WorkspaceView {
 
         let mode_items = [
             (
+                "mode-prs",
+                IconName::GitPullRequest,
+                "PRs",
+                SidebarView::PullRequests,
+                pr_badge_count,
+                unresolved_pr_count > 0,
+            ),
+            (
                 "mode-files",
                 IconName::Folder,
                 "Files",
@@ -85,14 +93,6 @@ impl WorkspaceView {
                 SidebarView::Changes,
                 modified_count,
                 false,
-            ),
-            (
-                "mode-prs",
-                IconName::GitPullRequest,
-                "PRs",
-                SidebarView::PullRequests,
-                pr_badge_count,
-                unresolved_pr_count > 0,
             ),
         ];
 
@@ -484,7 +484,9 @@ impl WorkspaceView {
                                 }
                             })
                             .text_xs()
-                            .text_color(if is_active {
+                            .text_color(if let Some((_, badge_color)) = badge {
+                                color(badge_color)
+                            } else if is_active {
                                 color(p.text_primary)
                             } else if node.is_dir {
                                 color(p.text_secondary)
@@ -540,12 +542,35 @@ impl WorkspaceView {
                                     format!("✓{bubble_total}")
                                 };
                                 let bubble_path = node.path.clone();
+                                let discard_path = node.path.clone();
 
                                 div()
                                     .flex()
                                     .items_center()
                                     .gap_1()
                                     .flex_shrink_0()
+                                    .when(!node.is_dir && badge.is_some(), |el| {
+                                        el.child(
+                                            div()
+                                                .id(("files-discard", idx))
+                                                .px_1()
+                                                .rounded_sm()
+                                                .cursor_pointer()
+                                                .text_color(color(p.status_warning))
+                                                .hover(|s| s.bg(color(p.bg_hover)))
+                                                .on_click(cx.listener(
+                                                    move |view, _, window, cx| {
+                                                        cx.stop_propagation();
+                                                        view.discard_file_changes(
+                                                            discard_path.clone(),
+                                                            window,
+                                                            cx,
+                                                        );
+                                                    },
+                                                ))
+                                                .child("↺"),
+                                        )
+                                    })
                                     .when(bubble_total > 0, |el| {
                                         el.child(
                                             chrome::pill_badge(

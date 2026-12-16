@@ -3,6 +3,7 @@
 use std::path::Path;
 
 use gpui_kit::component::input::Textarea;
+use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::text::TextView;
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
@@ -28,6 +29,7 @@ impl WorkspaceView {
         let p = self.palette;
         let Some(detail) = &self.pull_requests.selected else {
             return chrome::island(p, p.bg_canvas)
+                .relative()
                 .flex_1()
                 .min_w_0()
                 .min_h_0()
@@ -37,6 +39,13 @@ impl WorkspaceView {
                 .child(self.render_empty_canvas(Some(
                     "Select a Pull Request from the sidebar to review its diff and threads.",
                 )))
+                .when(self.pull_requests.detail_loading, |el| {
+                    el.child(chrome::loading_overlay(
+                        "pr-detail-loading-overlay",
+                        p,
+                        "Loading Pull Request...",
+                    ))
+                })
                 .into_any_element();
         };
 
@@ -139,7 +148,7 @@ impl WorkspaceView {
                         .id("pr-summary-body-scroll")
                         .w_full()
                         .h(px(self.pull_requests.summary_height))
-                        .overflow_y_scroll()
+                        .overflow_scroll()
                         .px_4()
                         .py_3()
                         .bg(color(p.bg_canvas))
@@ -377,6 +386,9 @@ impl WorkspaceView {
             div()
                 .id("pr-diff-scroll-area")
                 .flex_1()
+                .w_full()
+                .min_w_0()
+                .min_h_0()
                 .overflow_y_scroll()
                 .track_scroll(&self.pull_requests.diff_scroll)
                 .font_family(SharedString::from(self.settings.font_family.clone()))
@@ -386,6 +398,7 @@ impl WorkspaceView {
         };
 
         chrome::island(p, p.bg_canvas)
+            .relative()
             .flex_1()
             .min_w_0()
             .min_h_0()
@@ -396,6 +409,13 @@ impl WorkspaceView {
             .when_some(pr_summary_panel, |el, panel| el.child(panel))
             .child(header)
             .child(body)
+            .when(self.pull_requests.detail_loading, |el| {
+                el.child(chrome::loading_overlay(
+                    "pr-detail-loading-overlay",
+                    p,
+                    "Loading Pull Request...",
+                ))
+            })
             .into_any_element()
     }
 
@@ -428,31 +448,69 @@ impl WorkspaceView {
         ));
 
         if self.changes.diff_mode == DiffMode::Split {
+            let mut left_cells: Vec<gpui_kit::AnyElement> = Vec::new();
+            let mut right_cells: Vec<gpui_kit::AnyElement> = Vec::new();
+            let flush_segment =
+                |items: &mut Vec<(Option<String>, gpui_kit::AnyElement)>,
+                 left: &mut Vec<gpui_kit::AnyElement>,
+                 right: &mut Vec<gpui_kit::AnyElement>| {
+                    if left.is_empty() && right.is_empty() {
+                        return;
+                    }
+                    let seg = div()
+                        .w_full()
+                        .flex()
+                        .flex_row()
+                        .child(
+                            div().flex_1().min_w_0().overflow_x_scrollbar().child(
+                                div()
+                                    .min_w_full()
+                                    .flex()
+                                    .flex_col()
+                                    .children(std::mem::take(left)),
+                            ),
+                        )
+                        .child(
+                            div().flex_1().min_w_0().overflow_x_scrollbar().child(
+                                div()
+                                    .min_w_full()
+                                    .flex()
+                                    .flex_col()
+                                    .children(std::mem::take(right)),
+                            ),
+                        );
+                    items.push((None, seg.into_any_element()));
+                };
+
             for (r_idx, row) in build_split_rows(hunk).into_iter().enumerate() {
                 let right_new_line = row.right.as_ref().and_then(|l| l.new_lineno);
-                let split_row = div()
-                    .w_full()
-                    .flex()
-                    .flex_row()
-                    .child(self.render_pr_split_cell(
-                        file_path,
-                        hunk,
-                        row.left.as_ref(),
-                        (h_idx * 10_000) + r_idx * 2,
-                        false,
-                        cx,
-                    ))
-                    .child(self.render_pr_split_cell(
-                        file_path,
-                        hunk,
-                        row.right.as_ref(),
-                        (h_idx * 10_000) + r_idx * 2 + 1,
-                        true,
-                        cx,
-                    ));
-                items.push((None, split_row.into_any_element()));
+                left_cells.push(self.render_pr_split_cell(
+                    file_path,
+                    hunk,
+                    row.left.as_ref(),
+                    (h_idx * 10_000) + r_idx * 2,
+                    false,
+                    cx,
+                ));
+                right_cells.push(self.render_pr_split_cell(
+                    file_path,
+                    hunk,
+                    row.right.as_ref(),
+                    (h_idx * 10_000) + r_idx * 2 + 1,
+                    true,
+                    cx,
+                ));
 
                 if let Some(new_line) = right_new_line {
+                    let has_threads = file_threads.iter().any(|t| t.line == new_line);
+                    let has_draft = self
+                        .pull_requests
+                        .new_comment
+                        .as_ref()
+                        .is_some_and(|d| d.file_path == file_path && d.end_line == new_line);
+                    if has_threads || has_draft {
+                        flush_segment(&mut items, &mut left_cells, &mut right_cells);
+                    }
                     for thread in file_threads.iter().filter(|t| t.line == new_line) {
                         items.push((
                             Some(thread.id.clone()),
@@ -477,6 +535,7 @@ impl WorkspaceView {
                     }
                 }
             }
+            flush_segment(&mut items, &mut left_cells, &mut right_cells);
             return items;
         }
 
@@ -587,6 +646,7 @@ impl WorkspaceView {
         items
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn render_pr_split_cell(
         &self,
         file_path: &Path,
@@ -599,9 +659,7 @@ impl WorkspaceView {
         let p = self.palette;
         let Some(line) = line else {
             return div()
-                .flex_1()
-                .min_w_0()
-                .overflow_hidden()
+                .min_w_full()
                 .min_h(px(22.))
                 .bg(color(p.bg_surface))
                 .border_r_1()
@@ -621,15 +679,13 @@ impl WorkspaceView {
         let hunk_ctx = extract_hunk_context(hunk, target_line, target_line);
 
         div()
-            .flex_1()
-            .min_w_0()
+            .min_w_full()
             .min_h(px(22.))
             .flex()
             .items_center()
             .bg(bg)
             .border_r_1()
             .border_color(color(p.border_subtle))
-            .overflow_hidden()
             .child(
                 div()
                     .id(("pr-split-add-comment", elem_id))
@@ -679,10 +735,8 @@ impl WorkspaceView {
             )
             .child(
                 div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .pr_3()
+                    .whitespace_nowrap()
+                    .pr_4()
                     .text_color(color(p.text_primary))
                     .child(line.content.clone()),
             )

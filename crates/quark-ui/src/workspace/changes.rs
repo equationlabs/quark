@@ -278,6 +278,27 @@ impl WorkspaceView {
         cx.notify();
     }
 
+    pub(super) fn discard_file_changes(
+        &mut self,
+        rel_path: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match quark_git::discard_file_changes(&self.repo_root, &rel_path) {
+            Ok(()) => {
+                let abs_path = self.repo_root.join(&rel_path);
+                self.reload_active_tab_from_disk(&abs_path, window, cx);
+                self.refresh_repo_and_tree();
+                self.shell.status_message =
+                    Some(format!("Discarded changes in {}", rel_path.display()));
+            }
+            Err(err) => {
+                self.shell.status_message = Some(format!("Rollback failed: {err}"));
+            }
+        }
+        cx.notify();
+    }
+
     pub(super) fn stage_all_files(&mut self, cx: &mut Context<Self>) {
         match stage_all(&self.repo_root) {
             Ok(()) => {

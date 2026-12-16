@@ -5,6 +5,21 @@ All notable changes to **Quark IDE** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.20.0] - 2026-12-16
+
+### Added
+- `crates/quark-git`: Added `discard_file_changes(root, rel_path)` to revert tracked files to `HEAD` (discarding staged and unstaged changes) and remove untracked files.
+- `crates/quark-ui`: Added contextual local rollback (`↺`) buttons in both the **Files** tree and **Changes** sidebar, automatically reloading open tabs and refreshing repository state.
+- `crates/quark-ui`: Added `chrome::loading_overlay` featuring a large rotating Quark logo spinner (`64px`) with contextual status text, wired separately to `list_loading` (sidebar PR list fetch) and `detail_loading` (Review Surface PR detail fetch).
+
+### Changed
+- `crates/quark-ui`: Promoted **Pull Requests** (`PRs | Files | Changes`) as the primary default sidebar/mode view (`LaunchConfig::default().initial_view = SidebarView::PullRequests`) to align with Quark's Review Surface focus.
+- `crates/quark-ui`: Stopped auto-selecting a PR on initial list fetch so users explicitly choose which Pull Request to review from the sidebar.
+- `crates/quark-ui`: Colored modified/added/deleted/untracked filenames in the **Files** sidebar to match their Git status badge color.
+
+### Fixed
+- `crates/quark-ui`: Fixed **Split** diff view in both **Pull Requests** and **Changes** so left/right columns remain strictly `50/50` of the viewport across window resizes and file switches, with independent horizontal scrollbars (`overflow_x_scrollbar()`) for long lines.
+
 ## [0.19.0] - 2026-12-16
 
 ### Added
