@@ -251,6 +251,16 @@ pub fn open_welcome_window(focus_pr_input: bool, cx: &mut App) {
 
 /// Records the target in `recent_workspaces.json`, refreshes menus, and opens a Workspace Window.
 pub fn open_workspace_window(config: LaunchConfig, cx: &mut App) {
+    let display_id = active_display_id(cx);
+    open_workspace_window_on_display(config, display_id, cx);
+}
+
+/// Opens a Workspace Window centered on the given display (or primary display if `None`).
+pub fn open_workspace_window_on_display(
+    config: LaunchConfig,
+    display_id: Option<gpui_kit::DisplayId>,
+    cx: &mut App,
+) {
     if let Some(dir) = default_data_dir() {
         let mut store = RecentWorkspacesStore::load_or_default(&dir);
         if let Some(slug) = &config.remote_repo {
@@ -265,8 +275,9 @@ pub fn open_workspace_window(config: LaunchConfig, cx: &mut App) {
     refresh_app_menus(cx);
 
     let window_options = WindowOptions {
+        display_id,
         window_bounds: Some(gpui_kit::WindowBounds::Windowed(
-            gpui_kit::Bounds::centered(None, size(px(1280.), px(820.)), cx),
+            gpui_kit::Bounds::centered(display_id, size(px(1280.), px(820.)), cx),
         )),
         window_min_size: Some(size(px(800.), px(520.))),
         ..Default::default()
@@ -278,8 +289,23 @@ pub fn open_workspace_window(config: LaunchConfig, cx: &mut App) {
     .detach();
 }
 
+fn display_id_for_handle(handle: AnyWindowHandle, cx: &mut App) -> Option<gpui_kit::DisplayId> {
+    handle
+        .update(cx, |_, window, cx| window.display(cx).map(|d| d.id()))
+        .ok()
+        .flatten()
+}
+
+fn active_display_id(cx: &mut App) -> Option<gpui_kit::DisplayId> {
+    cx.active_window()
+        .and_then(|handle| display_id_for_handle(handle, cx))
+}
+
 /// Opens the native folder picker (`NSOpenPanel` on macOS) to select a local repository.
 pub fn open_repository_picker(close_window: Option<AnyWindowHandle>, cx: &mut App) {
+    let target_display = close_window
+        .and_then(|handle| display_id_for_handle(handle, cx))
+        .or_else(|| active_display_id(cx));
     let receiver = cx.prompt_for_paths(PathPromptOptions {
         files: false,
         directories: true,
@@ -292,7 +318,7 @@ pub fn open_repository_picker(close_window: Option<AnyWindowHandle>, cx: &mut Ap
             && let Some(path) = paths.into_iter().next()
         {
             cx.update(|cx| {
-                open_workspace_window(LaunchConfig::local(path), cx);
+                open_workspace_window_on_display(LaunchConfig::local(path), target_display, cx);
                 if let Some(handle) = close_window {
                     let _ = handle.update(cx, |_, window, _| window.remove_window());
                 }
