@@ -473,4 +473,125 @@ mod tests {
 
         assert!(found, "expected QUARK_PTY_OK in PTY snapshot output");
     }
+
+    #[test]
+    fn maps_named_rgb_and_low_indexed_colors() {
+        assert_eq!(
+            map_color(Color::Named(NamedColor::Black)),
+            TerminalColor::Named(0)
+        );
+        assert_eq!(
+            map_color(Color::Named(NamedColor::Red)),
+            TerminalColor::Named(1)
+        );
+        assert_eq!(
+            map_color(Color::Named(NamedColor::Green)),
+            TerminalColor::Named(2)
+        );
+        assert_eq!(
+            map_color(Color::Named(NamedColor::Yellow)),
+            TerminalColor::Named(3)
+        );
+        assert_eq!(
+            map_color(Color::Named(NamedColor::Blue)),
+            TerminalColor::Named(4)
+        );
+        assert_eq!(
+            map_color(Color::Named(NamedColor::Magenta)),
+            TerminalColor::Named(5)
+        );
+        assert_eq!(
+            map_color(Color::Named(NamedColor::Cyan)),
+            TerminalColor::Named(6)
+        );
+        assert_eq!(
+            map_color(Color::Named(NamedColor::White)),
+            TerminalColor::Named(7)
+        );
+        assert_eq!(
+            map_color(Color::Named(NamedColor::BrightBlack)),
+            TerminalColor::Named(8)
+        );
+        assert_eq!(
+            map_color(Color::Named(NamedColor::BrightRed)),
+            TerminalColor::Named(9)
+        );
+        assert_eq!(
+            map_color(Color::Named(NamedColor::BrightGreen)),
+            TerminalColor::Named(10)
+        );
+        assert_eq!(
+            map_color(Color::Named(NamedColor::BrightYellow)),
+            TerminalColor::Named(11)
+        );
+        assert_eq!(
+            map_color(Color::Named(NamedColor::BrightBlue)),
+            TerminalColor::Named(12)
+        );
+        assert_eq!(
+            map_color(Color::Named(NamedColor::BrightMagenta)),
+            TerminalColor::Named(13)
+        );
+        assert_eq!(
+            map_color(Color::Named(NamedColor::BrightCyan)),
+            TerminalColor::Named(14)
+        );
+        assert_eq!(
+            map_color(Color::Named(NamedColor::BrightWhite)),
+            TerminalColor::Named(15)
+        );
+        assert_eq!(
+            map_color(Color::Named(NamedColor::Foreground)),
+            TerminalColor::Default
+        );
+        assert_eq!(
+            map_color(Color::Spec(alacritty_terminal::vte::ansi::Rgb {
+                r: 10,
+                g: 20,
+                b: 30
+            })),
+            TerminalColor::Rgb(10, 20, 30)
+        );
+        assert_eq!(map_color(Color::Indexed(5)), TerminalColor::Named(5));
+        assert_eq!(map_color(Color::Indexed(16)), TerminalColor::Rgb(0, 0, 0));
+    }
+
+    #[test]
+    fn pty_resize_dirty_flag_shell_name_and_exit_lifecycle() {
+        let mut config = TerminalConfig::new(std::env::temp_dir());
+        config.shell = Some("/bin/sh".to_owned());
+        config.cols = 10; // clamped to 20
+        config.rows = 2; // clamped to 4
+
+        let mut session = TerminalSession::spawn(config).expect("spawn /bin/sh");
+        assert_eq!(session.shell_name(), "sh");
+        assert!(session.take_dirty());
+        assert!(!session.is_exited());
+
+        let snap = session.snapshot();
+        assert_eq!(snap.cols, 20);
+        assert_eq!(snap.rows, 4);
+
+        // No-op resize with same dimensions
+        session.resize(20, 4);
+        assert!(!session.take_dirty());
+
+        // Real resize updates dimensions and marks dirty
+        session.resize(90, 24);
+        assert!(session.take_dirty());
+        let resized = session.snapshot();
+        assert_eq!(resized.cols, 90);
+        assert_eq!(resized.rows, 24);
+
+        // Empty write is a no-op; exit terminates shell
+        session.write_bytes(&[]);
+        session.write_str("exit\n");
+
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while Instant::now() < deadline && !session.is_exited() {
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        assert!(session.is_exited());
+        assert!(session.snapshot().exited);
+    }
 }

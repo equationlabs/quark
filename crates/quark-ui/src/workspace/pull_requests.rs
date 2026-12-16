@@ -114,11 +114,13 @@ pub(super) fn viewed_progress(detail: &PullRequestDetail) -> (usize, usize, f32)
 }
 
 impl WorkspaceView {
-    fn gh_client(&self) -> GhClient {
-        match &self.remote_repo {
-            Some(slug) => GhClient::for_remote(slug.clone()),
-            None => GhClient::new(self.repo_root.clone()),
-        }
+    fn gh_client(&self) -> GhClient<crate::SharedGhRunner> {
+        let root = if self.remote_repo.is_some() {
+            std::env::temp_dir()
+        } else {
+            self.repo_root.clone()
+        };
+        GhClient::with_runner(root, self.remote_repo.clone(), self.gh_runner.clone())
     }
 
     pub(super) fn refresh_prs(

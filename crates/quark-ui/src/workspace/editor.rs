@@ -10,7 +10,8 @@ use gpui_kit::component::theme::ActiveTheme;
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
     Context, Entity, HighlightStyle, InteractiveElement, IntoElement, ParentElement, SharedString,
-    StatefulInteractiveElement, StyleRefinement, Styled, Window, div, img, px, rems,
+    StatefulInteractiveElement, StyleRefinement, Styled, TestSupportExt as _, Window, div, img, px,
+    rems,
 };
 use quark_core::Settings;
 use quark_github::PrReviewThread;
@@ -384,6 +385,8 @@ impl WorkspaceView {
 
                         div()
                             .id(("tab", idx))
+                            .test_support()
+                            .aria_label(SharedString::from(title.clone()))
                             .h(px(26.))
                             .px_2p5()
                             .rounded(px(CONTROL_RADIUS))
@@ -434,6 +437,7 @@ impl WorkspaceView {
                             .child(
                                 div()
                                     .id(("tab-close", idx))
+                                    .test_support()
                                     .w(px(16.))
                                     .h(px(16.))
                                     .rounded(px(4.))
@@ -583,6 +587,7 @@ impl WorkspaceView {
 
                     div()
                         .id("editor-markdown-preview")
+                        .test_support()
                         .flex_1()
                         .min_h_0()
                         .size_full()
@@ -672,9 +677,15 @@ impl WorkspaceView {
                 .font_family(SharedString::from(self.settings.font_family.clone()))
                 .text_size(px(f32::from(self.effective_font_size())))
                 .child(
-                    Editor::new(&self.editor.editor_state)
+                    div()
+                        .id("workspace-editor")
+                        .test_support()
                         .size_full()
-                        .appearance(false),
+                        .child(
+                            Editor::new(&self.editor.editor_state)
+                                .size_full()
+                                .appearance(false),
+                        ),
                 )
                 .children(inline_overlays)
                 .into_any_element()

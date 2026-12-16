@@ -8,12 +8,10 @@ use gpui_kit::component::Icon;
 use gpui_kit::component::input::Input;
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
-    Context, InteractiveElement, IntoElement, KeyDownEvent, ParentElement,
-    StatefulInteractiveElement, Styled, Window, div, px,
+    Context, InteractiveElement, IntoElement, KeyDownEvent, ParentElement, SharedString,
+    StatefulInteractiveElement, Styled, TestSupportExt as _, Window, div, px,
 };
-use quark_core::{
-    ReviewStore, WorkspaceState, WorkspaceWatcher, default_data_dir, workspace_state_dir,
-};
+use quark_core::{ReviewStore, WorkspaceState, WorkspaceWatcher, workspace_state_dir};
 use quark_git::{
     BranchEntry, DiffTarget, WorktreeEntry, checkout_local_branch, detect_base_branch,
     list_local_branches, list_worktrees,
@@ -205,7 +203,8 @@ impl WorkspaceView {
             .and_then(|n| n.to_str())
             .unwrap_or("quark")
             .to_owned();
-        self.state_dir = default_data_dir().map(|dir| workspace_state_dir(&dir, &canonical));
+        self.state_dir =
+            crate::resolve_data_dir(cx).map(|dir| workspace_state_dir(&dir, &canonical));
         crate::record_local_recent_and_refresh_menus(&canonical, cx);
         let persisted = self
             .state_dir
@@ -299,6 +298,8 @@ impl WorkspaceView {
                 list = list.child(
                     div()
                         .id(("switcher-wt", item_idx))
+                        .test_support()
+                        .aria_label(SharedString::from(wt.name.clone()))
                         .w_full()
                         .px_3()
                         .py(px(6.))
@@ -417,6 +418,8 @@ impl WorkspaceView {
                 list = list.child(
                     div()
                         .id(("switcher-branch", item_idx))
+                        .test_support()
+                        .aria_label(SharedString::from(branch_name.clone()))
                         .w_full()
                         .px_3()
                         .py(px(6.))
@@ -532,7 +535,10 @@ impl WorkspaceView {
                     .p_2p5()
                     .border_b_1()
                     .border_color(color(p.border_subtle))
-                    .child(Input::new(&self.overlays.switcher_filter_input)),
+                    .child(
+                        Input::new(&self.overlays.switcher_filter_input)
+                            .id("switcher-filter-input"),
+                    ),
             )
             .when_some(self.overlays.switcher_error.clone(), |el, err| {
                 el.child(

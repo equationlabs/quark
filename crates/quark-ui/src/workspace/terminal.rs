@@ -7,7 +7,8 @@ use gpui_kit::component::Icon;
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
     ClipboardItem, Context, FocusHandle, InteractiveElement, IntoElement, KeyDownEvent,
-    ParentElement, SharedString, StatefulInteractiveElement, Styled, Window, div, px,
+    ParentElement, SharedString, StatefulInteractiveElement, Styled, TestSupportExt as _, Window,
+    div, px,
 };
 use quark_terminal::{TerminalConfig, TerminalSession};
 
@@ -212,6 +213,8 @@ impl WorkspaceView {
             let snap = session.snapshot();
             let mut rows_col = div()
                 .id("terminal-output-scroll")
+                .test_support()
+                .aria_label(SharedString::from(snapshot_to_clipboard_text(&snap)))
                 .flex_1()
                 .w_full()
                 .p_2()
@@ -262,6 +265,7 @@ impl WorkspaceView {
 
         chrome::island(p, p.bg_canvas)
             .id("terminal-drawer")
+            .test_support()
             .h(px(240.))
             .w_full()
             .flex_shrink_0()

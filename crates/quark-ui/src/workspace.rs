@@ -29,8 +29,8 @@ use gpui_kit::{
 };
 use quark_core::{
     FileTree, ReviewStore, SearchOptions, SearchResults, Settings, SettingsEvent, SettingsWatcher,
-    SidebarPosition, WorkspaceEvent, WorkspaceState, WorkspaceWatcher, default_data_dir,
-    fuzzy_find_files, workspace_state_dir,
+    SidebarPosition, WorkspaceEvent, WorkspaceState, WorkspaceWatcher, fuzzy_find_files,
+    workspace_state_dir,
 };
 use quark_git::{DiffTarget, RepoSnapshot, compute_diff, detect_base_branch, inspect_repo};
 use quark_github::{PrReviewEvent, RepoSlug};
@@ -46,6 +46,7 @@ pub struct WorkspaceView {
     repo_root: PathBuf,
     repo_name: String,
     remote_repo: Option<RepoSlug>,
+    gh_runner: crate::SharedGhRunner,
     settings_path: PathBuf,
     settings: Settings,
     palette: QuarkPalette,
@@ -82,8 +83,8 @@ impl WorkspaceView {
                 .to_owned()
         };
 
-        let settings_path = Settings::default_path()
-            .unwrap_or_else(|| PathBuf::from("Library/Application Support/Quark/settings.json"));
+        let gh_runner = crate::resolve_gh_runner(cx);
+        let settings_path = crate::resolve_settings_path(cx);
         let settings = Settings::load_from_path(&settings_path).unwrap_or_default();
         let palette = QuarkPalette::from_settings(&settings);
         sync_gpui_theme(&settings, Some(window), cx);
@@ -91,7 +92,7 @@ impl WorkspaceView {
         let state_dir = if is_remote {
             None
         } else {
-            default_data_dir().map(|dir| workspace_state_dir(&dir, &repo_root))
+            crate::resolve_data_dir(cx).map(|dir| workspace_state_dir(&dir, &repo_root))
         };
         let persisted = state_dir
             .as_deref()
@@ -170,6 +171,7 @@ impl WorkspaceView {
         });
         let commit_message_input =
             cx.new(|cx| TextareaState::new(window, cx).placeholder("Commit message..."));
+        let workspace_focus = cx.focus_handle();
         let terminal_focus = cx.focus_handle();
 
         let inline_pr_comments = settings.editor.inline_pr_comments;
@@ -177,6 +179,7 @@ impl WorkspaceView {
             repo_root,
             repo_name,
             remote_repo,
+            gh_runner,
             settings_path,
             settings,
             palette,
@@ -184,6 +187,7 @@ impl WorkspaceView {
             repo_snapshot,
             file_tree,
             shell: ShellState {
+                focus: workspace_focus,
                 sidebar_visible: persisted.sidebar_visible,
                 active_view: config.initial_view,
                 modified_only: persisted.modified_only_filter,
@@ -273,6 +277,7 @@ impl WorkspaceView {
 
         view.wire_input_subscriptions(window, cx);
         view.restore_persisted_tabs(persisted.open_files, persisted.active_file, window, cx);
+        view.shell.focus.focus(window, cx);
         view.spawn_watcher_loop(window, cx);
         view.trigger_initial_pr_refresh(config.initial_view, config.pr_number, window, cx);
         view
@@ -596,6 +601,7 @@ impl Render for WorkspaceView {
         }
 
         div()
+            .track_focus(&self.shell.focus)
             .relative()
             .size_full()
             .flex()

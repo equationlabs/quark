@@ -5,6 +5,19 @@ All notable changes to **Quark IDE** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.21.0] - 2026-12-16
+
+### Added
+- `Dockerfile`, `Makefile`, `.github/workflows/ci.yml`: Integrated `llvm-tools-preview` and `cargo-llvm-cov` into the zero-host-dependency Docker image, added `make coverage-core`, `make coverage-ui`, and `make test-e2e` targets, and wired coverage reporting (`core` job) plus headless UI E2E execution (`macos` job) into CI.
+- `crates/quark-git`, `crates/quark-github`, `crates/quark-terminal`: Closed critical unit-test coverage gaps (`discard_file_changes` across tracked/untracked/unborn HEAD and invalid path checks in `commit.rs`, PTY resize/dirty/exit lifecycle and ANSI/RGB color mapping in `quark-terminal`, `list_open_prs` / `unresolveReviewThread` / `markFileAsViewed` / error classification in `client.rs`, and `GIT binary patch` / multi-hunk / truncation in `patch.rs`), lifting core line coverage from `89.34%` to `92.94%`.
+- `crates/quark-ui`: Added `SharedGhRunner`, `QuarkEnv` (GPUI `Global` for thread-safe isolated storage/settings and scripted `gh` execution without `unsafe` env mutation), and `init_app(cx)` shared by production launch and headless tests.
+- `crates/quark-ui/tests/`: Added 5 black-box GPUI headless E2E regression test suites (`e2e_welcome_and_launch`, `e2e_files_and_editor`, `e2e_changes_and_local_review`, `e2e_pull_requests`, `e2e_overlays_and_terminal` — 10 tests) exercising real temporary Git repos, isolated persistence, clipboard handoff (`"Copy for Agent"` / `"Ask CLI to Review"`), and scripted `gh` mutations via `gpui-kit` `test-support`.
+- `docs/references/quark-ui.md`: Documented the black-box E2E architecture, `QuarkEnv` isolation pattern, and `make test-e2e` verification command.
+
+### Fixed
+- `crates/quark-ui`: Added a root `FocusHandle` (`shell.focus`) to `WorkspaceView` and focused it on initialization so global keyboard shortcuts (`Cmd+P`, `Cmd+Shift+F`, `Cmd+B`, `Ctrl+\``) work immediately upon opening a workspace window (discovered by E2E tests).
+- `crates/quark-ui`: Added `.flex_wrap()` to the Pull Request detail action bar (`Ask CLI to Review`, `Review`, `Copy Unresolved`) so the third button no longer clips at the default `280px` sidebar width (discovered by E2E tests).
+
 ## [0.20.0] - 2026-12-16
 
 ### Added

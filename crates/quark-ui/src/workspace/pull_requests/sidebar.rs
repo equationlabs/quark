@@ -2,8 +2,8 @@
 
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
-    Context, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled,
-    div, px,
+    Context, InteractiveElement, IntoElement, ParentElement, SharedString,
+    StatefulInteractiveElement, Styled, TestSupportExt as _, div, px,
 };
 use quark_github::{PrReviewThread, PullRequestDetail};
 
@@ -45,6 +45,7 @@ impl WorkspaceView {
             .child(
                 div()
                     .id("pr-back-btn")
+                    .test_support()
                     .px_2()
                     .py(px(2.))
                     .rounded_sm()
@@ -191,11 +192,13 @@ impl WorkspaceView {
         div()
             .mt_1()
             .flex()
+            .flex_wrap()
             .items_center()
             .gap_1()
             .child(
                 div()
                     .id("pr-ask-cli-review")
+                    .test_support()
                     .flex_1()
                     .px_2()
                     .py(px(4.))
@@ -215,6 +218,7 @@ impl WorkspaceView {
             .child(
                 div()
                     .id("pr-toggle-review-composer")
+                    .test_support()
                     .px_2()
                     .py(px(4.))
                     .rounded_sm()
@@ -248,6 +252,7 @@ impl WorkspaceView {
                 el.child(
                     div()
                         .id("pr-copy-all-unresolved")
+                        .test_support()
                         .px_2()
                         .py(px(4.))
                         .rounded_sm()
@@ -321,6 +326,8 @@ impl WorkspaceView {
                     .child(
                         div()
                             .id(("pr-file", idx))
+                            .test_support()
+                            .aria_label(SharedString::from(label.clone()))
                             .w_full()
                             .px_3()
                             .py(px(5.))
@@ -351,6 +358,12 @@ impl WorkspaceView {
                                     .child(
                                         div()
                                             .id(("pr-file-viewed", idx))
+                                            .test_support()
+                                            .aria_label(SharedString::from(if is_viewed {
+                                                "viewed"
+                                            } else {
+                                                "unviewed"
+                                            }))
                                             .w(px(14.))
                                             .h(px(14.))
                                             .flex_shrink_0()
@@ -518,6 +531,7 @@ impl WorkspaceView {
             .child(
                 div()
                     .id("prs-refresh-btn")
+                    .test_support()
                     .px_2()
                     .py(px(2.))
                     .rounded_sm()
@@ -563,6 +577,8 @@ impl WorkspaceView {
                     let num = pr.number;
                     div()
                         .id(("pr-item", idx))
+                        .test_support()
+                        .aria_label(SharedString::from(format!("#{} {}", pr.number, pr.title)))
                         .w_full()
                         .px_3()
                         .py(px(6.))

@@ -7,7 +7,7 @@ use gpui_kit::component::text::TextView;
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
     Context, InteractiveElement, IntoElement, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, div, px,
+    StatefulInteractiveElement, Styled, TestSupportExt as _, div, px,
 };
 use quark_github::PrReviewThread;
 
@@ -36,6 +36,8 @@ impl WorkspaceView {
                         let is_active = self.pull_requests.thread_filter == filter;
                         div()
                             .id((id_prefix, idx))
+                            .test_support()
+                            .aria_label(SharedString::from(filter.label()))
                             .px_2()
                             .py(px(2.))
                             .rounded_sm()

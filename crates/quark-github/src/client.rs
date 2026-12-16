@@ -648,4 +648,49 @@ mod tests {
         assert!(calls[4].iter().any(|a| a == "line=12"));
         assert!(calls[5].iter().any(|a| a.contains("unmarkFileAsViewed")));
     }
+
+    #[test]
+    fn list_open_prs_unresolve_mark_viewed_and_error_classification() {
+        let slug = RepoSlug {
+            owner: "equationlabs".to_owned(),
+            name: "quark".to_owned(),
+        };
+        let list_json = r#"{"data":{"repository":{"pullRequests":{"nodes":[{"id":"PR_9","number":9,"title":"Test PR","url":"https://github.com/equationlabs/quark/pull/9","isDraft":true,"headRefName":"feat/test","baseRefName":"main","additions":5,"deletions":1,"changedFiles":1,"author":{"login":"raul"},"reviewThreads":{"nodes":[]}}]}}}}"#;
+        let runner = FakeGhRunner::with_responses(vec![
+            ok_out(list_json),
+            ok_out("{}"),
+            ok_out("{}"),
+            Ok(GhCommandOutput {
+                success: false,
+                exit_code: Some(1),
+                stdout: String::new(),
+                stderr: "not a git repository (or any of the parent directories)".to_owned(),
+            }),
+            Ok(GhCommandOutput {
+                success: false,
+                exit_code: Some(1),
+                stdout: String::new(),
+                stderr: "GraphQL: Something went wrong".to_owned(),
+            }),
+        ]);
+        let client = GhClient::with_runner(PathBuf::from("/tmp"), Some(slug), runner);
+
+        let prs = client.list_open_prs().unwrap();
+        assert_eq!(prs.len(), 1);
+        assert_eq!(prs[0].number, 9);
+        assert!(prs[0].is_draft);
+
+        client.set_thread_resolved("T_1", false).unwrap();
+        client.set_file_viewed("PR_9", "src/lib.rs", true).unwrap();
+
+        let err_not_git = client.list_open_prs().unwrap_err();
+        assert!(matches!(err_not_git, GithubError::CommandFailed(_)));
+
+        let err_generic = client.list_open_prs().unwrap_err();
+        assert!(matches!(err_generic, GithubError::CommandFailed(_)));
+
+        let calls = client.runner.calls();
+        assert!(calls[1].iter().any(|a| a.contains("unresolveReviewThread")));
+        assert!(calls[2].iter().any(|a| a.contains("markFileAsViewed")));
+    }
 }

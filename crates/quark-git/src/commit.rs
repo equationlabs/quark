@@ -208,7 +208,9 @@ mod tests {
     use git2::{ObjectFormat, Repository, RepositoryInitOptions};
     use tempfile::tempdir;
 
-    use super::{commit_staged, stage_all, stage_file, unstage_all, unstage_file};
+    use super::{
+        commit_staged, discard_file_changes, stage_all, stage_file, unstage_all, unstage_file,
+    };
     use crate::{GitError, inspect_repo};
 
     fn configure_test_identity(repo: &Repository) {
@@ -290,5 +292,74 @@ mod tests {
     #[test]
     fn stage_unstage_and_commit_in_sha256_repo() {
         run_stage_unstage_commit_flow(ObjectFormat::Sha256);
+    }
+
+    #[test]
+    fn invalid_paths_are_rejected() {
+        let dir = tempdir().expect("tempdir");
+        let _repo = Repository::init(dir.path()).expect("init repo");
+        for bad in [Path::new(""), Path::new("/abs/path.txt")] {
+            assert!(matches!(
+                stage_file(dir.path(), bad),
+                Err(GitError::InvalidPath)
+            ));
+            assert!(matches!(
+                unstage_file(dir.path(), bad),
+                Err(GitError::InvalidPath)
+            ));
+            assert!(matches!(
+                discard_file_changes(dir.path(), bad),
+                Err(GitError::InvalidPath)
+            ));
+        }
+    }
+
+    #[test]
+    fn discard_file_changes_restores_tracked_and_removes_untracked_and_unborn() {
+        let dir = tempdir().expect("tempdir");
+        let mut opts = RepositoryInitOptions::new();
+        opts.initial_head("main");
+        let repo = Repository::init_opts(dir.path(), &opts).expect("init repo");
+        configure_test_identity(&repo);
+
+        // Unborn HEAD: staged file is removed from index and disk.
+        let unborn = dir.path().join("unborn.txt");
+        fs::write(&unborn, "temp\n").expect("write unborn");
+        stage_file(dir.path(), Path::new("unborn.txt")).expect("stage unborn");
+        discard_file_changes(dir.path(), Path::new("unborn.txt")).expect("discard unborn");
+        assert!(!unborn.exists());
+        assert!(
+            inspect_repo(dir.path())
+                .unwrap()
+                .unwrap()
+                .statuses
+                .is_empty()
+        );
+
+        // Create initial commit with tracked.txt.
+        let tracked = dir.path().join("tracked.txt");
+        fs::write(&tracked, "original\n").expect("write tracked");
+        stage_file(dir.path(), Path::new("tracked.txt")).expect("stage tracked");
+        commit_staged(dir.path(), "initial").expect("initial commit");
+
+        // Modify + stage + modify again, then discard -> restored to HEAD.
+        fs::write(&tracked, "staged-v2\n").expect("modify tracked");
+        stage_file(dir.path(), Path::new("tracked.txt")).expect("stage modified");
+        fs::write(&tracked, "unstaged-v3\n").expect("modify tracked again");
+        discard_file_changes(dir.path(), Path::new("tracked.txt")).expect("discard tracked");
+        assert_eq!(fs::read_to_string(&tracked).unwrap(), "original\n");
+
+        // Untracked file -> removed from working tree.
+        let untracked = dir.path().join("scratch.txt");
+        fs::write(&untracked, "junk\n").expect("write untracked");
+        discard_file_changes(dir.path(), Path::new("scratch.txt")).expect("discard untracked");
+        assert!(!untracked.exists());
+        assert!(
+            inspect_repo(dir.path())
+                .unwrap()
+                .unwrap()
+                .statuses
+                .is_empty()
+        );
     }
 }

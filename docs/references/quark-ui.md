@@ -5,7 +5,7 @@
 
 **Platform constraint:** Depends on macOS Apple Metal / CoreText / AppKit via `gpui-kit`, so it builds and tests on the macOS host (`make check-mac`, `make test-ui`).
 
-**Minimal Visibility Boundary:** Only the application launch surface (`SidebarView`, `LaunchConfig`, `LaunchTarget`, `run`, `refresh_app_menus`, `open_welcome_window`, `open_workspace_window`, `open_repository_picker`, `record_local_recent_and_refresh_menus`) is `pub`. Internal UI modules are crate-private (`mod`) so `rustc` automatically detects dead code.
+**Minimal Visibility Boundary:** Only the application launch surface (`SidebarView`, `LaunchConfig`, `LaunchTarget`, `SharedGhRunner`, `QuarkEnv`, `init_app`, `run`, `refresh_app_menus`, `open_welcome_window`, `open_workspace_window`, `open_repository_picker`, `record_local_recent_and_refresh_menus`) is `pub`. Internal UI modules (`WelcomeView`, `WorkspaceView`) remain crate-private (`mod`) so `rustc` automatically detects dead code and integration E2E tests are enforced to be strictly black-box.
 
 ---
 
@@ -50,9 +50,11 @@
 - **No blocking I/O in `Render`:** Offload `gh` CLI, Git commits, and network work to `cx.background_executor().spawn(...)` and update state via `this.update_in(cx, ...)`.
 - **Error surfacing:** Surface disk/Git/GitHub errors in `self.shell.status_message` (never silence I/O errors with `let _ =`).
 - **Pure unit testing:** Keep calculations (spacer math, grid sizing, filters, diff split rows, tab transitions) in pure functions tested directly via `make test-ui` without requiring a GPUI window.
+- **Black-box UI E2E testing (`crates/quark-ui/tests/e2e_*.rs`):** Use `#[gpui_kit::test]` with `gpui_kit::test::TestWindowExt` (`click`, `input`, `press`, `find`, `render_frame`) and `QuarkEnv::isolated(...)` (isolated `TempDir` storage + scripted `GhCommandRunner`, zero `unsafe` env mutation). Always assert externally observable UI (`ElementSnapshot` visibility/labels) and real side effects (files on disk, real temporary Git repo commits/branches, clipboard contents, outbound `gh` arguments) — never private view fields.
 
 ## How to Verify
 ```bash
 make check-mac
 make test-ui
+make test-e2e
 ```

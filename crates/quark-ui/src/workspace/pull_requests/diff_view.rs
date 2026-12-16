@@ -8,7 +8,7 @@ use gpui_kit::component::text::TextView;
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
     Context, InteractiveElement, IntoElement, MouseButton, MouseDownEvent, ParentElement,
-    SharedString, StatefulInteractiveElement, Styled, div, px,
+    SharedString, StatefulInteractiveElement, Styled, TestSupportExt as _, div, px,
 };
 use quark_git::{DiffHunk, DiffLine, DiffLineKind};
 use quark_github::PrReviewThread;
@@ -241,6 +241,7 @@ impl WorkspaceView {
                     .child(
                         div()
                             .id("pr-diff-mode-inline")
+                            .test_support()
                             .px_2()
                             .py(px(2.))
                             .rounded_sm()
@@ -265,6 +266,7 @@ impl WorkspaceView {
                     .child(
                         div()
                             .id("pr-diff-mode-split")
+                            .test_support()
                             .px_2()
                             .py(px(2.))
                             .rounded_sm()
@@ -291,6 +293,7 @@ impl WorkspaceView {
                         el.child(
                             div()
                                 .id("pr-diff-edit-file")
+                                .test_support()
                                 .px_2()
                                 .py(px(2.))
                                 .rounded_sm()
@@ -313,6 +316,12 @@ impl WorkspaceView {
                         let viewed_path = diff.path.clone();
                         div()
                             .id("pr-diff-toggle-viewed")
+                            .test_support()
+                            .aria_label(SharedString::from(if is_viewed {
+                                "Viewed"
+                            } else {
+                                "Mark Viewed"
+                            }))
                             .px_2()
                             .py(px(2.))
                             .rounded_sm()

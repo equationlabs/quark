@@ -12,12 +12,14 @@ mod welcome;
 mod workspace;
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use gpui_kit::{
-    AnyWindowHandle, App, AppContext, KeyBinding, Menu, MenuItem, PathPromptOptions, WindowOptions,
-    px, size,
+    AnyWindowHandle, App, AppContext, Global, KeyBinding, Menu, MenuItem, PathPromptOptions,
+    WindowOptions, px, size,
 };
-use quark_core::{RecentWorkspaceTarget, RecentWorkspacesStore, default_data_dir};
+use quark_core::{RecentWorkspaceTarget, RecentWorkspacesStore, Settings, default_data_dir};
+use quark_github::{GhCommandOutput, GhCommandRunner, GithubError, ProcessGhRunner};
 
 use crate::welcome::WelcomeView;
 use crate::workspace::WorkspaceView;
@@ -111,6 +113,139 @@ pub enum LaunchTarget {
     Workspace(LaunchConfig),
 }
 
+/// Shared, thread-safe `gh` CLI runner adapter (production [`ProcessGhRunner`] by default).
+#[derive(Clone)]
+pub struct SharedGhRunner(Arc<dyn GhCommandRunner + Send + Sync>);
+
+impl SharedGhRunner {
+    /// Creates a runner backed by the local `gh` binary.
+    #[must_use]
+    pub fn process() -> Self {
+        Self(Arc::new(ProcessGhRunner))
+    }
+
+    /// Creates a runner backed by a custom [`GhCommandRunner`] (used for deterministic tests).
+    #[must_use]
+    pub fn custom<R>(runner: R) -> Self
+    where
+        R: GhCommandRunner + Send + Sync + 'static,
+    {
+        Self(Arc::new(runner))
+    }
+}
+
+impl GhCommandRunner for SharedGhRunner {
+    fn run(&self, working_dir: &Path, args: &[&str]) -> Result<GhCommandOutput, GithubError> {
+        self.0.run(working_dir, args)
+    }
+}
+
+/// Optional runtime environment overrides stored as a GPUI [`Global`].
+///
+/// Production builds use native OS storage and [`ProcessGhRunner`]; black-box
+/// tests install a `TempDir`-backed `QuarkEnv` so parallel runs never touch
+/// user data or mutate process environment variables.
+#[derive(Clone)]
+pub struct QuarkEnv {
+    pub data_dir: Option<PathBuf>,
+    pub settings_path: Option<PathBuf>,
+    pub gh_runner: SharedGhRunner,
+}
+
+impl Global for QuarkEnv {}
+
+impl QuarkEnv {
+    /// Creates an isolated environment rooted at `data_dir` with a custom `gh` runner.
+    #[must_use]
+    pub fn isolated(data_dir: PathBuf, settings_path: PathBuf, gh_runner: SharedGhRunner) -> Self {
+        Self {
+            data_dir: Some(data_dir),
+            settings_path: Some(settings_path),
+            gh_runner,
+        }
+    }
+}
+
+pub(crate) fn resolve_data_dir(cx: &App) -> Option<PathBuf> {
+    if let Some(env) = cx.try_global::<QuarkEnv>() {
+        return env.data_dir.clone();
+    }
+    default_data_dir()
+}
+
+pub(crate) fn resolve_settings_path(cx: &App) -> PathBuf {
+    if let Some(path) = cx
+        .try_global::<QuarkEnv>()
+        .and_then(|env| env.settings_path.clone())
+    {
+        return path;
+    }
+    Settings::default_path()
+        .unwrap_or_else(|| PathBuf::from("Library/Application Support/Quark/settings.json"))
+}
+
+pub(crate) fn resolve_gh_runner(cx: &App) -> SharedGhRunner {
+    cx.try_global::<QuarkEnv>()
+        .map_or_else(SharedGhRunner::process, |env| env.gh_runner.clone())
+}
+
+/// Initializes GPUI Kit, menus, global actions, and keyboard bindings for Quark.
+pub fn init_app(cx: &mut App) {
+    gpui_kit::init(cx);
+    refresh_app_menus(cx);
+
+    cx.on_action(|_: &Quit, cx| cx.quit());
+    cx.on_action(|_: &OpenWelcomeWindow, cx| {
+        open_welcome_window(false, cx);
+    });
+    cx.on_action(|_: &OpenRepository, cx| {
+        open_repository_picker(None, cx);
+    });
+    cx.on_action(|_: &OpenGithubPr, cx| {
+        open_welcome_window(true, cx);
+    });
+    cx.on_action(|_: &ClearRecentWorkspaces, cx| {
+        if let Some(dir) = resolve_data_dir(cx) {
+            let store = RecentWorkspacesStore::default();
+            if let Err(err) = store.save(&dir) {
+                eprintln!("Failed to clear recent workspaces: {err}");
+            }
+        }
+        refresh_app_menus(cx);
+    });
+    register_open_recent_actions(cx);
+
+    cx.bind_keys([
+        KeyBinding::new("cmd-q", Quit, None),
+        KeyBinding::new("ctrl-q", Quit, None),
+        KeyBinding::new("cmd-shift-n", OpenWelcomeWindow, None),
+        KeyBinding::new("cmd-o", OpenRepository, None),
+        KeyBinding::new("ctrl-o", OpenRepository, None),
+        KeyBinding::new("cmd-shift-o", OpenGithubPr, None),
+        KeyBinding::new("cmd-b", ToggleSidebar, None),
+        KeyBinding::new("cmd-,", OpenSettings, None),
+        KeyBinding::new("cmd-s", SaveActiveFile, None),
+        KeyBinding::new("cmd-w", CloseActiveTab, None),
+        KeyBinding::new("cmd-shift-w", CloseWindow, None),
+        KeyBinding::new("cmd-p", OpenFuzzyFinder, None),
+        KeyBinding::new("ctrl-p", OpenFuzzyFinder, None),
+        KeyBinding::new("cmd-f", gpui_kit::component::input::Search, None),
+        KeyBinding::new("cmd-shift-f", OpenProjectSearch, Some("Input")),
+        KeyBinding::new("cmd-shift-f", OpenProjectSearch, None),
+        KeyBinding::new("ctrl-shift-f", OpenProjectSearch, None),
+        KeyBinding::new("ctrl-`", ToggleTerminal, None),
+        KeyBinding::new("cmd-j", ToggleTerminal, None),
+        KeyBinding::new("ctrl-j", ToggleTerminal, None),
+        KeyBinding::new("cmd-=", ZoomIn, None),
+        KeyBinding::new("cmd-+", ZoomIn, None),
+        KeyBinding::new("cmd--", ZoomOut, None),
+        KeyBinding::new("cmd-0", ZoomReset, None),
+        KeyBinding::new("cmd-c", gpui_kit::component::input::Copy, Some("Terminal")),
+        KeyBinding::new("cmd-v", gpui_kit::component::input::Paste, Some("Terminal")),
+        KeyBinding::new("escape", DismissOverlay, None),
+    ]);
+}
+
 /// Launches the native Quark GPUI desktop application.
 pub fn run(target: LaunchTarget) {
     let app = gpui_kit::application()
@@ -124,60 +259,8 @@ pub fn run(target: LaunchTarget) {
         }
     });
     app.run(move |cx| {
-        gpui_kit::init(cx);
+        init_app(cx);
         cx.activate(true);
-        refresh_app_menus(cx);
-
-        cx.on_action(|_: &Quit, cx| cx.quit());
-        cx.on_action(|_: &OpenWelcomeWindow, cx| {
-            open_welcome_window(false, cx);
-        });
-        cx.on_action(|_: &OpenRepository, cx| {
-            open_repository_picker(None, cx);
-        });
-        cx.on_action(|_: &OpenGithubPr, cx| {
-            open_welcome_window(true, cx);
-        });
-        cx.on_action(|_: &ClearRecentWorkspaces, cx| {
-            if let Some(dir) = default_data_dir() {
-                let store = RecentWorkspacesStore::default();
-                if let Err(err) = store.save(&dir) {
-                    eprintln!("Failed to clear recent workspaces: {err}");
-                }
-            }
-            refresh_app_menus(cx);
-        });
-        register_open_recent_actions(cx);
-
-        cx.bind_keys([
-            KeyBinding::new("cmd-q", Quit, None),
-            KeyBinding::new("ctrl-q", Quit, None),
-            KeyBinding::new("cmd-shift-n", OpenWelcomeWindow, None),
-            KeyBinding::new("cmd-o", OpenRepository, None),
-            KeyBinding::new("ctrl-o", OpenRepository, None),
-            KeyBinding::new("cmd-shift-o", OpenGithubPr, None),
-            KeyBinding::new("cmd-b", ToggleSidebar, None),
-            KeyBinding::new("cmd-,", OpenSettings, None),
-            KeyBinding::new("cmd-s", SaveActiveFile, None),
-            KeyBinding::new("cmd-w", CloseActiveTab, None),
-            KeyBinding::new("cmd-shift-w", CloseWindow, None),
-            KeyBinding::new("cmd-p", OpenFuzzyFinder, None),
-            KeyBinding::new("ctrl-p", OpenFuzzyFinder, None),
-            KeyBinding::new("cmd-f", gpui_kit::component::input::Search, None),
-            KeyBinding::new("cmd-shift-f", OpenProjectSearch, Some("Input")),
-            KeyBinding::new("cmd-shift-f", OpenProjectSearch, None),
-            KeyBinding::new("ctrl-shift-f", OpenProjectSearch, None),
-            KeyBinding::new("ctrl-`", ToggleTerminal, None),
-            KeyBinding::new("cmd-j", ToggleTerminal, None),
-            KeyBinding::new("ctrl-j", ToggleTerminal, None),
-            KeyBinding::new("cmd-=", ZoomIn, None),
-            KeyBinding::new("cmd-+", ZoomIn, None),
-            KeyBinding::new("cmd--", ZoomOut, None),
-            KeyBinding::new("cmd-0", ZoomReset, None),
-            KeyBinding::new("cmd-c", gpui_kit::component::input::Copy, Some("Terminal")),
-            KeyBinding::new("cmd-v", gpui_kit::component::input::Paste, Some("Terminal")),
-            KeyBinding::new("escape", DismissOverlay, None),
-        ]);
 
         match target.clone() {
             LaunchTarget::Welcome => open_welcome_window(false, cx),
@@ -188,7 +271,7 @@ pub fn run(target: LaunchTarget) {
 
 /// Rebuilds the macOS application menu bar, syncing `File → Open Recent`.
 pub fn refresh_app_menus(cx: &mut App) {
-    let recent_items = build_open_recent_menu_items();
+    let recent_items = build_open_recent_menu_items(cx);
     cx.set_menus(vec![
         Menu::new("Quark").items([
             MenuItem::action("Settings...", OpenSettings),
@@ -263,7 +346,7 @@ pub fn open_workspace_window_on_display(
     display_id: Option<gpui_kit::DisplayId>,
     cx: &mut App,
 ) {
-    if let Some(dir) = default_data_dir() {
+    if let Some(dir) = resolve_data_dir(cx) {
         let mut store = RecentWorkspacesStore::load_or_default(&dir);
         if let Some(slug) = &config.remote_repo {
             store.record_remote_github(&slug.owner, &slug.name, config.pr_number);
@@ -306,7 +389,7 @@ fn active_display_id(cx: &mut App) -> Option<gpui_kit::DisplayId> {
 const LAST_DISPLAY_FILE: &str = "last_display_uuid";
 
 pub(crate) fn save_last_display_uuid(window: &gpui_kit::Window, cx: &App) {
-    let Some(dir) = default_data_dir() else {
+    let Some(dir) = resolve_data_dir(cx) else {
         return;
     };
     let Some(uuid) = window
@@ -322,7 +405,7 @@ pub(crate) fn save_last_display_uuid(window: &gpui_kit::Window, cx: &App) {
 }
 
 fn load_last_display_id(cx: &App) -> Option<gpui_kit::DisplayId> {
-    let dir = default_data_dir()?;
+    let dir = resolve_data_dir(cx)?;
     let saved = std::fs::read_to_string(dir.join(LAST_DISPLAY_FILE)).ok()?;
     let saved = saved.trim();
     if saved.is_empty() {
@@ -363,7 +446,7 @@ pub fn open_repository_picker(close_window: Option<AnyWindowHandle>, cx: &mut Ap
 
 /// Records a local repository path (e.g. after switching worktrees) and refreshes app menus.
 pub fn record_local_recent_and_refresh_menus(repo_root: &Path, cx: &mut App) {
-    if let Some(dir) = default_data_dir() {
+    if let Some(dir) = resolve_data_dir(cx) {
         let mut store = RecentWorkspacesStore::load_or_default(&dir);
         store.record_local(repo_root);
         if let Err(err) = store.save(&dir) {
@@ -373,8 +456,8 @@ pub fn record_local_recent_and_refresh_menus(repo_root: &Path, cx: &mut App) {
     refresh_app_menus(cx);
 }
 
-fn build_open_recent_menu_items() -> Vec<MenuItem> {
-    let entries = default_data_dir()
+fn build_open_recent_menu_items(cx: &App) -> Vec<MenuItem> {
+    let entries = resolve_data_dir(cx)
         .as_deref()
         .map(RecentWorkspacesStore::load_or_default)
         .unwrap_or_default()
@@ -408,7 +491,7 @@ fn build_open_recent_menu_items() -> Vec<MenuItem> {
 }
 
 fn open_recent_by_index(index: usize, cx: &mut App) {
-    let Some(dir) = default_data_dir() else {
+    let Some(dir) = resolve_data_dir(cx) else {
         return;
     };
     let store = RecentWorkspacesStore::load_or_default(&dir);

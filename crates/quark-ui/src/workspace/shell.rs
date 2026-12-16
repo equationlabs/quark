@@ -8,7 +8,7 @@ use gpui_kit::component::Icon;
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
     Context, InteractiveElement, IntoElement, MouseButton, MouseDownEvent, ParentElement,
-    StatefulInteractiveElement, Styled, div, px,
+    SharedString, StatefulInteractiveElement, Styled, TestSupportExt as _, div, px,
 };
 use quark_core::{FileNode, ReviewComment, SidebarPosition};
 use quark_github::PrReviewThread;
@@ -24,6 +24,7 @@ use super::{WorkspaceView, format_byte_size, status_color};
 
 /// Shell layout, active sidebar view, file-tree expansion, and status feedback.
 pub(super) struct ShellState {
+    pub(super) focus: gpui_kit::FocusHandle,
     pub(super) sidebar_visible: bool,
     pub(super) active_view: SidebarView,
     pub(super) modified_only: bool,
@@ -121,6 +122,8 @@ impl WorkspaceView {
                 let switcher_open = self.overlays.active == Some(OverlayKind::BranchSwitcher);
                 div()
                     .id("titlebar-branch-switcher")
+                    .test_support()
+                    .aria_label(SharedString::from(branch.to_owned()))
                     .px_2()
                     .py(px(3.))
                     .rounded(px(CONTROL_RADIUS))
@@ -462,6 +465,8 @@ impl WorkspaceView {
 
                         div()
                             .id(("tree-node", idx))
+                            .test_support()
+                            .aria_label(SharedString::from(node.path.display().to_string()))
                             .mx_1p5()
                             .h(px(26.))
                             .pl(indent)
@@ -553,6 +558,7 @@ impl WorkspaceView {
                                         el.child(
                                             div()
                                                 .id(("files-discard", idx))
+                                                .test_support()
                                                 .px_1()
                                                 .rounded_sm()
                                                 .cursor_pointer()
@@ -761,6 +767,9 @@ impl WorkspaceView {
                     .when(!status_note.is_empty(), |el| {
                         el.child(
                             div()
+                                .id("status-bar-note")
+                                .test_support()
+                                .aria_label(SharedString::from(status_note.to_owned()))
                                 .min_w_0()
                                 .truncate()
                                 .text_color(color(p.text_secondary))
@@ -776,6 +785,9 @@ impl WorkspaceView {
                     .flex_shrink_0()
                     .child(
                         div()
+                            .id("status-bar-right")
+                            .test_support()
+                            .aria_label(SharedString::from(right_status.clone()))
                             .text_color(color(p.text_secondary))
                             .child(right_status),
                     )
