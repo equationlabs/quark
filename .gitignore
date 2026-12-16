@@ -19,6 +19,9 @@ ROADMAP.md
 *.log
 .quark/
 
+# Local security audit runs (timestamped artifacts, baselines, SARIF)
+security/
+
 # IDE / editor temp files
 .idea/
 .vscode/

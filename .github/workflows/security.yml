@@ -24,6 +24,7 @@ jobs:
         env:
           GIT_DEFAULT_HASH: sha256
 
-      - uses: EmbarkStudios/cargo-deny-action@v2
-        with:
-          command: check advisories licenses bans sources
+      - uses: taiki-e/install-action@cargo-deny
+
+      - name: Run cargo-deny
+        run: cargo deny check advisories licenses bans sources

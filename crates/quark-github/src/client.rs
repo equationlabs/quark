@@ -1,8 +1,9 @@
 //! Hexagonal outbound port (`GhCommandRunner`) and `gh` CLI client orchestration.
 
-use std::io::ErrorKind;
+use std::io::{ErrorKind, Read};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
 use crate::codec::{
     parse_open_prs_response, parse_pr_checks_json, parse_pr_detail_response, parse_repo_slug,
@@ -34,10 +35,17 @@ pub struct ProcessGhRunner;
 
 impl GhCommandRunner for ProcessGhRunner {
     fn run(&self, working_dir: &Path, args: &[&str]) -> Result<GhCommandOutput, GithubError> {
-        let output = Command::new("gh")
+        const GH_TIMEOUT: Duration = Duration::from_secs(30);
+        const MAX_GH_STDOUT_BYTES: u64 = 32 * 1024 * 1024;
+        const MAX_GH_STDERR_BYTES: u64 = 4 * 1024 * 1024;
+
+        let mut child = Command::new("gh")
             .args(args)
             .current_dir(working_dir)
-            .output()
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
             .map_err(|err| {
                 if err.kind() == ErrorKind::NotFound {
                     GithubError::GhNotFound
@@ -46,11 +54,69 @@ impl GhCommandRunner for ProcessGhRunner {
                 }
             })?;
 
+        let stdout_pipe = child.stdout.take();
+        let stderr_pipe = child.stderr.take();
+
+        let stdout_handle = std::thread::spawn(move || -> std::io::Result<Vec<u8>> {
+            let mut buf = Vec::new();
+            if let Some(pipe) = stdout_pipe {
+                pipe.take(MAX_GH_STDOUT_BYTES + 1).read_to_end(&mut buf)?;
+            }
+            Ok(buf)
+        });
+        let stderr_handle = std::thread::spawn(move || -> std::io::Result<Vec<u8>> {
+            let mut buf = Vec::new();
+            if let Some(pipe) = stderr_pipe {
+                pipe.take(MAX_GH_STDERR_BYTES + 1).read_to_end(&mut buf)?;
+            }
+            Ok(buf)
+        });
+
+        let start = Instant::now();
+        let status = loop {
+            match child.try_wait() {
+                Ok(Some(status)) => break status,
+                Ok(None) => {
+                    if start.elapsed() >= GH_TIMEOUT {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        let _ = stdout_handle.join();
+                        let _ = stderr_handle.join();
+                        return Err(GithubError::CommandFailed(format!(
+                            "gh command timed out after {}s",
+                            GH_TIMEOUT.as_secs()
+                        )));
+                    }
+                    std::thread::sleep(Duration::from_millis(15));
+                }
+                Err(err) => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(GithubError::CommandFailed(err.to_string()));
+                }
+            }
+        };
+
+        let stdout_bytes = stdout_handle
+            .join()
+            .map_err(|_| GithubError::CommandFailed("gh stdout reader panicked".to_owned()))?
+            .map_err(|err| GithubError::CommandFailed(err.to_string()))?;
+        let stderr_bytes = stderr_handle
+            .join()
+            .map_err(|_| GithubError::CommandFailed("gh stderr reader panicked".to_owned()))?
+            .map_err(|err| GithubError::CommandFailed(err.to_string()))?;
+
+        if stdout_bytes.len() as u64 > MAX_GH_STDOUT_BYTES {
+            return Err(GithubError::CommandFailed(
+                "gh stdout exceeded maximum size limit".to_owned(),
+            ));
+        }
+
         Ok(GhCommandOutput {
-            success: output.status.success(),
-            exit_code: output.status.code(),
-            stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
-            stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+            success: status.success(),
+            exit_code: status.code(),
+            stdout: String::from_utf8_lossy(&stdout_bytes).into_owned(),
+            stderr: String::from_utf8_lossy(&stderr_bytes).into_owned(),
         })
     }
 }

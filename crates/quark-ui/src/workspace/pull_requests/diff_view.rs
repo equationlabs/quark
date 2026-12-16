@@ -289,7 +289,7 @@ impl WorkspaceView {
                             .child("Split"),
                     )
                     .when(self.remote_repo.is_none(), |el| {
-                        let open_path = self.repo_root.join(&diff.path);
+                        let rel_path = diff.path.clone();
                         el.child(
                             div()
                                 .id("pr-diff-edit-file")
@@ -302,11 +302,22 @@ impl WorkspaceView {
                                 .text_xs()
                                 .text_color(color(p.text_primary))
                                 .on_click(cx.listener(move |view, _, window, cx| {
+                                    let Some(safe_path) = quark_core::resolve_safe_repo_path(
+                                        &view.repo_root,
+                                        &rel_path,
+                                    ) else {
+                                        view.shell.status_message = Some(
+                                            "Blocked opening path outside repository root"
+                                                .to_owned(),
+                                        );
+                                        cx.notify();
+                                        return;
+                                    };
                                     view.shell.active_view = SidebarView::Files;
                                     if !view.editor.inline_pr_cards_enabled {
                                         view.editor.pr_threads_visible = true;
                                     }
-                                    view.open_file_path(&open_path, window, cx);
+                                    view.open_file_path(&safe_path, window, cx);
                                 }))
                                 .child("Edit File"),
                         )

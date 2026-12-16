@@ -28,5 +28,5 @@ pub use state::{
     MAX_RECENT_WORKSPACES, RecentWorkspaceEntry, RecentWorkspaceTarget, RecentWorkspacesStore,
     WorkspaceState, default_data_dir, format_display_path, workspace_hash, workspace_state_dir,
 };
-pub use tree::{FileNode, FileTree};
+pub use tree::{FileNode, FileTree, resolve_safe_repo_path};
 pub use watcher::{WorkspaceEvent, WorkspaceWatcher};

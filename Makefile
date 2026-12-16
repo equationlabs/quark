@@ -2,7 +2,7 @@
 # Makefile — Quark (Hybrid Docker Core + macOS Native UI)
 # ==============================================================================
 .DEFAULT_GOAL := help
-.PHONY: help build-docker fmt fmt-write lint audit test-core coverage-core check-core clean dev dev-repo build-mac check-mac test-ui test-e2e coverage-ui
+.PHONY: help build-docker build-audit-docker fmt fmt-write lint audit audit-unsafe audit-unsafe-mac audit-secrets audit-supply-chain security-check test-core coverage-core check-core clean dev dev-repo build-mac check-mac test-ui test-e2e coverage-ui
 
 COMPOSE     := docker compose -f docker-compose.yml
 COMPOSE_DEV := docker compose -f docker-compose.yml -f docker-compose.dev.yml
@@ -24,6 +24,11 @@ build-docker: ## Builds the Docker image for core crates
 	@echo "$(BLUE)==> [Docker] Building quark-core image...$(NC)"
 	$(COMPOSE_DEV) build quark-core
 
+build-audit-docker: ## Builds the Docker images for security auditing (quark-core + audit-node)
+	@echo "$(BLUE)==> [Docker] Building quark-core & audit-node images...$(NC)"
+	$(COMPOSE_DEV) build quark-core
+	$(COMPOSE) --profile audit build audit-node
+
 fmt: ## Checks Rust formatting inside Docker
 	$(DOCKER_RUN) cargo fmt --all -- --check
 
@@ -35,6 +40,42 @@ lint: ## Runs Clippy lints on core crates inside Docker
 
 audit: ## Runs cargo-deny security and license audit inside Docker
 	$(DOCKER_RUN) cargo deny check advisories licenses bans sources
+
+audit-unsafe: ## Audits unsafe Rust usage in core crates and dependencies via cargo-geiger (Docker)
+	@for crate in quark-core quark-git quark-github quark-terminal; do \
+		echo "$(BLUE)==> [cargo-geiger] $$crate$(NC)"; \
+		$(DOCKER_RUN) cargo geiger --manifest-path "/workspace/crates/$$crate/Cargo.toml" --all-targets --output-format Ascii; \
+	done
+
+audit-unsafe-mac: ## Audits unsafe Rust usage in UI/CLI crates on macOS host (requires cargo-geiger)
+	@PATH="$(MAC_PATH)" command -v cargo >/dev/null 2>&1 || { echo "$(YELLOW)macOS Rust toolchain not found.$(NC)"; exit 1; }
+	@PATH="$(MAC_PATH)" cargo geiger --version >/dev/null 2>&1 || { echo "$(YELLOW)cargo-geiger not found. Install with: cargo install --locked cargo-geiger$(NC)"; exit 1; }
+	@for crate in quark-ui quark; do \
+		echo "$(BLUE)==> [cargo-geiger] $$crate$(NC)"; \
+		PATH="$(MAC_PATH)" cargo geiger --manifest-path "$(CURDIR)/crates/$$crate/Cargo.toml" --all-targets --output-format Ascii; \
+	done
+
+# ghcr.io/betterleaks/betterleaks v2.0.3
+BETTERLEAKS_IMAGE := ghcr.io/betterleaks/betterleaks@sha256:71cbc4c4a4e5778ee99f178c0ddd1cfd5c7df2619c95b159fe3514e0dab27cf3
+
+audit-secrets: ## Scans repository and git history for leaked secrets via betterleaks (Docker)
+	docker run --rm --network=none -v "$(CURDIR):/repo:ro" $(BETTERLEAKS_IMAGE) git /repo --redact -v
+
+audit-supply-chain: ## Checks Cargo.lock supply-chain signals (advisories, sources, build scripts)
+	$(MAKE) audit
+	@echo "$(BLUE)==> Checking direct/workspace build scripts and proc-macro crates in Cargo.lock...$(NC)"
+	@python3 -c 'import pathlib, re; text = pathlib.Path("Cargo.lock").read_text(); pkgs = re.findall(r"\[\[package\]\]\s+name = \"([^\"]+)\"\s+version = \"([^\"]+)\"", text); build_or_macro = sorted({n + " " + v for n, v in pkgs if any(k in n for k in ("-sys", "-macro", "macros", "proc-macro", "bindgen"))}); print("Total locked packages:", len(pkgs)); print("Sys/proc-macro/bindgen crates:", len(build_or_macro)); [print("  -", x) for x in build_or_macro]'
+
+security-check: ## Runs deterministic security checks and saves reports under security/<timestamp>/tools/
+	@TS=$$(date +"%Y-%m-%d_%H-%M-%S"); \
+	OUT_DIR="security/$$TS/tools"; \
+	mkdir -p "$$OUT_DIR"; \
+	echo "$(BLUE)==> Saving automated security reports to $$OUT_DIR$(NC)"; \
+	$(MAKE) audit 2>&1 | tee "$$OUT_DIR/cargo-deny.txt"; \
+	$(MAKE) audit-unsafe 2>&1 | tee "$$OUT_DIR/cargo-geiger-core.txt"; \
+	$(MAKE) audit-secrets 2>&1 | tee "$$OUT_DIR/betterleaks.txt"; \
+	$(MAKE) audit-supply-chain 2>&1 | tee "$$OUT_DIR/supply-chain.txt"; \
+	echo "$(GREEN)==> Automated security reports saved to $$OUT_DIR$(NC)"
 
 test-core: ## Runs unit and integration tests for core crates inside Docker
 	$(DOCKER_RUN) cargo test $(CORE_PKGS)

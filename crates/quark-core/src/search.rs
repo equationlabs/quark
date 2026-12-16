@@ -142,8 +142,13 @@ pub fn search_project(
         .build(query)
         .map_err(|err| CoreError::Search(err.to_string()))?;
 
+    const MAX_SEARCH_FILE_BYTES: u64 = 5 * 1024 * 1024;
+    const MAX_SEARCH_HEAP_BYTES: usize = 2 * 1024 * 1024;
+    const MAX_SEARCH_FILES: usize = 10_000;
+
     let mut searcher = SearcherBuilder::new()
         .binary_detection(BinaryDetection::quit(b'\x00'))
+        .heap_limit(Some(MAX_SEARCH_HEAP_BYTES))
         .line_number(true)
         .build();
 
@@ -153,11 +158,13 @@ pub fn search_project(
         .git_ignore(true)
         .git_global(true)
         .git_exclude(true)
+        .max_filesize(Some(MAX_SEARCH_FILE_BYTES))
         .filter_entry(|entry| entry.file_name() != ".git")
         .build();
 
     let mut results = SearchResults::default();
     let mut matched_files = HashSet::new();
+    let mut scanned_files = 0usize;
 
     for entry in walker {
         let entry = match entry {
@@ -166,6 +173,11 @@ pub fn search_project(
         };
         if !entry.file_type().is_some_and(|ft| ft.is_file()) {
             continue;
+        }
+        scanned_files += 1;
+        if scanned_files > MAX_SEARCH_FILES {
+            results.truncated = true;
+            break;
         }
 
         let abs_path = entry.path();

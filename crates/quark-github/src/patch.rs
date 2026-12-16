@@ -9,12 +9,28 @@ use quark_git::{
 /// Parses a standard git unified diff (`gh pr diff`) into structured [`FileDiff`] entries.
 #[must_use]
 pub fn parse_unified_diff(raw: &str) -> Vec<FileDiff> {
+    const MAX_PR_DIFF_FILES: usize = 500;
+    const MAX_PR_DIFF_LINE_BYTES: usize = 16 * 1024;
+    const MAX_PR_TOTAL_DIFF_BYTES: usize = 32 * 1024 * 1024;
+
     let mut files = Vec::new();
     let mut current: Option<FileDiff> = None;
     let mut current_hunk: Option<DiffHunk> = None;
     let mut old_line: u32 = 0;
     let mut new_line: u32 = 0;
     let mut total_lines: usize = 0;
+    let mut total_bytes: usize = 0;
+
+    let truncate_line = |s: &str| -> String {
+        if s.len() <= MAX_PR_DIFF_LINE_BYTES {
+            return s.to_owned();
+        }
+        let mut end = MAX_PR_DIFF_LINE_BYTES;
+        while end > 0 && !s.is_char_boundary(end) {
+            end -= 1;
+        }
+        s[..end].to_owned()
+    };
 
     let flush_hunk = |file: &mut Option<FileDiff>, hunk: &mut Option<DiffHunk>| {
         if let (Some(f), Some(h)) = (file.as_mut(), hunk.take()) {
@@ -33,6 +49,9 @@ pub fn parse_unified_diff(raw: &str) -> Vec<FileDiff> {
     for line in raw.lines() {
         if let Some(rest) = line.strip_prefix("diff --git ") {
             flush_file(&mut files, &mut current, &mut current_hunk);
+            if files.len() >= MAX_PR_DIFF_FILES || total_bytes >= MAX_PR_TOTAL_DIFF_BYTES {
+                break;
+            }
             total_lines = 0;
             let path = parse_diff_git_path(rest);
             current = Some(FileDiff {
@@ -85,6 +104,11 @@ pub fn parse_unified_diff(raw: &str) -> Vec<FileDiff> {
         if line.starts_with("@@ ")
             && let Some(hunk) = parse_hunk_header(line)
         {
+            if total_lines >= MAX_DIFF_LINES_PER_FILE || total_bytes >= MAX_PR_TOTAL_DIFF_BYTES {
+                file.truncated = true;
+                flush_hunk(&mut current, &mut current_hunk);
+                continue;
+            }
             flush_hunk(&mut current, &mut current_hunk);
             old_line = hunk.old_start;
             new_line = hunk.new_start;
@@ -100,7 +124,7 @@ pub fn parse_unified_diff(raw: &str) -> Vec<FileDiff> {
             continue;
         };
 
-        if total_lines >= MAX_DIFF_LINES_PER_FILE {
+        if total_lines >= MAX_DIFF_LINES_PER_FILE || total_bytes >= MAX_PR_TOTAL_DIFF_BYTES {
             file.truncated = true;
             continue;
         }
@@ -108,30 +132,36 @@ pub fn parse_unified_diff(raw: &str) -> Vec<FileDiff> {
         if let Some(content) = line.strip_prefix('+') {
             file.additions += 1;
             total_lines += 1;
+            let bounded = truncate_line(content);
+            total_bytes = total_bytes.saturating_add(bounded.len());
             hunk.lines.push(DiffLine {
                 kind: DiffLineKind::Addition,
                 old_lineno: None,
                 new_lineno: Some(new_line),
-                content: content.to_owned(),
+                content: bounded,
             });
             new_line += 1;
         } else if let Some(content) = line.strip_prefix('-') {
             file.deletions += 1;
             total_lines += 1;
+            let bounded = truncate_line(content);
+            total_bytes = total_bytes.saturating_add(bounded.len());
             hunk.lines.push(DiffLine {
                 kind: DiffLineKind::Deletion,
                 old_lineno: Some(old_line),
                 new_lineno: None,
-                content: content.to_owned(),
+                content: bounded,
             });
             old_line += 1;
         } else if let Some(content) = line.strip_prefix(' ') {
             total_lines += 1;
+            let bounded = truncate_line(content);
+            total_bytes = total_bytes.saturating_add(bounded.len());
             hunk.lines.push(DiffLine {
                 kind: DiffLineKind::Context,
                 old_lineno: Some(old_line),
                 new_lineno: Some(new_line),
-                content: content.to_owned(),
+                content: bounded,
             });
             old_line += 1;
             new_line += 1;

@@ -14,6 +14,15 @@ services:
       - cargo_git:/cargo/git
       - cargo_target:/target
 
+  audit-node:
+    profiles: ["audit"]
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: audit-node
+    working_dir: /repo
+    network_mode: none
+
 volumes:
   cargo_registry:
   cargo_git:

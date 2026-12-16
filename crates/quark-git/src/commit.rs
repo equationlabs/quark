@@ -1,10 +1,80 @@
 //! Staging, unstaging, and quick-commit operations for local Git repositories.
 
-use std::path::Path;
+use std::io::ErrorKind;
+use std::path::{Component, Path};
 
 use git2::{ErrorCode, IndexAddOption, ObjectType, Repository};
 
 use crate::GitError;
+
+fn validate_rel_path(rel_path: &Path) -> Result<(), GitError> {
+    if rel_path.as_os_str().is_empty() || rel_path.is_absolute() {
+        return Err(GitError::InvalidPath);
+    }
+    for comp in rel_path.components() {
+        match comp {
+            Component::Normal(_) | Component::CurDir => {}
+            Component::ParentDir | Component::RootDir | Component::Prefix(_) => {
+                return Err(GitError::InvalidPath);
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Safely removes `workdir.join(rel_path)` only after verifying that no intermediate
+/// directory component is a symlink and that the parent resolves inside canonicalized `workdir`.
+fn remove_file_safely_within_workdir(workdir: &Path, rel_path: &Path) -> Result<(), GitError> {
+    validate_rel_path(rel_path)?;
+    let canonical_workdir = std::fs::canonicalize(workdir).map_err(|_| GitError::InvalidPath)?;
+
+    let mut cursor = canonical_workdir.clone();
+    let components: Vec<_> = rel_path.components().collect();
+    if components.is_empty() {
+        return Err(GitError::InvalidPath);
+    }
+
+    // Check every parent directory component to reject intermediate directory symlinks.
+    for comp in &components[..components.len().saturating_sub(1)] {
+        if let Component::Normal(seg) = comp {
+            cursor.push(seg);
+            match std::fs::symlink_metadata(&cursor) {
+                Ok(meta) => {
+                    if meta.file_type().is_symlink() || !meta.is_dir() {
+                        return Err(GitError::InvalidPath);
+                    }
+                }
+                Err(err) if err.kind() == ErrorKind::NotFound => return Ok(()),
+                Err(err) => {
+                    return Err(GitError::CheckoutError(git2::Error::from_str(
+                        &err.to_string(),
+                    )));
+                }
+            }
+        }
+    }
+
+    let abs = canonical_workdir.join(rel_path);
+    let parent = abs.parent().ok_or(GitError::InvalidPath)?;
+    let canonical_parent = std::fs::canonicalize(parent).map_err(|_| GitError::InvalidPath)?;
+    if !canonical_parent.starts_with(&canonical_workdir) {
+        return Err(GitError::InvalidPath);
+    }
+
+    match std::fs::symlink_metadata(&abs) {
+        Ok(meta) => {
+            if meta.is_dir() && !meta.file_type().is_symlink() {
+                return Err(GitError::InvalidPath);
+            }
+            std::fs::remove_file(&abs)
+                .map_err(|err| GitError::CheckoutError(git2::Error::from_str(&err.to_string())))
+        }
+        Err(err) if err.kind() == ErrorKind::NotFound => Ok(()),
+        Err(err) => Err(GitError::CheckoutError(git2::Error::from_str(
+            &err.to_string(),
+        ))),
+    }
+}
 
 /// Summary of a newly created Git commit.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -95,9 +165,7 @@ pub fn unstage_all(root: &Path) -> Result<(), GitError> {
 ///
 /// Untracked files are removed from the working tree; tracked files are restored to `HEAD`.
 pub fn discard_file_changes(root: &Path, rel_path: &Path) -> Result<(), GitError> {
-    if rel_path.as_os_str().is_empty() || rel_path.is_absolute() {
-        return Err(GitError::InvalidPath);
-    }
+    validate_rel_path(rel_path)?;
 
     let repo = Repository::discover(root).map_err(GitError::OpenRepository)?;
     let workdir = repo.workdir().ok_or(GitError::InvalidPath)?;
@@ -112,11 +180,7 @@ pub fn discard_file_changes(root: &Path, rel_path: &Path) -> Result<(), GitError
                 | git2::Status::INDEX_TYPECHANGE,
         )
     {
-        let abs = workdir.join(rel_path);
-        if abs.exists() {
-            std::fs::remove_file(&abs)
-                .map_err(|err| GitError::CheckoutError(git2::Error::from_str(&err.to_string())))?;
-        }
+        remove_file_safely_within_workdir(workdir, rel_path)?;
         return Ok(());
     }
 
@@ -132,7 +196,7 @@ pub fn discard_file_changes(root: &Path, rel_path: &Path) -> Result<(), GitError
         return Ok(());
     }
 
-    // Unborn HEAD: remove from index and working tree.
+    // Unborn HEAD: remove from index and working tree safely.
     let mut index = repo.index().map_err(GitError::StageError)?;
     match index.remove_path(rel_path) {
         Ok(()) => {}
@@ -140,11 +204,7 @@ pub fn discard_file_changes(root: &Path, rel_path: &Path) -> Result<(), GitError
         Err(err) => return Err(GitError::StageError(err)),
     }
     index.write().map_err(GitError::StageError)?;
-    let abs = workdir.join(rel_path);
-    if abs.exists() {
-        std::fs::remove_file(&abs)
-            .map_err(|err| GitError::CheckoutError(git2::Error::from_str(&err.to_string())))?;
-    }
+    remove_file_safely_within_workdir(workdir, rel_path)?;
     Ok(())
 }
 
@@ -361,5 +421,29 @@ mod tests {
                 .statuses
                 .is_empty()
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn discard_file_changes_rejects_parent_dir_and_directory_symlinks() {
+        use std::os::unix::fs::symlink;
+
+        let dir = tempdir().expect("tempdir");
+        let outside = tempdir().expect("outside");
+        let outside_file = outside.path().join("keep.txt");
+        fs::write(&outside_file, "important").expect("write outside");
+
+        let _repo = Repository::init(dir.path()).expect("init repo");
+        symlink(outside.path(), dir.path().join("sub")).expect("dir symlink");
+
+        assert!(matches!(
+            discard_file_changes(dir.path(), Path::new("../keep.txt")),
+            Err(GitError::InvalidPath)
+        ));
+        assert!(
+            super::remove_file_safely_within_workdir(dir.path(), Path::new("sub/keep.txt"))
+                .is_err()
+        );
+        assert!(outside_file.exists(), "external file must never be deleted");
     }
 }

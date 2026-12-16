@@ -401,7 +401,7 @@ impl WorkspaceView {
     fn render_inline_line(
         &self,
         diff: &FileDiff,
-        hunk: &DiffHunk,
+        _hunk: &DiffHunk,
         line: &DiffLine,
         elem_id: usize,
         cx: &mut Context<Self>,
@@ -421,8 +421,8 @@ impl WorkspaceView {
         };
 
         let file_path = diff.path.clone();
-        let hunk_ctx = extract_hunk_context(hunk, line_no, line_no);
-        let pos = (elem_id / 10_000, elem_id % 10_000);
+        let h_idx = elem_id / 10_000;
+        let pos = (h_idx, elem_id % 10_000);
         let is_active_match = self.changes.diff_find_open
             && self
                 .changes
@@ -457,10 +457,18 @@ impl WorkspaceView {
                     .text_color(color(p.accent_brand))
                     .on_click(
                         cx.listener(move |view, ev: &gpui_kit::ClickEvent, window, cx| {
+                            let hunk_ctx = view
+                                .changes
+                                .file_diffs
+                                .iter()
+                                .find(|d| d.path == file_path)
+                                .and_then(|d| d.hunks.get(h_idx))
+                                .map(|h| extract_hunk_context(h, line_no, line_no))
+                                .unwrap_or_default();
                             view.start_or_extend_comment(
                                 file_path.clone(),
                                 line_no,
-                                hunk_ctx.clone(),
+                                hunk_ctx,
                                 ev.modifiers().shift,
                                 window,
                                 cx,
@@ -497,7 +505,7 @@ impl WorkspaceView {
     fn render_split_cell(
         &self,
         diff: &FileDiff,
-        hunk: &DiffHunk,
+        _hunk: &DiffHunk,
         line: Option<&DiffLine>,
         elem_id: usize,
         cx: &mut Context<Self>,
@@ -522,7 +530,7 @@ impl WorkspaceView {
         };
 
         let file_path = diff.path.clone();
-        let hunk_ctx = extract_hunk_context(hunk, line_no, line_no);
+        let h_idx = elem_id / 10_000;
 
         div()
             .min_w_full()
@@ -544,10 +552,18 @@ impl WorkspaceView {
                     .text_color(color(p.accent_brand))
                     .on_click(
                         cx.listener(move |view, ev: &gpui_kit::ClickEvent, window, cx| {
+                            let hunk_ctx = view
+                                .changes
+                                .file_diffs
+                                .iter()
+                                .find(|d| d.path == file_path)
+                                .and_then(|d| d.hunks.get(h_idx))
+                                .map(|h| extract_hunk_context(h, line_no, line_no))
+                                .unwrap_or_default();
                             view.start_or_extend_comment(
                                 file_path.clone(),
                                 line_no,
-                                hunk_ctx.clone(),
+                                hunk_ctx,
                                 ev.modifiers().shift,
                                 window,
                                 cx,

@@ -85,10 +85,12 @@ pub fn compute_diff(root: &Path, target: &DiffTarget) -> Result<Vec<FileDiff>, G
         Err(err) => return Err(GitError::OpenRepository(err)),
     };
 
+    const MAX_DIFF_FILE_BYTES: i64 = 5 * 1024 * 1024;
     let mut opts = DiffOptions::new();
     opts.include_untracked(true)
         .recurse_untracked_dirs(true)
-        .show_untracked_content(true);
+        .show_untracked_content(true)
+        .max_size(MAX_DIFF_FILE_BYTES);
 
     let diff = match target {
         DiffTarget::WorkingTree => {
@@ -119,10 +121,18 @@ pub fn compute_diff(root: &Path, target: &DiffTarget) -> Result<Vec<FileDiff>, G
 }
 
 fn collect_file_diffs(diff: &Diff<'_>) -> Result<Vec<FileDiff>, GitError> {
+    const MAX_DIFF_FILES: usize = 500;
+    const MAX_DIFF_LINE_BYTES: usize = 16 * 1024;
+    const MAX_TOTAL_DIFF_BYTES: usize = 32 * 1024 * 1024;
+
     let mut results = Vec::new();
-    let count = diff.deltas().len();
+    let count = diff.deltas().len().min(MAX_DIFF_FILES);
+    let mut total_bytes = 0usize;
 
     for idx in 0..count {
+        if total_bytes >= MAX_TOTAL_DIFF_BYTES {
+            break;
+        }
         let delta = diff.get_delta(idx).ok_or(GitError::InvalidPath)?;
         let path = delta
             .new_file()
@@ -175,7 +185,7 @@ fn collect_file_diffs(diff: &Diff<'_>) -> Result<Vec<FileDiff>, GitError> {
             let mut lines = Vec::new();
 
             for l_idx in 0..line_count {
-                if total_lines >= MAX_DIFF_LINES_PER_FILE {
+                if total_lines >= MAX_DIFF_LINES_PER_FILE || total_bytes >= MAX_TOTAL_DIFF_BYTES {
                     truncated = true;
                     break;
                 }
@@ -193,9 +203,12 @@ fn collect_file_diffs(diff: &Diff<'_>) -> Result<Vec<FileDiff>, GitError> {
                     }
                     _ => DiffLineKind::Context,
                 };
-                let content = String::from_utf8_lossy(line.content())
+                let raw_bytes = line.content();
+                let bounded_bytes = &raw_bytes[..raw_bytes.len().min(MAX_DIFF_LINE_BYTES)];
+                let content = String::from_utf8_lossy(bounded_bytes)
                     .trim_end_matches(['\r', '\n'])
                     .to_owned();
+                total_bytes = total_bytes.saturating_add(content.len());
                 lines.push(DiffLine {
                     kind,
                     old_lineno: line.old_lineno(),
