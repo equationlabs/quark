@@ -19,8 +19,8 @@ use quark_github::parse_github_target;
 use crate::chrome::{self, ButtonTone, CONTROL_RADIUS};
 use crate::theme::{QuarkPalette, color, hsla_color, rgba_color, sync_gpui_theme, with_alpha};
 use crate::{
-    CloseActiveTab, CloseWindow, LaunchConfig, open_repository_picker, open_workspace_window,
-    refresh_app_menus,
+    CloseActiveTab, CloseWindow, LaunchConfig, open_repository_picker,
+    open_workspace_window_on_display, refresh_app_menus,
 };
 
 /// Native Welcome Window displayed when opening `Quark.app` without a target repository.
@@ -75,6 +75,11 @@ impl WelcomeView {
             pr_url_input.update(cx, |state, cx| state.focus(window, cx));
         }
 
+        cx.observe_window_bounds(window, |_, window, cx| {
+            crate::save_last_display_uuid(window, cx);
+        })
+        .detach();
+
         Self {
             settings,
             palette,
@@ -105,7 +110,8 @@ impl WelcomeView {
             Ok(target) => {
                 self.error_message = None;
                 let config = LaunchConfig::remote_github(target.slug, target.pr_number);
-                open_workspace_window(config, cx);
+                let display_id = window.display(cx).map(|d| d.id());
+                open_workspace_window_on_display(config, display_id, cx);
                 window.remove_window();
             }
             Err(err) => {
@@ -132,7 +138,8 @@ impl WelcomeView {
                     return;
                 }
                 self.error_message = None;
-                open_workspace_window(LaunchConfig::local(path), cx);
+                let display_id = window.display(cx).map(|d| d.id());
+                open_workspace_window_on_display(LaunchConfig::local(path), display_id, cx);
                 window.remove_window();
             }
             RecentWorkspaceTarget::RemoteGithub {
@@ -142,7 +149,12 @@ impl WelcomeView {
             } => {
                 self.error_message = None;
                 let slug = quark_github::RepoSlug { owner, name: repo };
-                open_workspace_window(LaunchConfig::remote_github(slug, pr_number), cx);
+                let display_id = window.display(cx).map(|d| d.id());
+                open_workspace_window_on_display(
+                    LaunchConfig::remote_github(slug, pr_number),
+                    display_id,
+                    cx,
+                );
                 window.remove_window();
             }
         }

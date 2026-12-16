@@ -16,7 +16,10 @@ pub mod diff;
 pub use branch::{
     BranchEntry, WorktreeEntry, checkout_local_branch, list_local_branches, list_worktrees,
 };
-pub use commit::{CommitResult, commit_staged, stage_all, stage_file, unstage_all, unstage_file};
+pub use commit::{
+    CommitResult, commit_staged, discard_file_changes, stage_all, stage_file, unstage_all,
+    unstage_file,
+};
 pub use diff::{
     DiffHunk, DiffLine, DiffLineKind, DiffTarget, FileDiff, MAX_DIFF_LINES_PER_FILE, compute_diff,
     detect_base_branch,

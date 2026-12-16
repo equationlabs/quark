@@ -91,6 +91,63 @@ pub fn unstage_all(root: &Path) -> Result<(), GitError> {
     Ok(())
 }
 
+/// Discards all local (staged and unstaged) changes for a single repository-relative file.
+///
+/// Untracked files are removed from the working tree; tracked files are restored to `HEAD`.
+pub fn discard_file_changes(root: &Path, rel_path: &Path) -> Result<(), GitError> {
+    if rel_path.as_os_str().is_empty() || rel_path.is_absolute() {
+        return Err(GitError::InvalidPath);
+    }
+
+    let repo = Repository::discover(root).map_err(GitError::OpenRepository)?;
+    let workdir = repo.workdir().ok_or(GitError::InvalidPath)?;
+    let status = repo.status_file(rel_path).map_err(GitError::StatusQuery)?;
+
+    if status.contains(git2::Status::WT_NEW)
+        && !status.intersects(
+            git2::Status::INDEX_NEW
+                | git2::Status::INDEX_MODIFIED
+                | git2::Status::INDEX_DELETED
+                | git2::Status::INDEX_RENAMED
+                | git2::Status::INDEX_TYPECHANGE,
+        )
+    {
+        let abs = workdir.join(rel_path);
+        if abs.exists() {
+            std::fs::remove_file(&abs)
+                .map_err(|err| GitError::CheckoutError(git2::Error::from_str(&err.to_string())))?;
+        }
+        return Ok(());
+    }
+
+    if let Ok(head) = repo.head()
+        && let Ok(target) = head.peel(ObjectType::Commit)
+    {
+        repo.reset_default(Some(&target), [rel_path])
+            .map_err(GitError::StageError)?;
+        let mut checkout = git2::build::CheckoutBuilder::new();
+        checkout.force().path(rel_path);
+        repo.checkout_index(None, Some(&mut checkout))
+            .map_err(GitError::CheckoutError)?;
+        return Ok(());
+    }
+
+    // Unborn HEAD: remove from index and working tree.
+    let mut index = repo.index().map_err(GitError::StageError)?;
+    match index.remove_path(rel_path) {
+        Ok(()) => {}
+        Err(err) if err.code() == ErrorCode::NotFound => {}
+        Err(err) => return Err(GitError::StageError(err)),
+    }
+    index.write().map_err(GitError::StageError)?;
+    let abs = workdir.join(rel_path);
+    if abs.exists() {
+        std::fs::remove_file(&abs)
+            .map_err(|err| GitError::CheckoutError(git2::Error::from_str(&err.to_string())))?;
+    }
+    Ok(())
+}
+
 /// Commits currently staged changes in the index with `message`.
 pub fn commit_staged(root: &Path, message: &str) -> Result<CommitResult, GitError> {
     let trimmed = message.trim();

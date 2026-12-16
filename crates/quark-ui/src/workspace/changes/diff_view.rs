@@ -3,6 +3,7 @@
 use std::path::Path;
 
 use gpui_kit::component::input::{Input, Textarea};
+use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
     Context, InteractiveElement, IntoElement, ParentElement, SharedString,
@@ -150,6 +151,9 @@ impl WorkspaceView {
             div()
                 .id("diff-scroll-area")
                 .flex_1()
+                .w_full()
+                .min_w_0()
+                .min_h_0()
                 .overflow_y_scroll()
                 .font_family(SharedString::from(self.settings.font_family.clone()))
                 .text_size(px(f32::from(self.effective_font_size())))
@@ -294,40 +298,88 @@ impl WorkspaceView {
 
         if self.changes.diff_mode == DiffMode::Split {
             let rows = build_split_rows(hunk);
-            container = container.children(rows.into_iter().enumerate().map(|(r_idx, row)| {
+            let mut segments: Vec<gpui_kit::AnyElement> = Vec::new();
+            let mut left_cells: Vec<gpui_kit::AnyElement> = Vec::new();
+            let mut right_cells: Vec<gpui_kit::AnyElement> = Vec::new();
+            let flush_segment =
+                |segments: &mut Vec<gpui_kit::AnyElement>,
+                 left: &mut Vec<gpui_kit::AnyElement>,
+                 right: &mut Vec<gpui_kit::AnyElement>| {
+                    if left.is_empty() && right.is_empty() {
+                        return;
+                    }
+                    let seg = div()
+                        .w_full()
+                        .flex()
+                        .flex_row()
+                        .child(
+                            div().flex_1().min_w_0().overflow_x_scrollbar().child(
+                                div()
+                                    .min_w_full()
+                                    .flex()
+                                    .flex_col()
+                                    .children(std::mem::take(left)),
+                            ),
+                        )
+                        .child(
+                            div().flex_1().min_w_0().overflow_x_scrollbar().child(
+                                div()
+                                    .min_w_full()
+                                    .flex()
+                                    .flex_col()
+                                    .children(std::mem::take(right)),
+                            ),
+                        );
+                    segments.push(seg.into_any_element());
+                };
+
+            for (r_idx, row) in rows.into_iter().enumerate() {
                 let target_line = row
                     .right
                     .as_ref()
                     .and_then(|l| l.new_lineno)
                     .or_else(|| row.left.as_ref().and_then(|l| l.old_lineno))
                     .unwrap_or(0);
-                let line_el = div()
-                    .w_full()
-                    .flex()
-                    .flex_row()
-                    .child(self.render_split_cell(
+                left_cells.push(
+                    self.render_split_cell(
                         diff,
                         hunk,
                         row.left.as_ref(),
                         (h_idx * 10_000) + r_idx * 2,
                         cx,
-                    ))
-                    .child(self.render_split_cell(
+                    )
+                    .into_any_element(),
+                );
+                right_cells.push(
+                    self.render_split_cell(
                         diff,
                         hunk,
                         row.right.as_ref(),
                         (h_idx * 10_000) + r_idx * 2 + 1,
                         cx,
-                    ));
+                    )
+                    .into_any_element(),
+                );
 
-                self.attach_inline_threads(
-                    line_el.into_any_element(),
-                    &diff.path,
-                    target_line,
-                    file_comments,
-                    cx,
-                )
-            }));
+                let has_comments = file_comments.iter().any(|c| c.end_line == target_line);
+                let has_composer = self
+                    .changes
+                    .composing_comment
+                    .as_ref()
+                    .is_some_and(|d| d.file_path == diff.path && d.end_line == target_line);
+                if has_comments || has_composer {
+                    flush_segment(&mut segments, &mut left_cells, &mut right_cells);
+                    segments.push(self.attach_inline_threads(
+                        div().into_any_element(),
+                        &diff.path,
+                        target_line,
+                        file_comments,
+                        cx,
+                    ));
+                }
+            }
+            flush_segment(&mut segments, &mut left_cells, &mut right_cells);
+            container = container.children(segments);
         } else {
             container = container.children(hunk.lines.iter().enumerate().map(|(l_idx, line)| {
                 let target_line = line.new_lineno.or(line.old_lineno).unwrap_or(0);
@@ -452,9 +504,7 @@ impl WorkspaceView {
         let p = self.palette;
         let Some(line) = line else {
             return div()
-                .flex_1()
-                .min_w_0()
-                .overflow_hidden()
+                .min_w_full()
                 .min_h(px(22.))
                 .bg(color(p.bg_surface))
                 .border_r_1()
@@ -474,15 +524,13 @@ impl WorkspaceView {
         let hunk_ctx = extract_hunk_context(hunk, line_no, line_no);
 
         div()
-            .flex_1()
-            .min_w_0()
+            .min_w_full()
             .min_h(px(22.))
             .flex()
             .items_center()
             .bg(bg)
             .border_r_1()
             .border_color(color(p.border_subtle))
-            .overflow_hidden()
             .child(
                 div()
                     .id(("split-add-comment", elem_id))
@@ -523,9 +571,8 @@ impl WorkspaceView {
             )
             .child(
                 div()
-                    .flex_1()
-                    .truncate()
-                    .pr_2()
+                    .whitespace_nowrap()
+                    .pr_4()
                     .text_color(color(p.text_primary))
                     .child(line.content.clone()),
             )

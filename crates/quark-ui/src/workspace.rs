@@ -221,6 +221,8 @@ impl WorkspaceView {
             pull_requests: PullRequestState {
                 list: Vec::new(),
                 loading: false,
+                list_loading: false,
+                detail_loading: false,
                 error: None,
                 loaded_once: false,
                 selected: None,
@@ -277,6 +279,10 @@ impl WorkspaceView {
     }
 
     fn wire_input_subscriptions(&self, window: &mut Window, cx: &mut Context<Self>) {
+        cx.observe_window_bounds(window, |_, window, cx| {
+            crate::save_last_display_uuid(window, cx);
+        })
+        .detach();
         cx.observe(&self.editor.editor_state, |_view, _editor, cx| {
             cx.notify();
         })

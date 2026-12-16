@@ -7,6 +7,7 @@ use gpui_kit::{
 };
 use quark_github::{PrReviewThread, PullRequestDetail};
 
+use crate::chrome;
 use crate::theme::color;
 
 use super::viewed_progress;
@@ -616,12 +617,20 @@ impl WorkspaceView {
         };
 
         div()
+            .relative()
             .flex_1()
             .min_h_0()
             .flex()
             .flex_col()
             .child(top_bar)
             .child(list)
+            .when(self.pull_requests.list_loading, |el| {
+                el.child(chrome::loading_overlay(
+                    "pr-sidebar-loading-overlay",
+                    p,
+                    "Fetching Pull Requests...",
+                ))
+            })
             .into_any_element()
     }
 }
