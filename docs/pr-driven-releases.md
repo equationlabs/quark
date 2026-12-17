@@ -40,4 +40,4 @@ Every release follows the **PR-Driven Release Lifecycle (Trunk-Based with Pull R
    ```bash
    gh release create vX.Y.Z --title "vX.Y.Z - <Title>" --notes "<Release Notes>"
    ```
-   *(Attach `.dmg` artifacts once Milestone 17 packaging is active.)*
+   *(Attach signed, notarized `.dmg` artifacts and checksums once `v1.0.0` macOS packaging is active.)*

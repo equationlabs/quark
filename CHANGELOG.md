@@ -5,6 +5,12 @@ All notable changes to **Quark IDE** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.24.0] - 2026-12-17
+
+### Changed
+- `.gitignore`: Ignore local-only `DISTRIBUTION-AND-RELEASE.md` alongside `ROADMAP.md` so internal macOS release publishing and distribution security planning stays out of the public repository.
+- `docs/pr-driven-releases.md`: Updated step 8 release note to reference signed, notarized `.dmg` artifacts and checksums for `v1.0.0` macOS packaging.
+
 ## [0.23.1] - 2026-12-17
 
 ### Added
