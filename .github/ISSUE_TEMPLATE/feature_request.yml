@@ -1,0 +1,73 @@
+name: Feature Request
+description: Suggest a new feature or enhancement for Quark
+title: "[Feature]: "
+labels: ["enhancement", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for helping shape **Quark**! Quark is designed as a fast, native code review surface for AI coding CLIs.
+        Before submitting, please search existing issues to see if your idea has already been proposed.
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Feature Area
+      description: Which part of Quark does this relate to?
+      options:
+        - Pull Requests / GitHub (gh CLI)
+        - GitLab / Other Git Forges
+        - Diff Viewer & Inline Threads
+        - AI CLI Handoff ("Copy for Agent" / MCP)
+        - Editor & Syntax Highlighting
+        - Git / Branches & Worktrees
+        - Embedded Terminal (PTY)
+        - Search / Fuzzy Finder
+        - UI / Theme / Keyboard Shortcuts
+        - Settings / i18n
+        - Packaging / Distribution
+        - Other
+    validations:
+      required: true
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or Motivation
+      description: What workflow friction or limitation are you running into?
+      placeholder: When reviewing a PR with many bot comments, I have to...
+    validations:
+      required: true
+
+  - type: textarea
+    id: solution
+    attributes:
+      label: Proposed Solution
+      description: Describe how you would like this feature to work in Quark.
+      placeholder: Add a keyboard shortcut or UI control that...
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives Considered
+      description: Have you considered any workarounds or alternative approaches?
+    validations:
+      required: false
+
+  - type: textarea
+    id: context
+    attributes:
+      label: Additional Context
+      description: Mockups, screenshots, links to related tools, or examples.
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: Pre-submission Checklist
+      options:
+        - label: I have searched existing issues to make sure this is not a duplicate.
+          required: true
