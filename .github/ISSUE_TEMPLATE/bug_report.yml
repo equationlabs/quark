@@ -1,0 +1,117 @@
+name: Bug Report
+description: Report a bug, crash, or unexpected behavior in Quark
+title: "[Bug]: "
+labels: ["bug", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting an issue in **Quark**! Please fill out the details below so we can reproduce and fix it quickly.
+        **Note:** Do not paste private code, tokens, or sensitive credentials.
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Affected Area
+      description: Which part of Quark is affected?
+      options:
+        - Pull Requests / GitHub (gh CLI)
+        - Diff Viewer & Inline Threads
+        - Editor & Syntax Highlighting
+        - Git / Branches & Worktrees
+        - Embedded Terminal (PTY)
+        - Search / Fuzzy Finder
+        - Welcome Window / Settings / Storage
+        - UI / Theme / Keyboard Shortcuts
+        - Performance / Crash
+        - Other
+    validations:
+      required: true
+
+  - type: textarea
+    id: description
+    attributes:
+      label: Bug Description
+      description: A clear and concise description of what went wrong.
+      placeholder: Describe what happened...
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to Reproduce
+      description: Exact steps to reproduce the behavior.
+      placeholder: |
+        1. Open repository '...'
+        2. Switch to '...'
+        3. Click / press '...'
+        4. Observe error
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected Behavior
+      description: What did you expect to happen instead?
+    validations:
+      required: true
+
+  - type: input
+    id: quark-version
+    attributes:
+      label: Quark Version
+      description: Version number (e.g., v0.23.0) or commit SHA if built from source.
+      placeholder: v0.23.0
+    validations:
+      required: true
+
+  - type: dropdown
+    id: install-method
+    attributes:
+      label: Installation Method
+      options:
+        - GitHub Release (.dmg)
+        - Homebrew Cask
+        - Built from source (cargo / make)
+        - Other
+    validations:
+      required: true
+
+  - type: input
+    id: os
+    attributes:
+      label: OS & Architecture
+      description: macOS version and chip (e.g., macOS 15.3 — Apple Silicon M3).
+      placeholder: macOS 15.3 (Apple Silicon arm64)
+    validations:
+      required: true
+
+  - type: input
+    id: cli-versions
+    attributes:
+      label: git / gh CLI Versions (if relevant)
+      description: Output of `git --version` and `gh --version` for Git or PR issues.
+      placeholder: git 2.47.0 / gh 2.65.0
+    validations:
+      required: false
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Screenshots, Logs, or Crash Report
+      description: Attach screenshots/recordings or paste relevant logs (for macOS crashes, check `~/Library/Logs/DiagnosticReports/`). Redact any private paths or tokens.
+      render: text
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: Pre-submission Checklist
+      options:
+        - label: I have searched existing issues to make sure this is not a duplicate.
+          required: true
+        - label: I have removed any sensitive information (tokens, private code, credentials) from logs and screenshots.
+          required: true

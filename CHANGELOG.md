@@ -5,6 +5,14 @@ All notable changes to **Quark IDE** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.23.1] - 2026-12-17
+
+### Added
+- `.github/ISSUE_TEMPLATE/`: Added structured GitHub Issue Forms for **Bug Reports** (`bug_report.yml`) and **Feature Requests** (`feature_request.yml`) tailored to Quark's native macOS / Git / `gh` CLI workflows, plus `config.yml` disabling blank issues and linking to GitHub Security Advisories and `CONTRIBUTING.md`.
+
+### Changed
+- `CONTRIBUTING.md`: Removed broken public `ROADMAP.md` reference, aligned scope wording with `v1.0.0` and post-`v1.0.0` plans, added a **Reporting Bugs & Requesting Features** section referencing the new Issue Forms and private security reporting, and unified the core verification command to `make check-core`.
+
 ## [0.23.0] - 2026-12-16
 
 ### Added
