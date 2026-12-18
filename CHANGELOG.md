@@ -5,6 +5,11 @@ All notable changes to **Quark IDE** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.26.0] - 2026-12-18
+
+### Added
+- `.github/workflows/release.yml`: Added manual (`workflow_dispatch`) macOS release dry-run workflow on `macos-15` with SHA-pinned GitHub Actions, minimal `contents: read` permissions, workspace version verification, locked `aarch64-apple-darwin` release build, `Quark.app` / `.dmg` / `SHA256SUMS.txt` packaging and verification, and ephemeral dry-run artifact upload, with documented hooks ready for `v1.0.0` Developer ID signing, Apple notarization, and SLSA build provenance attestations.
+
 ## [0.25.0] - 2026-12-18
 
 ### Added
