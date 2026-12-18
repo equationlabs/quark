@@ -1,0 +1,122 @@
+name: Release (macOS Packaging)
+
+# Dry-run skeleton (`v0.26.0`).
+# In `v1.0.0`, enable `push.tags: ["v*"]`, attach the protected `release`
+# environment, and activate Developer ID signing, notarization, and SLSA
+# provenance attestations.
+on:
+  workflow_dispatch:
+    inputs:
+      expected_version:
+        description: "Optional SemVer to validate against Cargo.toml (e.g. 0.26.0)"
+        required: false
+        default: ""
+        type: string
+
+# Minimal permissions for dry-run packaging.
+# In `v1.0.0`, expand to:
+#   contents: write
+#   id-token: write
+#   attestations: write
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  package-macos:
+    name: Package macOS (aarch64 dry-run)
+    runs-on: macos-15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        env:
+          GIT_DEFAULT_HASH: sha256
+
+      - name: Install Rust stable toolchain
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          targets: aarch64-apple-darwin
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          shared-key: "macos-release-aarch64"
+
+      - name: Verify workspace version
+        id: version
+        env:
+          EXPECTED_VERSION: ${{ inputs.expected_version }}
+        run: |
+          VERSION="$(awk '
+            /^\[workspace\.package\]/ { in_ws = 1; next }
+            /^\[/ { in_ws = 0 }
+            in_ws && /^version[[:space:]]*=/ {
+              gsub(/^[^"]*"|".*$/, "", $0)
+              print $0
+              exit
+            }
+          ' Cargo.toml)"
+
+          if [[ -z "$VERSION" ]]; then
+            echo "Error: failed to read workspace version from Cargo.toml" >&2
+            exit 1
+          fi
+
+          if [[ -n "$EXPECTED_VERSION" && "$VERSION" != "$EXPECTED_VERSION" ]]; then
+            echo "Error: Cargo.toml version ($VERSION) does not match expected_version ($EXPECTED_VERSION)" >&2
+            exit 1
+          fi
+
+          if [[ "${GITHUB_REF_TYPE:-}" == "tag" && "${GITHUB_REF_NAME:-}" != "v${VERSION}" ]]; then
+            echo "Error: tag (${GITHUB_REF_NAME}) does not match Cargo.toml version (v${VERSION})" >&2
+            exit 1
+          fi
+
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "Verified workspace version: ${VERSION}"
+
+      - name: Build locked release binary (aarch64-apple-darwin)
+        run: cargo build --release --locked --target aarch64-apple-darwin -p quark
+
+      # v1.0.0 hook: import Developer ID certificate into ephemeral keychain
+      # and export QUARK_SIGN_IDENTITY from protected `release` environment secrets.
+
+      - name: Package Quark.app, DMG, and SHA256SUMS.txt (ad-hoc dry-run)
+        env:
+          QUARK_BIN: target/aarch64-apple-darwin/release/quark
+          QUARK_OUT_DIR: target/packaging
+          QUARK_ARCH: aarch64
+          QUARK_SIGN_IDENTITY: "-"
+        run: ./packaging/macos/package_macos.sh
+
+      - name: Verify checksum and bundle structure
+        run: |
+          (
+            cd target/packaging
+            shasum -a 256 -c SHA256SUMS.txt
+          )
+          test -f target/packaging/Quark.app/Contents/Info.plist
+          test -f target/packaging/Quark.app/Contents/Resources/Quark.icns
+          test -f target/packaging/Quark.app/Contents/Resources/LICENSE
+          test -f target/packaging/Quark.app/Contents/Resources/THIRD_PARTY_NOTICES.md
+          codesign --verify --deep --strict --verbose=2 target/packaging/Quark.app
+
+      # v1.0.0 hooks:
+      # 1. Apple Notarization (`xcrun notarytool submit --wait`) & stapling (`xcrun stapler staple`)
+      # 2. Gatekeeper assessment (`spctl --assess`)
+      # 3. GitHub Artifact Attestations (`actions/attest-build-provenance`, pinned by SHA)
+      # 4. Publish GitHub Release with DMG + SHA256SUMS.txt
+      # 5. Ephemeral keychain & credential cleanup (`if: always()`)
+
+      - name: Upload dry-run packaging artifacts
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: quark-${{ steps.version.outputs.version }}-aarch64-dry-run
+          path: |
+            target/packaging/Quark-${{ steps.version.outputs.version }}-aarch64.dmg
+            target/packaging/SHA256SUMS.txt
+          retention-days: 7
+          if-no-files-found: error
