@@ -5,6 +5,19 @@ All notable changes to **Quark IDE** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.25.0] - 2026-12-18
+
+### Added
+- `packaging/macos/`: Added native macOS packaging pipeline (`Info.plist.template` with canonical `io.equationlabs.quark` Bundle ID, minimal Hardened Runtime `entitlements.plist`, transparent RGBA `generate_icns.sh`, and `package_macos.sh` assembling `Quark.app`, `Quark-<version>-aarch64.dmg`, and `SHA256SUMS.txt` with local ad-hoc signing by default and Developer ID signing support via `QUARK_SIGN_IDENTITY`).
+- `Makefile`: Added `make bundle-mac` and `make dmg-mac` targets for local native macOS `.app` and `.dmg` packaging.
+- `crates/quark-core` (`launcher.rs`) & `crates/quark-ui`: Added optional **Quark → Install Command-Line Launcher...** action installing an atomic, POSIX-safe `quark [path]` wrapper script (in `/usr/local/bin` with fallback to `~/.local/bin`, refusing to overwrite non-Quark binaries) to launch `Quark.app` from the terminal.
+
+### Changed
+- `assets/quark_app_icon.svg`: Synced squircle tile palette to Warm Carbon (`#141416` / `#28282E`) and refined macOS Dock proportions (`416x416`, `rx=94`) with true RGBA transparency.
+
+### Fixed
+- `crates/quark-github`: Updated `ProcessGhRunner` to resolve `gh` from standard Homebrew/local install directories (`/opt/homebrew/bin`, `/usr/local/bin`, `/opt/local/bin`, `~/.local/bin`, `~/bin`) and enrich the subprocess `PATH` when `Quark.app` is launched from macOS Finder/Dock with LaunchServices' minimal `PATH`.
+
 ## [0.24.0] - 2026-12-17
 
 ### Changed

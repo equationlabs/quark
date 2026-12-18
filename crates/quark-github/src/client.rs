@@ -1,5 +1,6 @@
 //! Hexagonal outbound port (`GhCommandRunner`) and `gh` CLI client orchestration.
 
+use std::ffi::OsString;
 use std::io::{ErrorKind, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -33,26 +34,90 @@ pub trait GhCommandRunner {
 #[derive(Debug, Default, Clone, Copy)]
 pub struct ProcessGhRunner;
 
+/// Standard fallback directories searched when `gh` is not on the inherited `PATH`
+/// (for example when `Quark.app` is launched from macOS Finder or Dock).
+const FALLBACK_GH_DIRS: &[&str] = &["/opt/homebrew/bin", "/usr/local/bin", "/opt/local/bin"];
+
+fn resolve_gh_executable_in(
+    path_env: Option<&std::ffi::OsStr>,
+    home: Option<&Path>,
+    fallback_dirs: &[&str],
+) -> PathBuf {
+    let binary_name = if cfg!(windows) { "gh.exe" } else { "gh" };
+
+    if let Some(paths) = path_env {
+        for dir in std::env::split_paths(paths) {
+            let candidate = dir.join(binary_name);
+            if candidate.is_file() {
+                return candidate;
+            }
+        }
+    }
+
+    for dir in fallback_dirs {
+        let candidate = Path::new(dir).join(binary_name);
+        if candidate.is_file() {
+            return candidate;
+        }
+    }
+
+    if let Some(home_dir) = home {
+        for rel in [".local/bin", "bin"] {
+            let candidate = home_dir.join(rel).join(binary_name);
+            if candidate.is_file() {
+                return candidate;
+            }
+        }
+    }
+
+    PathBuf::from(binary_name)
+}
+
+fn augmented_path_env(
+    path_env: Option<&std::ffi::OsStr>,
+    fallback_dirs: &[&str],
+) -> Option<OsString> {
+    let mut entries: Vec<PathBuf> = path_env
+        .map(|p| std::env::split_paths(p).collect())
+        .unwrap_or_default();
+    for dir in fallback_dirs {
+        let path = PathBuf::from(dir);
+        if !entries.contains(&path) && path.is_dir() {
+            entries.push(path);
+        }
+    }
+    std::env::join_paths(entries).ok()
+}
+
 impl GhCommandRunner for ProcessGhRunner {
     fn run(&self, working_dir: &Path, args: &[&str]) -> Result<GhCommandOutput, GithubError> {
         const GH_TIMEOUT: Duration = Duration::from_secs(30);
         const MAX_GH_STDOUT_BYTES: u64 = 32 * 1024 * 1024;
         const MAX_GH_STDERR_BYTES: u64 = 4 * 1024 * 1024;
 
-        let mut child = Command::new("gh")
+        let path_env = std::env::var_os("PATH");
+        let home_dir = std::env::var_os("HOME").map(PathBuf::from);
+        let gh_bin =
+            resolve_gh_executable_in(path_env.as_deref(), home_dir.as_deref(), FALLBACK_GH_DIRS);
+
+        let mut command = Command::new(&gh_bin);
+        command
             .args(args)
             .current_dir(working_dir)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(|err| {
-                if err.kind() == ErrorKind::NotFound {
-                    GithubError::GhNotFound
-                } else {
-                    GithubError::CommandFailed(err.to_string())
-                }
-            })?;
+            .stderr(Stdio::piped());
+        if let Some(augmented) = augmented_path_env(path_env.as_deref(), FALLBACK_GH_DIRS) {
+            command.env("PATH", augmented);
+        }
+
+        let mut child = command.spawn().map_err(|err| {
+            if err.kind() == ErrorKind::NotFound {
+                GithubError::GhNotFound
+            } else {
+                GithubError::CommandFailed(err.to_string())
+            }
+        })?;
 
         let stdout_pipe = child.stdout.take();
         let stderr_pipe = child.stderr.take();
@@ -758,5 +823,24 @@ mod tests {
         let calls = client.runner.calls();
         assert!(calls[1].iter().any(|a| a.contains("unresolveReviewThread")));
         assert!(calls[2].iter().any(|a| a.contains("markFileAsViewed")));
+    }
+
+    #[test]
+    fn resolves_gh_from_fallback_dirs_when_launchservices_path_is_minimal() {
+        let base =
+            std::env::temp_dir().join(format!("quark-gh-fallback-test-{}", std::process::id()));
+        let empty_path_dir = base.join("empty_path");
+        let brew_bin = base.join("homebrew_bin");
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&empty_path_dir).unwrap();
+        std::fs::create_dir_all(&brew_bin).unwrap();
+        let fake_gh = brew_bin.join(if cfg!(windows) { "gh.exe" } else { "gh" });
+        std::fs::write(&fake_gh, "#!/bin/sh\n").unwrap();
+
+        let fallback = [brew_bin.to_str().unwrap()];
+        let resolved =
+            super::resolve_gh_executable_in(Some(empty_path_dir.as_os_str()), None, &fallback);
+        let _ = std::fs::remove_dir_all(&base);
+        assert_eq!(resolved, fake_gh);
     }
 }
