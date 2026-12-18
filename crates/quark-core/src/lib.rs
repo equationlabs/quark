@@ -4,6 +4,7 @@
 //! state persistence, `.gitignore`-aware file tree scanning, and live filesystem watching.
 
 pub mod error;
+pub mod launcher;
 pub mod review;
 pub mod search;
 pub mod settings;
@@ -12,6 +13,11 @@ pub mod tree;
 pub mod watcher;
 
 pub use error::CoreError;
+pub use launcher::{
+    LAUNCHER_BINARY_NAME, LAUNCHER_MARKER, LauncherError, LauncherInstallOutcome,
+    default_launcher_target_dirs, install_cli_launcher, install_cli_launcher_in_candidates,
+    launcher_script_for_app, resolve_app_bundle_from_exe,
+};
 pub use review::{
     HandoffContext, PrThreadComment, PrThreadHandoff, ReviewComment, ReviewRequestCheck,
     ReviewRequestContext, ReviewRequestFile, ReviewStore, format_comments_for_agent,

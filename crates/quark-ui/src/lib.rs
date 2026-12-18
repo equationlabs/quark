@@ -16,9 +16,12 @@ use std::sync::Arc;
 
 use gpui_kit::{
     AnyWindowHandle, App, AppContext, Global, KeyBinding, Menu, MenuItem, PathPromptOptions,
-    WindowOptions, px, size,
+    PromptLevel, WindowOptions, px, size,
 };
-use quark_core::{RecentWorkspaceTarget, RecentWorkspacesStore, Settings, default_data_dir};
+use quark_core::{
+    RecentWorkspaceTarget, RecentWorkspacesStore, Settings, default_data_dir,
+    default_launcher_target_dirs, install_cli_launcher_in_candidates, resolve_app_bundle_from_exe,
+};
 use quark_github::{GhCommandOutput, GhCommandRunner, GithubError, ProcessGhRunner};
 
 use crate::welcome::WelcomeView;
@@ -28,6 +31,7 @@ gpui_kit::actions!(
     quark,
     [
         Quit,
+        InstallCliLauncher,
         OpenWelcomeWindow,
         OpenRepository,
         OpenGithubPr,
@@ -195,6 +199,9 @@ pub fn init_app(cx: &mut App) {
     refresh_app_menus(cx);
 
     cx.on_action(|_: &Quit, cx| cx.quit());
+    cx.on_action(|_: &InstallCliLauncher, cx| {
+        install_cli_launcher_action(cx);
+    });
     cx.on_action(|_: &OpenWelcomeWindow, cx| {
         open_welcome_window(false, cx);
     });
@@ -275,6 +282,7 @@ pub fn refresh_app_menus(cx: &mut App) {
     cx.set_menus(vec![
         Menu::new("Quark").items([
             MenuItem::action("Settings...", OpenSettings),
+            MenuItem::action("Install Command-Line Launcher...", InstallCliLauncher),
             MenuItem::separator(),
             MenuItem::action("Quit Quark", Quit),
         ]),
@@ -532,4 +540,83 @@ fn register_open_recent_actions(cx: &mut App) {
     cx.on_action(|_: &OpenRecent7, cx| open_recent_by_index(7, cx));
     cx.on_action(|_: &OpenRecent8, cx| open_recent_by_index(8, cx));
     cx.on_action(|_: &OpenRecent9, cx| open_recent_by_index(9, cx));
+}
+
+fn install_cli_launcher_action(cx: &mut App) {
+    let app_bundle = std::env::current_exe()
+        .ok()
+        .and_then(|exe| resolve_app_bundle_from_exe(&exe))
+        .or_else(|| {
+            let fallback = PathBuf::from("/Applications/Quark.app");
+            fallback.is_dir().then_some(fallback)
+        });
+
+    let Some(app_bundle) = app_bundle else {
+        show_launcher_prompt(
+            PromptLevel::Warning,
+            "Quark.app Not Found",
+            "Move Quark.app to /Applications and launch it from there before installing the command-line launcher.",
+            cx,
+        );
+        return;
+    };
+
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let candidates = default_launcher_target_dirs(home.as_deref());
+    match install_cli_launcher_in_candidates(&app_bundle, &candidates) {
+        Ok(outcome) => {
+            let verb = if outcome.was_updated {
+                "Updated"
+            } else {
+                "Installed"
+            };
+            let path_hint = outcome
+                .installed_path
+                .parent()
+                .filter(|dir| *dir != Path::new("/usr/local/bin"))
+                .map(|dir| {
+                    format!(
+                        "\n\nEnsure {} is on your PATH, then run `quark .` from any repository.",
+                        dir.display()
+                    )
+                })
+                .unwrap_or_else(|| {
+                    "\n\nRun `quark .` from any repository to open it in Quark.".into()
+                });
+            let detail = format!(
+                "{verb} `quark` at {} -> {}.{}",
+                outcome.installed_path.display(),
+                outcome.app_bundle.display(),
+                path_hint
+            );
+            show_launcher_prompt(
+                PromptLevel::Info,
+                "Command-Line Launcher Ready",
+                &detail,
+                cx,
+            );
+        }
+        Err(err) => {
+            show_launcher_prompt(
+                PromptLevel::Warning,
+                "Failed to Install Command-Line Launcher",
+                &err.to_string(),
+                cx,
+            );
+        }
+    }
+}
+
+fn show_launcher_prompt(level: PromptLevel, message: &str, detail: &str, cx: &mut App) {
+    if let Some(handle) = cx.active_window() {
+        let _ = handle.update(cx, |_, window, cx| {
+            let prompt = window.prompt(level, message, Some(detail), &["OK"], cx);
+            cx.spawn(async move |_| {
+                let _ = prompt.await;
+            })
+            .detach();
+        });
+    } else {
+        eprintln!("{message}: {detail}");
+    }
 }

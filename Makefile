@@ -2,7 +2,7 @@
 # Makefile — Quark (Hybrid Docker Core + macOS Native UI)
 # ==============================================================================
 .DEFAULT_GOAL := help
-.PHONY: help build-docker build-audit-docker fmt fmt-write lint audit audit-unsafe audit-unsafe-mac audit-secrets audit-supply-chain security-check test-core coverage-core check-core clean dev dev-repo build-mac check-mac test-ui test-e2e coverage-ui
+.PHONY: help build-docker build-audit-docker fmt fmt-write lint audit audit-unsafe audit-unsafe-mac audit-secrets audit-supply-chain security-check test-core coverage-core check-core clean dev dev-repo build-mac bundle-mac dmg-mac check-mac test-ui test-e2e coverage-ui
 
 COMPOSE     := docker compose -f docker-compose.yml
 COMPOSE_DEV := docker compose -f docker-compose.yml -f docker-compose.dev.yml
@@ -103,6 +103,12 @@ dev-repo: ## Launches Quark directly on the current repository (macOS)
 build-mac: ## Builds release binary on macOS
 	@PATH="$(MAC_PATH)" command -v cargo >/dev/null 2>&1 || { echo "$(YELLOW)macOS Rust toolchain not found.$(NC)"; exit 1; }
 	PATH="$(MAC_PATH)" cargo build --release -p quark
+
+bundle-mac: build-mac ## Packages Quark.app bundle with Quark.icns and ad-hoc signing (macOS)
+	./packaging/macos/package_macos.sh --bundle-only
+
+dmg-mac: build-mac ## Packages Quark.app, Quark-<version>-aarch64.dmg, and SHA256SUMS.txt (macOS)
+	./packaging/macos/package_macos.sh
 
 check-mac: ## Runs Clippy lints on macOS UI crates
 	@PATH="$(MAC_PATH)" command -v cargo >/dev/null 2>&1 || { echo "$(YELLOW)macOS Rust toolchain not found.$(NC)"; exit 1; }
