@@ -104,12 +104,16 @@ jobs:
           test -f target/packaging/Quark.app/Contents/Resources/THIRD_PARTY_NOTICES.md
           codesign --verify --deep --strict --verbose=2 target/packaging/Quark.app
 
+      - name: Render and syntax-check Homebrew Cask (dry-run)
+        run: ./packaging/homebrew/render_cask.sh
+
       # v1.0.0 hooks:
       # 1. Apple Notarization (`xcrun notarytool submit --wait`) & stapling (`xcrun stapler staple`)
       # 2. Gatekeeper assessment (`spctl --assess`)
       # 3. GitHub Artifact Attestations (`actions/attest-build-provenance`, pinned by SHA)
       # 4. Publish GitHub Release with DMG + SHA256SUMS.txt
-      # 5. Ephemeral keychain & credential cleanup (`if: always()`)
+      # 5. Bump `Casks/quark.rb` in `equationlabs/homebrew-tap`
+      # 6. Ephemeral keychain & credential cleanup (`if: always()`)
 
       - name: Upload dry-run packaging artifacts
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -118,5 +122,6 @@ jobs:
           path: |
             target/packaging/Quark-${{ steps.version.outputs.version }}-aarch64.dmg
             target/packaging/SHA256SUMS.txt
+            target/packaging/Casks/quark.rb
           retention-days: 7
           if-no-files-found: error

@@ -5,6 +5,16 @@ All notable changes to **Quark IDE** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.27.0] - 2026-12-18
+
+### Added
+- `packaging/homebrew/`: Added Homebrew Cask foundation (`quark.rb.template` targeting GitHub Releases `Quark-#{version}-aarch64.dmg` with `:github_latest` livecheck, `depends_on arch: :arm64`, `depends_on macos: ">= :sonoma"`, and `zap trash` paths for `io.equationlabs.quark`, plus `render_cask.sh` validating SemVer, 64-hex SHA-256, and Ruby syntax via `ruby -c`).
+- `Makefile`: Added `make cask-mac` target to render and syntax-check `target/packaging/Casks/quark.rb` from `SHA256SUMS.txt`.
+
+### Changed
+- `.github/workflows/release.yml`: Added dry-run Homebrew Cask rendering and Ruby syntax validation step and included `Casks/quark.rb` in the uploaded dry-run artifact.
+- `docs/pr-driven-releases.md`: Documented the post-release Homebrew Cask bump step for `equationlabs/homebrew-tap` once `v1.0.0+` signed `.dmg` releases are live.
+
 ## [0.26.0] - 2026-12-18
 
 ### Added

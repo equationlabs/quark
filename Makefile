@@ -2,7 +2,7 @@
 # Makefile — Quark (Hybrid Docker Core + macOS Native UI)
 # ==============================================================================
 .DEFAULT_GOAL := help
-.PHONY: help build-docker build-audit-docker fmt fmt-write lint audit audit-unsafe audit-unsafe-mac audit-secrets audit-supply-chain security-check test-core coverage-core check-core clean dev dev-repo build-mac bundle-mac dmg-mac check-mac test-ui test-e2e coverage-ui
+.PHONY: help build-docker build-audit-docker fmt fmt-write lint audit audit-unsafe audit-unsafe-mac audit-secrets audit-supply-chain security-check test-core coverage-core check-core clean dev dev-repo build-mac bundle-mac dmg-mac cask-mac check-mac test-ui test-e2e coverage-ui
 
 COMPOSE     := docker compose -f docker-compose.yml
 COMPOSE_DEV := docker compose -f docker-compose.yml -f docker-compose.dev.yml
@@ -109,6 +109,9 @@ bundle-mac: build-mac ## Packages Quark.app bundle with Quark.icns and ad-hoc si
 
 dmg-mac: build-mac ## Packages Quark.app, Quark-<version>-aarch64.dmg, and SHA256SUMS.txt (macOS)
 	./packaging/macos/package_macos.sh
+
+cask-mac: ## Renders and syntax-checks target/packaging/Casks/quark.rb from SHA256SUMS.txt
+	./packaging/homebrew/render_cask.sh
 
 check-mac: ## Runs Clippy lints on macOS UI crates
 	@PATH="$(MAC_PATH)" command -v cargo >/dev/null 2>&1 || { echo "$(YELLOW)macOS Rust toolchain not found.$(NC)"; exit 1; }
