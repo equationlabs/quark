@@ -32,7 +32,11 @@ fn welcome_window_displays_cli_availability_pills_for_gh_and_glab(cx: &mut TestA
         welcome,
         Duration::from_secs(3),
         "welcome CLI status pills rendered",
-        |window, _| window.try_find("welcome-cli-gh").is_some(),
+        |window, _| {
+            window
+                .try_find("welcome-cli-gh")
+                .is_some_and(|el| el.label().is_some_and(|label| label != "gh: Checking..."))
+        },
     );
 
     cx.update_window(welcome, |_, window, _| {

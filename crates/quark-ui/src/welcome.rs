@@ -6,6 +6,8 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::scroll::ScrollableElement as _;
+use gpui_kit::component::spinner::Spinner;
+use gpui_kit::component::{Sizable as _, Size};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
     AppContext, Context, Entity, InteractiveElement, IntoElement, MouseButton, ParentElement,
@@ -370,60 +372,83 @@ impl WelcomeView {
 
     fn render_cli_status_strip(&self) -> impl IntoElement {
         let p = self.palette;
-        let Some(status) = self.cli_status else {
-            return div().into_any_element();
-        };
 
-        let render_cli_item = |id: &'static str, forge: ForgeKind, avail: CliAvailability| {
-            let (aria_status, icon_name, badge_color) = match avail {
-                CliAvailability::Ready => ("Ready", IconName::Check, p.status_success),
-                CliAvailability::NotAuthenticated => {
-                    ("Not logged in", IconName::TriangleAlert, p.status_warning)
-                }
-                CliAvailability::NotInstalled => {
-                    ("Not installed", IconName::Close, p.status_danger)
-                }
-            };
-            let aria = format!("{}: {aria_status}", forge.cli_name());
+        let render_cli_item =
+            |id: &'static str, forge: ForgeKind, avail: Option<CliAvailability>| {
+                let aria_status = match avail {
+                    None => "Checking...",
+                    Some(CliAvailability::Ready) => "Ready",
+                    Some(CliAvailability::NotAuthenticated) => "Not logged in",
+                    Some(CliAvailability::NotInstalled) => "Not installed",
+                };
+                let aria = format!("{}: {aria_status}", forge.cli_name());
 
-            div()
-                .id(id)
-                .test_support()
-                .aria_label(SharedString::from(aria))
-                .px_2()
-                .py_1()
-                .rounded(px(CONTROL_RADIUS))
-                .bg(color(p.bg_canvas))
-                .border_1()
-                .border_color(color(p.border_subtle))
-                .flex()
-                .items_center()
-                .gap_1p5()
-                .child(
-                    gpui_kit::img(forge_logo_path(forge, self.settings.theme))
-                        .size(px(18.))
-                        .flex_shrink_0(),
-                )
-                .child(
-                    div()
+                let status_badge = match avail {
+                    Some(avail) => {
+                        let (icon_name, badge_color) = match avail {
+                            CliAvailability::Ready => (IconName::Check, p.status_success),
+                            CliAvailability::NotAuthenticated => {
+                                (IconName::TriangleAlert, p.status_warning)
+                            }
+                            CliAvailability::NotInstalled => (IconName::Close, p.status_danger),
+                        };
+                        div()
+                            .w(px(16.))
+                            .h(px(16.))
+                            .rounded_full()
+                            .bg(rgba_color(with_alpha(badge_color, 0x22)))
+                            .border_1()
+                            .border_color(rgba_color(with_alpha(badge_color, 0x66)))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(
+                                Icon::new(icon_name)
+                                    .size(px(10.))
+                                    .text_color(color(badge_color)),
+                            )
+                            .into_any_element()
+                    }
+                    None => div()
                         .w(px(16.))
                         .h(px(16.))
                         .rounded_full()
-                        .bg(rgba_color(with_alpha(badge_color, 0x22)))
+                        .bg(color(p.bg_elevated))
                         .border_1()
-                        .border_color(rgba_color(with_alpha(badge_color, 0x66)))
+                        .border_color(color(p.border_subtle))
                         .flex()
                         .items_center()
                         .justify_center()
                         .child(
-                            Icon::new(icon_name)
-                                .size(px(10.))
-                                .text_color(color(badge_color)),
-                        ),
-                )
-        };
+                            Spinner::new()
+                                .with_size(Size::Size(px(10.)))
+                                .color(color(p.text_muted).into()),
+                        )
+                        .into_any_element(),
+                };
 
-        let missing_hint = match (status.gh, status.glab) {
+                div()
+                    .id(id)
+                    .test_support()
+                    .aria_label(SharedString::from(aria))
+                    .px_2()
+                    .py_1()
+                    .rounded(px(CONTROL_RADIUS))
+                    .bg(color(p.bg_canvas))
+                    .border_1()
+                    .border_color(color(p.border_subtle))
+                    .flex()
+                    .items_center()
+                    .gap_1p5()
+                    .child(
+                        gpui_kit::img(forge_logo_path(forge, self.settings.theme))
+                            .size(px(18.))
+                            .flex_shrink_0(),
+                    )
+                    .child(status_badge)
+            };
+
+        let missing_hint = self.cli_status.and_then(|status| match (status.gh, status.glab) {
             (CliAvailability::Ready, CliAvailability::Ready) => None,
             (CliAvailability::NotInstalled, CliAvailability::NotInstalled) => Some(
                 "Install `gh` (GitHub) or `glab` (GitLab) to enable Pull/Merge Request review. Local Git review works without them.",
@@ -439,7 +464,7 @@ impl WelcomeView {
             (_, CliAvailability::NotInstalled) => Some(
                 "GitLab CLI (`glab`) is not installed; GitLab MR review will be unavailable. Local Git review still works.",
             ),
-        };
+        });
 
         chrome::island(p, p.bg_surface)
             .px_3p5()
@@ -468,12 +493,12 @@ impl WelcomeView {
                             .child(render_cli_item(
                                 "welcome-cli-gh",
                                 ForgeKind::GitHub,
-                                status.gh,
+                                self.cli_status.map(|s| s.gh),
                             ))
                             .child(render_cli_item(
                                 "welcome-cli-glab",
                                 ForgeKind::GitLab,
-                                status.glab,
+                                self.cli_status.map(|s| s.glab),
                             )),
                     ),
             )
@@ -487,7 +512,6 @@ impl WelcomeView {
                         .child(hint),
                 )
             })
-            .into_any_element()
     }
 }
 
