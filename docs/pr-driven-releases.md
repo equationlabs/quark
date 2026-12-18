@@ -41,3 +41,4 @@ Every release follows the **PR-Driven Release Lifecycle (Trunk-Based with Pull R
    gh release create vX.Y.Z --title "vX.Y.Z - <Title>" --notes "<Release Notes>"
    ```
    *(Attach signed, notarized `.dmg` artifacts and checksums once `v1.0.0` macOS packaging is active.)*
+   *(Once `v1.0.0+` signed `.dmg` releases are live, run `make cask-mac` to render `target/packaging/Casks/quark.rb` from `SHA256SUMS.txt` and open a bump PR in `equationlabs/homebrew-tap`.)*

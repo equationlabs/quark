@@ -1,0 +1,28 @@
+cask "quark" do
+  arch arm: "aarch64"
+
+  version "__VERSION__"
+  sha256 "__SHA256__"
+
+  url "https://github.com/equationlabs/quark/releases/download/v#{version}/Quark-#{version}-#{arch}.dmg"
+  name "Quark"
+  desc "Native code review surface for AI coding CLIs"
+  homepage "https://github.com/equationlabs/quark"
+
+  livecheck do
+    url :url
+    strategy :github_latest
+  end
+
+  depends_on arch: :arm64
+  depends_on macos: ">= :sonoma"
+
+  app "Quark.app"
+
+  zap trash: [
+    "~/Library/Application Support/Quark",
+    "~/Library/Caches/io.equationlabs.quark",
+    "~/Library/Preferences/io.equationlabs.quark.plist",
+    "~/Library/Saved Application State/io.equationlabs.quark.savedState",
+  ]
+end
