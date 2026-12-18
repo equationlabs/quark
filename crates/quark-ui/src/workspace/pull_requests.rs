@@ -11,11 +11,14 @@ use gpui_kit::component::input::TextareaState;
 use gpui_kit::{ClipboardItem, Context, Entity, Window};
 use quark_core::{
     HandoffContext, PrThreadComment, PrThreadHandoff, ReviewRequestCheck, ReviewRequestContext,
-    ReviewRequestFile, format_pr_threads_for_agent, format_review_request_for_agent,
+    ReviewRequestFile, ViewedFilesStore, format_pr_threads_for_agent,
+    format_review_request_for_agent,
 };
+use quark_forge::ForgeKind;
 use quark_github::{
     GhClient, PrCheckStatus, PrReviewEvent, PrReviewThread, PullRequestDetail, PullRequestSummary,
 };
+use quark_gitlab::GlabClient;
 
 use crate::diff_view::extract_hunk_context;
 
@@ -113,14 +116,30 @@ pub(super) fn viewed_progress(detail: &PullRequestDetail) -> (usize, usize, f32)
     (viewed, total, ratio)
 }
 
+enum ForgeClient {
+    GitHub(GhClient<crate::SharedGhRunner>),
+    GitLab(GlabClient<crate::SharedGlabRunner>),
+}
+
 impl WorkspaceView {
-    fn gh_client(&self) -> GhClient<crate::SharedGhRunner> {
-        let root = if self.remote_repo.is_some() {
+    fn forge_client(&self) -> ForgeClient {
+        let root = if self.is_remote() {
             std::env::temp_dir()
         } else {
             self.repo_root.clone()
         };
-        GhClient::with_runner(root, self.remote_repo.clone(), self.gh_runner.clone())
+        match self.active_forge() {
+            ForgeKind::GitHub => ForgeClient::GitHub(GhClient::with_runner(
+                root,
+                self.remote_repo.clone(),
+                self.gh_runner.clone(),
+            )),
+            ForgeKind::GitLab => ForgeClient::GitLab(GlabClient::with_runner(
+                root,
+                self.remote_gitlab.clone(),
+                self.glab_runner.clone(),
+            )),
+        }
     }
 
     pub(super) fn refresh_prs(
@@ -133,7 +152,7 @@ impl WorkspaceView {
         self.pull_requests.list_loading = true;
         self.pull_requests.error = None;
         self.pull_requests.loaded_once = true;
-        let client = self.gh_client();
+        let client = self.forge_client();
         let _current_branch = self.repo_snapshot.as_ref().and_then(|s| s.branch.clone());
         let already_selected = self
             .pull_requests
@@ -144,7 +163,14 @@ impl WorkspaceView {
         cx.spawn_in(window, async move |this, cx| {
             let result = cx
                 .background_executor()
-                .spawn(async move { client.list_open_prs() })
+                .spawn(async move {
+                    match client {
+                        ForgeClient::GitHub(gh) => gh.list_open_prs().map_err(|e| e.to_string()),
+                        ForgeClient::GitLab(glab) => {
+                            glab.list_open_mrs().map_err(|e| e.to_string())
+                        }
+                    }
+                })
                 .await;
 
             let _ = this.update_in(cx, |view, window, cx| {
@@ -160,7 +186,7 @@ impl WorkspaceView {
                         }
                     }
                     Err(err) => {
-                        view.pull_requests.error = Some(err.to_string());
+                        view.pull_requests.error = Some(err);
                     }
                 }
                 cx.notify();
@@ -181,6 +207,7 @@ impl WorkspaceView {
         let was_viewed = detail.viewed_files.contains(&path);
         let next_viewed = !was_viewed;
         let pr_node_id = detail.summary.node_id.clone();
+        let pr_number = detail.summary.number;
 
         if next_viewed {
             detail.viewed_files.insert(path.clone());
@@ -189,12 +216,30 @@ impl WorkspaceView {
         }
         cx.notify();
 
-        let client = self.gh_client();
-        let path_str = path.to_string_lossy().to_string();
+        let client = self.forge_client();
+        let viewed_dir = self.viewed_state_dir(cx);
+        let path_clone = path.clone();
         cx.spawn_in(window, async move |this, cx| {
-            let result = cx
+            let result: Result<(), String> = cx
                 .background_executor()
-                .spawn(async move { client.set_file_viewed(&pr_node_id, &path_str, next_viewed) })
+                .spawn(async move {
+                    match client {
+                        ForgeClient::GitHub(gh) => {
+                            let path_str = path_clone.to_string_lossy().to_string();
+                            gh.set_file_viewed(&pr_node_id, &path_str, next_viewed)
+                                .map_err(|e| e.to_string())
+                        }
+                        ForgeClient::GitLab(_) => {
+                            if let Some(dir) = viewed_dir {
+                                let mut store =
+                                    ViewedFilesStore::load(&dir).map_err(|e| e.to_string())?;
+                                store.set_viewed(pr_number, path_clone, next_viewed);
+                                store.save(&dir).map_err(|e| e.to_string())?;
+                            }
+                            Ok(())
+                        }
+                    }
+                })
                 .await;
 
             let _ = this.update_in(cx, |view, _, cx| {
@@ -224,12 +269,30 @@ impl WorkspaceView {
         self.pull_requests.loading = true;
         self.pull_requests.detail_loading = true;
         self.pull_requests.error = None;
-        let client = self.gh_client();
+        let client = self.forge_client();
+        let viewed_dir = self.viewed_state_dir(cx);
 
         cx.spawn_in(window, async move |this, cx| {
-            let result = cx
+            let result: Result<PullRequestDetail, String> = cx
                 .background_executor()
-                .spawn(async move { client.fetch_pr_detail(number) })
+                .spawn(async move {
+                    match client {
+                        ForgeClient::GitHub(gh) => {
+                            gh.fetch_pr_detail(number).map_err(|e| e.to_string())
+                        }
+                        ForgeClient::GitLab(glab) => {
+                            let mut detail =
+                                glab.fetch_mr_detail(number).map_err(|e| e.to_string())?;
+                            if let Some(dir) = viewed_dir
+                                && let Ok(store) = ViewedFilesStore::load(&dir)
+                            {
+                                detail.viewed_files =
+                                    store.viewed_for(number).into_iter().collect();
+                            }
+                            Ok(detail)
+                        }
+                    }
+                })
                 .await;
 
             let _ = this.update_in(cx, |view, _window, cx| {
@@ -259,7 +322,7 @@ impl WorkspaceView {
                         view.sync_editor_pr_spacers(cx);
                     }
                     Err(err) => {
-                        view.pull_requests.error = Some(err.to_string());
+                        view.pull_requests.error = Some(err);
                     }
                 }
                 cx.notify();
@@ -279,13 +342,32 @@ impl WorkspaceView {
         if body.is_empty() {
             return;
         }
+        let mr_global_id = self
+            .pull_requests
+            .selected
+            .as_ref()
+            .map(|d| d.summary.node_id.clone())
+            .unwrap_or_default();
         self.pull_requests.loading = true;
-        let client = self.gh_client();
+        let client = self.forge_client();
+        let req_short = match self.active_forge() {
+            ForgeKind::GitHub => "PR",
+            ForgeKind::GitLab => "MR",
+        };
 
         cx.spawn_in(window, async move |this, cx| {
-            let result = cx
+            let result: Result<(), String> = cx
                 .background_executor()
-                .spawn(async move { client.reply_to_thread(&thread_id, &body) })
+                .spawn(async move {
+                    match client {
+                        ForgeClient::GitHub(gh) => gh
+                            .reply_to_thread(&thread_id, &body)
+                            .map_err(|e| e.to_string()),
+                        ForgeClient::GitLab(glab) => glab
+                            .reply_to_discussion(&mr_global_id, &thread_id, &body)
+                            .map_err(|e| e.to_string()),
+                    }
+                })
                 .await;
 
             let _ = this.update_in(cx, |view, window, cx| {
@@ -298,11 +380,11 @@ impl WorkspaceView {
                         view.pull_requests
                             .input
                             .update(cx, |state, cx| state.set_value("", window, cx));
-                        view.shell.status_message = Some("Posted PR reply".to_owned());
+                        view.shell.status_message = Some(format!("Posted {req_short} reply"));
                         view.load_pr_detail(pr_number, window, cx);
                     }
                     Err(err) => {
-                        view.pull_requests.error = Some(err.to_string());
+                        view.pull_requests.error = Some(err);
                     }
                 }
                 cx.notify();
@@ -320,12 +402,25 @@ impl WorkspaceView {
         cx: &mut Context<Self>,
     ) {
         self.pull_requests.loading = true;
-        let client = self.gh_client();
+        let client = self.forge_client();
+        let req_short = match self.active_forge() {
+            ForgeKind::GitHub => "PR",
+            ForgeKind::GitLab => "MR",
+        };
 
         cx.spawn_in(window, async move |this, cx| {
-            let result = cx
+            let result: Result<(), String> = cx
                 .background_executor()
-                .spawn(async move { client.set_thread_resolved(&thread_id, resolved) })
+                .spawn(async move {
+                    match client {
+                        ForgeClient::GitHub(gh) => gh
+                            .set_thread_resolved(&thread_id, resolved)
+                            .map_err(|e| e.to_string()),
+                        ForgeClient::GitLab(glab) => glab
+                            .set_discussion_resolved(&thread_id, resolved)
+                            .map_err(|e| e.to_string()),
+                    }
+                })
                 .await;
 
             let _ = this.update_in(cx, |view, window, cx| {
@@ -334,14 +429,14 @@ impl WorkspaceView {
                 match result {
                     Ok(()) => {
                         view.shell.status_message = Some(if resolved {
-                            "Resolved PR thread".to_owned()
+                            format!("Resolved {req_short} thread")
                         } else {
-                            "Reopened PR thread".to_owned()
+                            format!("Reopened {req_short} thread")
                         });
                         view.load_pr_detail(pr_number, window, cx);
                     }
                     Err(err) => {
-                        view.pull_requests.error = Some(err.to_string());
+                        view.pull_requests.error = Some(err);
                     }
                 }
                 cx.notify();
@@ -363,16 +458,43 @@ impl WorkspaceView {
         if body.is_empty() {
             return;
         }
+        let diff_refs = self
+            .pull_requests
+            .selected
+            .as_ref()
+            .and_then(|d| d.diff_refs.clone());
+        let forge = self.active_forge();
+        if forge == ForgeKind::GitLab && diff_refs.is_none() {
+            self.pull_requests.error =
+                Some("Missing Merge Request diff_refs; refresh the MR and try again.".to_owned());
+            cx.notify();
+            return;
+        }
+
         self.pull_requests.loading = true;
-        let client = self.gh_client();
+        let client = self.forge_client();
         let path_str = path.to_string_lossy().replace('\\', "/");
+        let req_short = match forge {
+            ForgeKind::GitHub => "PR",
+            ForgeKind::GitLab => "MR",
+        };
 
         cx.spawn_in(window, async move |this, cx| {
-            let result = cx
+            let result: Result<(), String> = cx
                 .background_executor()
-                .spawn(
-                    async move { client.create_review_thread(&pr_node_id, &path_str, line, &body) },
-                )
+                .spawn(async move {
+                    match client {
+                        ForgeClient::GitHub(gh) => gh
+                            .create_review_thread(&pr_node_id, &path_str, line, &body)
+                            .map_err(|e| e.to_string()),
+                        ForgeClient::GitLab(glab) => {
+                            let refs = diff_refs
+                                .ok_or_else(|| "Missing Merge Request diff_refs".to_owned())?;
+                            glab.create_diff_discussion(&pr_node_id, &refs, &path_str, line, &body)
+                                .map_err(|e| e.to_string())
+                        }
+                    }
+                })
                 .await;
 
             let _ = this.update_in(cx, |view, window, cx| {
@@ -384,11 +506,12 @@ impl WorkspaceView {
                         view.pull_requests
                             .input
                             .update(cx, |state, cx| state.set_value("", window, cx));
-                        view.shell.status_message = Some("Posted PR review comment".to_owned());
+                        view.shell.status_message =
+                            Some(format!("Posted {req_short} review comment"));
                         view.load_pr_detail(pr_number, window, cx);
                     }
                     Err(err) => {
-                        view.pull_requests.error = Some(err.to_string());
+                        view.pull_requests.error = Some(err);
                     }
                 }
                 cx.notify();
@@ -456,17 +579,22 @@ impl WorkspaceView {
             })
             .collect();
 
+        let is_mr = self.active_forge() == ForgeKind::GitLab;
         let ctx = HandoffContext {
             repo_name: &self.repo_name,
             branch: Some(&detail.summary.head_ref),
             pr_number: Some(detail.summary.number),
             pr_url: Some(&detail.summary.url),
+            is_merge_request: is_mr,
         };
         let prompt = format_pr_threads_for_agent(&ctx, &handoffs);
         if !prompt.is_empty() {
             cx.write_to_clipboard(ClipboardItem::new_string(prompt));
-            self.shell.status_message =
-                Some(format!("Copied {} PR thread(s) for agent", threads.len()));
+            let kind = if is_mr { "MR" } else { "PR" };
+            self.shell.status_message = Some(format!(
+                "Copied {} {kind} thread(s) for agent",
+                threads.len()
+            ));
             cx.notify();
         }
     }
@@ -479,12 +607,22 @@ impl WorkspaceView {
     ) {
         self.pull_requests.checks_loading = true;
         cx.notify();
-        let client = self.gh_client();
+        let client = self.forge_client();
+        let checks_label = self.active_forge().checks_label();
 
         cx.spawn_in(window, async move |this, cx| {
-            let result = cx
+            let result: Result<Vec<_>, String> = cx
                 .background_executor()
-                .spawn(async move { client.fetch_pr_checks(pr_number) })
+                .spawn(async move {
+                    match client {
+                        ForgeClient::GitHub(gh) => {
+                            gh.fetch_pr_checks(pr_number).map_err(|e| e.to_string())
+                        }
+                        ForgeClient::GitLab(glab) => {
+                            glab.fetch_mr_checks(pr_number).map_err(|e| e.to_string())
+                        }
+                    }
+                })
                 .await;
 
             let _ = this.update_in(cx, |view, _window, cx| {
@@ -496,11 +634,11 @@ impl WorkspaceView {
                         {
                             detail.checks = checks;
                         }
-                        view.shell.status_message = Some("Refreshed CI checks".to_owned());
+                        view.shell.status_message = Some(format!("Refreshed {checks_label}"));
                     }
                     Err(err) => {
                         view.shell.status_message =
-                            Some(format!("Failed to refresh CI checks: {err}"));
+                            Some(format!("Failed to refresh {checks_label}: {err}"));
                     }
                 }
                 cx.notify();
@@ -532,12 +670,24 @@ impl WorkspaceView {
                 link: c.link.as_deref(),
             })
             .collect();
-        let diff_command = match &self.remote_repo {
-            Some(slug) => format!(
-                "gh pr diff {} -R {}/{}",
-                detail.summary.number, slug.owner, slug.name
-            ),
-            None => format!("gh pr diff {}", detail.summary.number),
+        let forge = self.active_forge();
+        let is_mr = forge == ForgeKind::GitLab;
+        let diff_command = match forge {
+            ForgeKind::GitHub => match &self.remote_repo {
+                Some(slug) => format!(
+                    "gh pr diff {} -R {}/{}",
+                    detail.summary.number, slug.owner, slug.name
+                ),
+                None => format!("gh pr diff {}", detail.summary.number),
+            },
+            ForgeKind::GitLab => match &self.remote_gitlab {
+                Some(slug) => format!(
+                    "glab mr diff {} -R {}",
+                    detail.summary.number,
+                    slug.repo_flag()
+                ),
+                None => format!("glab mr diff {}", detail.summary.number),
+            },
         };
         let ctx = ReviewRequestContext {
             repo_name: &self.repo_name,
@@ -551,13 +701,16 @@ impl WorkspaceView {
             failing_checks: &failing_checks,
             unresolved_thread_count: detail.summary.unresolved_threads,
             diff_command: Some(&diff_command),
+            is_merge_request: is_mr,
         };
         let prompt = format_review_request_for_agent(&ctx);
         cx.write_to_clipboard(ClipboardItem::new_string(prompt));
-        self.shell.status_message = Some(format!(
-            "Copied PR #{} review prompt for your AI CLI",
-            detail.summary.number
-        ));
+        let tag = if is_mr {
+            format!("MR !{}", detail.summary.number)
+        } else {
+            format!("PR #{}", detail.summary.number)
+        };
+        self.shell.status_message = Some(format!("Copied {tag} review prompt for your AI CLI"));
         cx.notify();
     }
 
@@ -585,16 +738,24 @@ impl WorkspaceView {
         let pr_node_id = detail.summary.node_id.clone();
         let pr_number = detail.summary.number;
         let event = self.pull_requests.review_event;
-        let client = self.gh_client();
+        let forge = self.active_forge();
+        let client = self.forge_client();
         self.pull_requests.review_submitting = true;
         cx.notify();
 
         cx.spawn_in(window, async move |this, cx| {
-            let result = cx
+            let result: Result<(), String> = cx
                 .background_executor()
                 .spawn(async move {
                     let body_opt = (!body.trim().is_empty()).then_some(body.as_str());
-                    client.submit_pr_review(&pr_node_id, event, body_opt)
+                    match client {
+                        ForgeClient::GitHub(gh) => gh
+                            .submit_pr_review(&pr_node_id, event, body_opt)
+                            .map_err(|e| e.to_string()),
+                        ForgeClient::GitLab(glab) => glab
+                            .submit_mr_review(pr_number, &pr_node_id, event, body_opt)
+                            .map_err(|e| e.to_string()),
+                    }
                 })
                 .await;
 
@@ -606,10 +767,12 @@ impl WorkspaceView {
                         view.pull_requests
                             .review_input
                             .update(cx, |state, cx| state.set_value("", window, cx));
-                        view.shell.status_message = Some(format!(
-                            "Submitted {} review on PR #{pr_number}",
-                            event.label()
-                        ));
+                        let tag = match forge {
+                            ForgeKind::GitHub => format!("PR #{pr_number}"),
+                            ForgeKind::GitLab => format!("MR !{pr_number}"),
+                        };
+                        view.shell.status_message =
+                            Some(format!("Submitted {} review on {tag}", event.label()));
                         view.load_pr_detail(pr_number, window, cx);
                     }
                     Err(err) => {
@@ -737,6 +900,7 @@ mod tests {
             ],
             threads: Vec::new(),
             viewed_files: HashSet::from([PathBuf::from("a.rs")]),
+            diff_refs: None,
         };
         let (viewed, total, ratio) = viewed_progress(&detail);
         assert_eq!((viewed, total), (1, 2));

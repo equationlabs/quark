@@ -55,6 +55,12 @@ Quark's native desktop interface is built on **GPUI** and **`gpui-kit`**.
 
 ---
 
-## 4. Rust Crate Dependencies
+## 4. Forge Logos (GitHub & GitLab)
+
+Quark renders official **GitHub Invertocat** (`crates/quark-ui/assets/forge/github-dark.svg`, `github-light.svg`) and **GitLab Tanuki** (`crates/quark-ui/assets/forge/gitlab.svg`) marks strictly to identify the Git hosting service (`github.com`, `gitlab.com`, or self-hosted GitLab instances) and CLI integration status (`gh` / `glab`). All marks remain the trademarks of GitHub, Inc. and GitLab Inc., respectively, and their nominative use does not imply affiliation or endorsement.
+
+---
+
+## 5. Rust Crate Dependencies
 
 All Rust crate dependencies are continuously audited via `cargo-deny` (`deny.toml`) to ensure strict Apache-2.0 / MIT / BSD / ISC / CC0 compatibility with zero GPL-licensed code.

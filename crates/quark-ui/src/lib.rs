@@ -16,13 +16,15 @@ use std::sync::Arc;
 
 use gpui_kit::{
     AnyWindowHandle, App, AppContext, Global, KeyBinding, Menu, MenuItem, PathPromptOptions,
-    PromptLevel, WindowOptions, px, size,
+    PromptLevel, TitlebarOptions, WindowOptions, px, size,
 };
 use quark_core::{
     RecentWorkspaceTarget, RecentWorkspacesStore, Settings, default_data_dir,
     default_launcher_target_dirs, install_cli_launcher_in_candidates, resolve_app_bundle_from_exe,
 };
+use quark_forge::GitlabProjectSlug;
 use quark_github::{GhCommandOutput, GhCommandRunner, GithubError, ProcessGhRunner};
+use quark_gitlab::{GitlabError, GlabCommandOutput, GlabCommandRunner, ProcessGlabRunner};
 
 use crate::welcome::WelcomeView;
 use crate::workspace::WorkspaceView;
@@ -77,10 +79,12 @@ pub struct LaunchConfig {
     pub repo_root: PathBuf,
     /// Initial sidebar view (`Files`, `Changes`, or `PullRequests`).
     pub initial_view: SidebarView,
-    /// Optional GitHub PR number.
+    /// Optional GitHub PR or GitLab MR number/IID.
     pub pr_number: Option<u64>,
     /// Optional remote GitHub `owner/repo` slug.
     pub remote_repo: Option<quark_github::RepoSlug>,
+    /// Optional remote GitLab `host/group/project` slug.
+    pub remote_gitlab: Option<GitlabProjectSlug>,
 }
 
 impl LaunchConfig {
@@ -92,6 +96,7 @@ impl LaunchConfig {
             initial_view: SidebarView::PullRequests,
             pr_number: None,
             remote_repo: None,
+            remote_gitlab: None,
         }
     }
 
@@ -103,6 +108,19 @@ impl LaunchConfig {
             initial_view: SidebarView::PullRequests,
             pr_number,
             remote_repo: Some(slug),
+            remote_gitlab: None,
+        }
+    }
+
+    /// Creates a launch configuration for a remote GitLab project or Merge Request.
+    #[must_use]
+    pub fn remote_gitlab(slug: GitlabProjectSlug, mr_iid: Option<u64>) -> Self {
+        Self {
+            repo_root: PathBuf::new(),
+            initial_view: SidebarView::PullRequests,
+            pr_number: mr_iid,
+            remote_repo: None,
+            remote_gitlab: Some(slug),
         }
     }
 }
@@ -144,29 +162,74 @@ impl GhCommandRunner for SharedGhRunner {
     }
 }
 
+/// Shared, thread-safe `glab` CLI runner adapter (production [`ProcessGlabRunner`] by default).
+#[derive(Clone)]
+pub struct SharedGlabRunner(Arc<dyn GlabCommandRunner + Send + Sync>);
+
+impl SharedGlabRunner {
+    /// Creates a runner backed by the local `glab` binary.
+    #[must_use]
+    pub fn process() -> Self {
+        Self(Arc::new(ProcessGlabRunner))
+    }
+
+    /// Creates a runner backed by a custom [`GlabCommandRunner`] (used for deterministic tests).
+    #[must_use]
+    pub fn custom<R>(runner: R) -> Self
+    where
+        R: GlabCommandRunner + Send + Sync + 'static,
+    {
+        Self(Arc::new(runner))
+    }
+}
+
+impl GlabCommandRunner for SharedGlabRunner {
+    fn run(&self, working_dir: &Path, args: &[&str]) -> Result<GlabCommandOutput, GitlabError> {
+        self.0.run(working_dir, args)
+    }
+}
+
+struct MissingGlabStub;
+
+impl GlabCommandRunner for MissingGlabStub {
+    fn run(&self, _working_dir: &Path, _args: &[&str]) -> Result<GlabCommandOutput, GitlabError> {
+        Err(GitlabError::GlabNotFound)
+    }
+}
+
 /// Optional runtime environment overrides stored as a GPUI [`Global`].
 ///
-/// Production builds use native OS storage and [`ProcessGhRunner`]; black-box
-/// tests install a `TempDir`-backed `QuarkEnv` so parallel runs never touch
+/// Production builds use native OS storage and [`ProcessGhRunner`] / [`ProcessGlabRunner`];
+/// black-box tests install a `TempDir`-backed `QuarkEnv` so parallel runs never touch
 /// user data or mutate process environment variables.
 #[derive(Clone)]
 pub struct QuarkEnv {
     pub data_dir: Option<PathBuf>,
     pub settings_path: Option<PathBuf>,
     pub gh_runner: SharedGhRunner,
+    pub glab_runner: SharedGlabRunner,
 }
 
 impl Global for QuarkEnv {}
 
 impl QuarkEnv {
-    /// Creates an isolated environment rooted at `data_dir` with a custom `gh` runner.
+    /// Creates an isolated environment rooted at `data_dir` with a custom `gh` runner
+    /// (and an isolated `glab` stub returning `GlabNotFound` unless overridden via [`Self::with_glab_runner`]).
     #[must_use]
     pub fn isolated(data_dir: PathBuf, settings_path: PathBuf, gh_runner: SharedGhRunner) -> Self {
         Self {
             data_dir: Some(data_dir),
             settings_path: Some(settings_path),
             gh_runner,
+            glab_runner: SharedGlabRunner::custom(MissingGlabStub),
         }
+    }
+
+    /// Overrides the `glab` runner on this isolated environment.
+    #[must_use]
+    pub fn with_glab_runner(mut self, glab_runner: SharedGlabRunner) -> Self {
+        self.glab_runner = glab_runner;
+        self
     }
 }
 
@@ -193,12 +256,37 @@ pub(crate) fn resolve_gh_runner(cx: &App) -> SharedGhRunner {
         .map_or_else(SharedGhRunner::process, |env| env.gh_runner.clone())
 }
 
+pub(crate) fn resolve_glab_runner(cx: &App) -> SharedGlabRunner {
+    cx.try_global::<QuarkEnv>()
+        .map_or_else(SharedGlabRunner::process, |env| env.glab_runner.clone())
+}
+
+#[derive(Default)]
+struct QuittingApp(bool);
+
+impl Global for QuittingApp {}
+
+/// Schedules reopening the Welcome Window if closing a Workspace leaves no other open windows
+/// and the user did not explicitly quit the app.
+pub(crate) fn schedule_welcome_if_no_windows(closing_window: AnyWindowHandle, cx: &mut App) {
+    cx.defer(move |cx| {
+        let no_other_windows = cx.windows().iter().all(|w| *w == closing_window);
+        if no_other_windows && !cx.try_global::<QuittingApp>().is_some_and(|q| q.0) {
+            open_welcome_window(false, cx);
+        }
+    });
+}
+
 /// Initializes GPUI Kit, menus, global actions, and keyboard bindings for Quark.
 pub fn init_app(cx: &mut App) {
     gpui_kit::init(cx);
+    cx.set_global(QuittingApp(false));
     refresh_app_menus(cx);
 
-    cx.on_action(|_: &Quit, cx| cx.quit());
+    cx.on_action(|_: &Quit, cx| {
+        cx.set_global(QuittingApp(true));
+        cx.quit();
+    });
     cx.on_action(|_: &InstallCliLauncher, cx| {
         install_cli_launcher_action(cx);
     });
@@ -289,7 +377,7 @@ pub fn refresh_app_menus(cx: &mut App) {
         Menu::new("File").items([
             MenuItem::action("Welcome Window", OpenWelcomeWindow),
             MenuItem::action("Open Repository...", OpenRepository),
-            MenuItem::action("Open GitHub PR...", OpenGithubPr),
+            MenuItem::action("Open GitHub PR / GitLab MR...", OpenGithubPr),
             MenuItem::submenu(Menu::new("Open Recent").items(recent_items)),
             MenuItem::separator(),
             MenuItem::action("Quick Open...", OpenFuzzyFinder),
@@ -328,9 +416,13 @@ pub fn refresh_app_menus(cx: &mut App) {
 pub fn open_welcome_window(focus_pr_input: bool, cx: &mut App) {
     let display_id = load_last_display_id(cx);
     let window_options = WindowOptions {
+        titlebar: Some(TitlebarOptions {
+            title: Some("Quark".into()),
+            ..Default::default()
+        }),
         display_id,
         window_bounds: Some(gpui_kit::WindowBounds::Windowed(
-            gpui_kit::Bounds::centered(display_id, size(px(720.), px(520.)), cx),
+            gpui_kit::Bounds::centered(display_id, size(px(720.), px(620.)), cx),
         )),
         window_min_size: Some(size(px(620.), px(440.))),
         ..Default::default()
@@ -358,6 +450,8 @@ pub fn open_workspace_window_on_display(
         let mut store = RecentWorkspacesStore::load_or_default(&dir);
         if let Some(slug) = &config.remote_repo {
             store.record_remote_github(&slug.owner, &slug.name, config.pr_number);
+        } else if let Some(slug) = &config.remote_gitlab {
+            store.record_remote_gitlab(&slug.host, &slug.project_path, config.pr_number);
         } else {
             store.record_local(&config.repo_root);
         }
@@ -368,6 +462,10 @@ pub fn open_workspace_window_on_display(
     refresh_app_menus(cx);
 
     let window_options = WindowOptions {
+        titlebar: Some(TitlebarOptions {
+            title: Some("Quark".into()),
+            ..Default::default()
+        }),
         display_id,
         window_bounds: Some(gpui_kit::WindowBounds::Windowed(
             gpui_kit::Bounds::centered(display_id, size(px(1280.), px(820.)), cx),
@@ -525,6 +623,17 @@ fn open_recent_by_index(index: usize, cx: &mut App) {
                 name: repo.clone(),
             };
             open_workspace_window(LaunchConfig::remote_github(slug, *pr_number), cx);
+        }
+        RecentWorkspaceTarget::RemoteGitlab {
+            host,
+            project_path,
+            mr_iid,
+        } => {
+            let slug = GitlabProjectSlug {
+                host: host.clone(),
+                project_path: project_path.clone(),
+            };
+            open_workspace_window(LaunchConfig::remote_gitlab(slug, *mr_iid), cx);
         }
     }
 }

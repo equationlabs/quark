@@ -75,7 +75,7 @@ impl WorkspaceView {
                 )
             });
 
-        let can_stage_and_commit = self.remote_repo.is_none() && is_working_tree;
+        let can_stage_and_commit = !self.is_remote() && is_working_tree;
         let staged_count = self
             .repo_snapshot
             .as_ref()

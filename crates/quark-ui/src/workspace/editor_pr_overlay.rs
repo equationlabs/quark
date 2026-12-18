@@ -254,7 +254,15 @@ impl WorkspaceView {
                     .text_xs()
                     .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                     .text_color(color(p.text_primary))
-                    .child(format!("PR #{pr_number} THREADS ({})", threads.len())),
+                    .child(format!(
+                        "{} {}{pr_number} THREADS ({})",
+                        match self.active_forge() {
+                            quark_forge::ForgeKind::GitHub => "PR",
+                            quark_forge::ForgeKind::GitLab => "MR",
+                        },
+                        self.active_forge().request_prefix(),
+                        threads.len()
+                    )),
             )
             .child(
                 div()
@@ -275,7 +283,10 @@ impl WorkspaceView {
                                 view.shell.active_view = SidebarView::PullRequests;
                                 cx.notify();
                             }))
-                            .child("PR Diff"),
+                            .child(match self.active_forge() {
+                                quark_forge::ForgeKind::GitHub => "PR Diff",
+                                quark_forge::ForgeKind::GitLab => "MR Diff",
+                            }),
                     )
                     .child(
                         div()

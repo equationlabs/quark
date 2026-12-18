@@ -27,6 +27,9 @@ impl WorkspaceView {
         cx: &mut Context<Self>,
     ) -> gpui_kit::AnyElement {
         let p = self.palette;
+        let forge = self.active_forge();
+        let req_singular = forge.request_singular();
+        let prefix = forge.request_prefix();
         let Some(detail) = &self.pull_requests.selected else {
             return chrome::island(p, p.bg_canvas)
                 .relative()
@@ -36,14 +39,14 @@ impl WorkspaceView {
                 .w_full()
                 .flex()
                 .flex_col()
-                .child(self.render_empty_canvas(Some(
-                    "Select a Pull Request from the sidebar to review its diff and threads.",
-                )))
+                .child(self.render_empty_canvas(Some(&format!(
+                    "Select a {req_singular} from the sidebar to review its diff and threads.",
+                ))))
                 .when(self.pull_requests.detail_loading, |el| {
                     el.child(chrome::loading_overlay(
                         "pr-detail-loading-overlay",
                         p,
-                        "Loading Pull Request...",
+                        format!("Loading {req_singular}..."),
                     ))
                 })
                 .into_any_element();
@@ -63,9 +66,9 @@ impl WorkspaceView {
                 .w_full()
                 .flex()
                 .flex_col()
-                .child(self.render_empty_canvas(Some(
-                    "Select a changed file in the Pull Request sidebar.",
-                )))
+                .child(self.render_empty_canvas(Some(&format!(
+                    "Select a changed file in the {req_singular} sidebar.",
+                ))))
                 .into_any_element();
         };
 
@@ -91,7 +94,7 @@ impl WorkspaceView {
                         div()
                             .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                             .text_color(color(p.accent_brand))
-                            .child(format!("#{}", detail.summary.number)),
+                            .child(format!("{prefix}{}", detail.summary.number)),
                     )
                     .child(
                         div()
@@ -288,7 +291,7 @@ impl WorkspaceView {
                             }))
                             .child("Split"),
                     )
-                    .when(self.remote_repo.is_none(), |el| {
+                    .when(!self.is_remote(), |el| {
                         let rel_path = diff.path.clone();
                         el.child(
                             div()
@@ -433,7 +436,7 @@ impl WorkspaceView {
                 el.child(chrome::loading_overlay(
                     "pr-detail-loading-overlay",
                     p,
-                    "Loading Pull Request...",
+                    format!("Loading {req_singular}..."),
                 ))
             })
             .into_any_element()
@@ -585,6 +588,7 @@ impl WorkspaceView {
                 .child(
                     div()
                         .id(("pr-add-comment", h_idx * 10_000 + l_idx))
+                        .test_support()
                         .w(px(16.))
                         .h(px(16.))
                         .rounded_sm()
@@ -789,7 +793,13 @@ impl WorkspaceView {
                 div()
                     .text_xs()
                     .text_color(color(p.text_muted))
-                    .child(format!("New PR review comment on line {draft_line}")),
+                    .child(format!(
+                        "New {} review comment on line {draft_line}",
+                        match self.active_forge() {
+                            quark_forge::ForgeKind::GitHub => "PR",
+                            quark_forge::ForgeKind::GitLab => "MR",
+                        }
+                    )),
             )
             .child(Textarea::new(&self.pull_requests.input))
             .child(
@@ -800,6 +810,7 @@ impl WorkspaceView {
                     .child(
                         div()
                             .id("pr-new-submit")
+                            .test_support()
                             .px_3()
                             .py(px(4.))
                             .rounded_sm()

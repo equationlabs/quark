@@ -79,7 +79,7 @@ impl WorkspaceView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.remote_repo.is_some() {
+        if self.is_remote() {
             return;
         }
         self.overlays.switcher_error = None;

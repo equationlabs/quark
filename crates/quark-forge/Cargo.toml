@@ -1,0 +1,15 @@
+[package]
+name = "quark-forge"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+authors.workspace = true
+repository.workspace = true
+description = "Shared pure Forge domain models, unified diff parser, remote target parsers, and CLI executable resolution."
+
+[dependencies]
+quark-git.workspace = true
+
+[lints]
+workspace = true

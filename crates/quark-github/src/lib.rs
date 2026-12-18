@@ -6,7 +6,9 @@ pub mod error;
 pub mod model;
 pub mod patch;
 
-pub use client::{GhClient, GhCommandOutput, GhCommandRunner, ProcessGhRunner};
+pub use client::{
+    GhClient, GhCommandOutput, GhCommandRunner, ProcessGhRunner, probe_gh_availability,
+};
 pub use codec::{
     parse_open_prs_response, parse_pr_checks_json, parse_pr_detail_response, parse_repo_slug,
 };

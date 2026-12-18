@@ -97,8 +97,9 @@ impl WorkspaceView {
         &mut self,
         _: &CloseWindow,
         window: &mut Window,
-        _cx: &mut Context<Self>,
+        cx: &mut Context<Self>,
     ) {
+        crate::schedule_welcome_if_no_windows(window.window_handle(), cx);
         window.remove_window();
     }
 

@@ -130,6 +130,7 @@ pub struct HandoffContext<'a> {
     pub branch: Option<&'a str>,
     pub pr_number: Option<u64>,
     pub pr_url: Option<&'a str>,
+    pub is_merge_request: bool,
 }
 
 /// Sanitizes untrusted single-line metadata for Markdown handoff prompts.
@@ -191,11 +192,17 @@ pub fn format_comments_for_agent(ctx: &HandoffContext<'_>, comments: &[&ReviewCo
         let _ = write!(out, " (branch `{}`)", sanitize_inline(branch));
     }
     if let Some(pr_num) = ctx.pr_number {
-        let _ = write!(out, " [PR #{pr_num}]");
+        let tag = if ctx.is_merge_request {
+            format!("MR !{pr_num}")
+        } else {
+            format!("PR #{pr_num}")
+        };
+        let _ = write!(out, " [{tag}]");
     }
     out.push_str(":\n");
     if let Some(pr_url) = ctx.pr_url {
-        let _ = writeln!(out, "PR: {}", sanitize_inline(pr_url));
+        let label = if ctx.is_merge_request { "MR" } else { "PR" };
+        let _ = writeln!(out, "{label}: {}", sanitize_inline(pr_url));
     }
     out.push_str(UNTRUSTED_DATA_NOTICE);
 
@@ -246,20 +253,31 @@ pub fn format_pr_threads_for_agent(
     }
 
     let mut out = String::new();
+    let kind_phrase = if ctx.is_merge_request {
+        "GitLab Merge Request"
+    } else {
+        "GitHub Pull Request"
+    };
     let _ = write!(
         out,
-        "Please address the following GitHub Pull Request review feedback in repository `{}`",
+        "Please address the following {kind_phrase} review feedback in repository `{}`",
         sanitize_inline(ctx.repo_name)
     );
     if let Some(branch) = ctx.branch {
         let _ = write!(out, " (branch `{}`)", sanitize_inline(branch));
     }
     if let Some(pr_num) = ctx.pr_number {
-        let _ = write!(out, " [PR #{pr_num}]");
+        let tag = if ctx.is_merge_request {
+            format!("MR !{pr_num}")
+        } else {
+            format!("PR #{pr_num}")
+        };
+        let _ = write!(out, " [{tag}]");
     }
     out.push_str(":\n");
     if let Some(pr_url) = ctx.pr_url {
-        let _ = writeln!(out, "PR: {}", sanitize_inline(pr_url));
+        let label = if ctx.is_merge_request { "MR" } else { "PR" };
+        let _ = writeln!(out, "{label}: {}", sanitize_inline(pr_url));
     }
     out.push_str(UNTRUSTED_DATA_NOTICE);
 
@@ -323,6 +341,7 @@ pub struct ReviewRequestContext<'a> {
     pub failing_checks: &'a [ReviewRequestCheck<'a>],
     pub unresolved_thread_count: usize,
     pub diff_command: Option<&'a str>,
+    pub is_merge_request: bool,
 }
 
 const MAX_PR_BODY_CHARS: usize = 1500;
@@ -340,9 +359,14 @@ pub fn format_review_request_for_agent(ctx: &ReviewRequestContext<'_>) -> String
     let mut out = String::new();
     let repo_name = sanitize_inline(ctx.repo_name);
     if let Some(pr_num) = ctx.pr_number {
+        let req = if ctx.is_merge_request {
+            format!("Merge Request !{pr_num}")
+        } else {
+            format!("Pull Request #{pr_num}")
+        };
         let _ = write!(
             out,
-            "Please perform a thorough code review of Pull Request #{pr_num} in repository `{repo_name}`"
+            "Please perform a thorough code review of {req} in repository `{repo_name}`"
         );
     } else {
         let _ = write!(
@@ -371,13 +395,19 @@ pub fn format_review_request_for_agent(ctx: &ReviewRequestContext<'_>) -> String
         let _ = writeln!(out, "Title: {}", sanitize_inline(title));
     }
     if let Some(url) = ctx.pr_url.map(str::trim).filter(|u| !u.is_empty()) {
-        let _ = writeln!(out, "PR: {}", sanitize_inline(url));
+        let label = if ctx.is_merge_request { "MR" } else { "PR" };
+        let _ = writeln!(out, "{label}: {}", sanitize_inline(url));
     }
     out.push_str(UNTRUSTED_DATA_NOTICE);
 
     if let Some(body) = ctx.pr_body.map(str::trim).filter(|b| !b.is_empty()) {
         let (snippet, truncated) = truncate_chars(body, MAX_PR_BODY_CHARS);
-        out.push_str("\n## PR Description\n");
+        let desc_heading = if ctx.is_merge_request {
+            "\n## MR Description\n"
+        } else {
+            "\n## PR Description\n"
+        };
+        out.push_str(desc_heading);
         let mut framed = snippet.trim_end().to_owned();
         if truncated {
             framed.push_str("\n... (truncated)");
@@ -386,7 +416,12 @@ pub fn format_review_request_for_agent(ctx: &ReviewRequestContext<'_>) -> String
     }
 
     if !ctx.failing_checks.is_empty() {
-        out.push_str("\n## Failing CI Checks\n");
+        let checks_heading = if ctx.is_merge_request {
+            "\n## Failing CI Pipeline Jobs\n"
+        } else {
+            "\n## Failing CI Checks\n"
+        };
+        out.push_str(checks_heading);
         for check in ctx.failing_checks {
             let name = sanitize_inline(check.name);
             let status_label = sanitize_inline(check.status_label);
@@ -415,9 +450,10 @@ pub fn format_review_request_for_agent(ctx: &ReviewRequestContext<'_>) -> String
     }
 
     if ctx.unresolved_thread_count > 0 {
+        let kind_short = if ctx.is_merge_request { "MR" } else { "PR" };
         let _ = writeln!(
             out,
-            "\nNote: There are currently {} unresolved PR review thread(s).",
+            "\nNote: There are currently {} unresolved {kind_short} review thread(s).",
             ctx.unresolved_thread_count
         );
     }
@@ -502,6 +538,7 @@ mod tests {
             branch: Some("feat/diff"),
             pr_number: None,
             pr_url: None,
+            is_merge_request: false,
         };
 
         let refs: Vec<&_> = vec![&c1, &c2];
@@ -527,6 +564,7 @@ mod pr_handoff_tests {
             branch: Some("feat/prs"),
             pr_number: Some(42),
             pr_url: Some("https://github.com/equationlabs/quark/pull/42"),
+            is_merge_request: false,
         };
         let comments = [PrThreadComment {
             author: "coderabbitai",
@@ -546,6 +584,18 @@ mod pr_handoff_tests {
         assert!(md.contains("@coderabbitai"));
         assert!(md.contains("lines 10-12, unresolved"));
         assert!(md.contains("Consider handling empty input."));
+
+        let mr_ctx = HandoffContext {
+            repo_name: "acme/api",
+            branch: Some("feat/mr"),
+            pr_number: Some(17),
+            pr_url: Some("https://gitlab.com/acme/api/-/merge_requests/17"),
+            is_merge_request: true,
+        };
+        let mr_md = format_pr_threads_for_agent(&mr_ctx, &threads);
+        assert!(mr_md.contains("GitLab Merge Request review feedback"));
+        assert!(mr_md.contains("[MR !17]"));
+        assert!(mr_md.contains("MR: https://gitlab.com/acme/api/-/merge_requests/17"));
     }
 
     #[test]
@@ -584,6 +634,7 @@ mod pr_handoff_tests {
             failing_checks: &failing,
             unresolved_thread_count: 2,
             diff_command: Some("gh pr diff 15"),
+            is_merge_request: false,
         };
         let pr_prompt = format_review_request_for_agent(&pr_ctx);
         assert!(
@@ -610,6 +661,7 @@ mod pr_handoff_tests {
             failing_checks: &[],
             unresolved_thread_count: 0,
             diff_command: Some("git diff"),
+            is_merge_request: false,
         };
         let local_prompt = format_review_request_for_agent(&local_ctx);
         assert!(
@@ -639,6 +691,7 @@ mod pr_handoff_tests {
             branch: Some("feat/`evil`"),
             pr_number: None,
             pr_url: None,
+            is_merge_request: false,
         };
         let prompt = format_comments_for_agent(&ctx, &[&c]);
         // Fence must be longer than triple backticks so inner ``` cannot break out.

@@ -14,8 +14,10 @@ use git2::{Repository, RepositoryInitOptions, Signature};
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AnyWindowHandle, AppContext as _, TestAppContext};
 use quark_github::{GhCommandOutput, GhCommandRunner, GithubError};
+use quark_gitlab::{GitlabError, GlabCommandOutput, GlabCommandRunner};
 use quark_ui::{
-    LaunchConfig, QuarkEnv, SharedGhRunner, init_app, open_welcome_window, open_workspace_window,
+    LaunchConfig, QuarkEnv, SharedGhRunner, SharedGlabRunner, init_app, open_welcome_window,
+    open_workspace_window,
 };
 use tempfile::TempDir;
 
@@ -93,6 +95,11 @@ impl TempGitRepo {
         let repo = Repository::open(self.dir.path()).expect("open repo");
         let head = repo.head().expect("head").peel_to_commit().expect("commit");
         repo.branch(name, &head, false).expect("create branch");
+    }
+
+    pub fn set_remote_origin(&self, url: &str) {
+        let repo = Repository::open(self.dir.path()).expect("open repo");
+        repo.remote("origin", url).expect("set origin remote");
     }
 
     pub fn current_branch(&self) -> String {
@@ -316,10 +323,266 @@ impl GhCommandRunner for ScriptedGhRunner {
     }
 }
 
-/// Isolated test environment (dedicated data dir + settings.json + fake `gh` runner).
+/// Deterministic fake `glab` CLI adapter for black-box Merge Request E2E tests.
+#[derive(Clone)]
+pub struct ScriptedGlabRunner {
+    calls: Arc<Mutex<Vec<Vec<String>>>>,
+    installed: bool,
+    authenticated: bool,
+    mr_list_json: String,
+    mr_detail_json: String,
+    mr_diff: String,
+    mr_checks_json: String,
+}
+
+impl ScriptedGlabRunner {
+    pub fn with_sample_mr() -> Self {
+        let mr_list_json = r#"{
+          "data": {
+            "project": {
+              "mergeRequests": {
+                "nodes": [
+                  {
+                    "id": "gid://gitlab/MergeRequest/17",
+                    "iid": "17",
+                    "title": "Add GitLab MR support",
+                    "webUrl": "https://gitlab.com/acme/platform/backend/-/merge_requests/17",
+                    "draft": false,
+                    "sourceBranch": "feat/gitlab-mr",
+                    "targetBranch": "main",
+                    "approved": false,
+                    "diffStatsSummary": { "additions": 2, "deletions": 1, "fileCount": 1 },
+                    "author": { "username": "alice" },
+                    "discussions": {
+                      "nodes": [
+                        { "resolvable": true, "resolved": false },
+                        { "resolvable": true, "resolved": false },
+                        { "resolvable": true, "resolved": true }
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        }"#
+        .to_owned();
+
+        let mr_detail_json = r#"{
+          "data": {
+            "project": {
+              "mergeRequest": {
+                "id": "gid://gitlab/MergeRequest/17",
+                "iid": "17",
+                "title": "Add GitLab MR support",
+                "description": "Implements native GitLab Merge Requests.",
+                "webUrl": "https://gitlab.com/acme/platform/backend/-/merge_requests/17",
+                "draft": false,
+                "sourceBranch": "feat/gitlab-mr",
+                "targetBranch": "main",
+                "approved": false,
+                "diffStatsSummary": { "additions": 2, "deletions": 1, "fileCount": 1 },
+                "author": { "username": "alice" },
+                "diffRefs": {
+                  "baseSha": "base111",
+                  "headSha": "head222",
+                  "startSha": "start333"
+                },
+                "headPipeline": {
+                  "jobs": {
+                    "nodes": [
+                      {
+                        "name": "cargo-test",
+                        "stage": { "name": "test" },
+                        "status": "SUCCESS",
+                        "detailedStatus": { "detailsPath": "/acme/platform/backend/-/jobs/1" }
+                      },
+                      {
+                        "name": "clippy",
+                        "stage": { "name": "lint" },
+                        "status": "FAILED",
+                        "detailedStatus": { "detailsPath": "/acme/platform/backend/-/jobs/2" }
+                      }
+                    ]
+                  }
+                },
+                "discussions": {
+                  "nodes": [
+                    {
+                      "id": "DISC_HUMAN",
+                      "resolvable": true,
+                      "resolved": false,
+                      "notes": {
+                        "nodes": [
+                          {
+                            "id": "NOTE_H1",
+                            "body": "Consider validating hostnames.",
+                            "url": "https://gitlab.com/acme/platform/backend/-/merge_requests/17#note_1",
+                            "system": false,
+                            "createdAt": "2026-12-18T10:00:00Z",
+                            "author": { "username": "bob", "bot": false },
+                            "position": { "newPath": "src/lib.rs", "oldPath": "src/lib.rs", "newLine": 2 }
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "id": "DISC_BOT",
+                      "resolvable": true,
+                      "resolved": false,
+                      "notes": {
+                        "nodes": [
+                          {
+                            "id": "NOTE_B1",
+                            "body": "Automated GitLab suggestion: add tests.",
+                            "url": "https://gitlab.com/acme/platform/backend/-/merge_requests/17#note_2",
+                            "system": false,
+                            "createdAt": "2026-12-18T10:05:00Z",
+                            "author": { "username": "coderabbitai", "bot": true },
+                            "position": { "newPath": "src/lib.rs", "oldPath": "src/lib.rs", "newLine": 3 }
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "id": "DISC_RESOLVED",
+                      "resolvable": true,
+                      "resolved": true,
+                      "notes": {
+                        "nodes": [
+                          {
+                            "id": "NOTE_R1",
+                            "body": "Resolved item.",
+                            "url": "https://gitlab.com/acme/platform/backend/-/merge_requests/17#note_3",
+                            "system": false,
+                            "createdAt": "2026-12-18T10:10:00Z",
+                            "author": { "username": "bob", "bot": false },
+                            "position": { "newPath": "src/lib.rs", "oldPath": "src/lib.rs", "newLine": 1 }
+                          }
+                        ]
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }"#
+        .to_owned();
+
+        let mr_diff = "\
+diff --git a/src/lib.rs b/src/lib.rs
+index 1111111..2222222 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -1,3 +1,4 @@
+ pub fn greet(name: &str) -> String {
+-    format!(\"Hello, {name}!\")
++    let clean = name.trim();
++    format!(\"Hello, {clean}!\")
+ }
+"
+        .to_owned();
+
+        let mr_checks_json = r#"{
+          "data": {
+            "project": {
+              "mergeRequest": {
+                "headPipeline": {
+                  "jobs": {
+                    "nodes": [
+                      { "name": "cargo-test", "stage": { "name": "test" }, "status": "SUCCESS" }
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        }"#
+        .to_owned();
+
+        Self {
+            calls: Arc::new(Mutex::new(Vec::new())),
+            installed: true,
+            authenticated: true,
+            mr_list_json,
+            mr_detail_json,
+            mr_diff,
+            mr_checks_json,
+        }
+    }
+
+    pub fn missing() -> Self {
+        let mut s = Self::with_sample_mr();
+        s.installed = false;
+        s
+    }
+
+    pub fn calls(&self) -> Vec<Vec<String>> {
+        self.calls.lock().expect("lock glab calls").clone()
+    }
+}
+
+impl GlabCommandRunner for ScriptedGlabRunner {
+    fn run(&self, _working_dir: &Path, args: &[&str]) -> Result<GlabCommandOutput, GitlabError> {
+        let owned: Vec<String> = args.iter().map(|s| (*s).to_owned()).collect();
+        self.calls
+            .lock()
+            .expect("lock glab calls")
+            .push(owned.clone());
+
+        if !self.installed {
+            return Err(GitlabError::GlabNotFound);
+        }
+
+        let joined = owned.join(" ");
+        if joined.contains("auth status") {
+            return Ok(GlabCommandOutput {
+                success: self.authenticated,
+                exit_code: Some(if self.authenticated { 0 } else { 1 }),
+                stdout: if self.authenticated {
+                    "Logged in to gitlab.com".to_owned()
+                } else {
+                    String::new()
+                },
+                stderr: if self.authenticated {
+                    String::new()
+                } else {
+                    "not logged in".to_owned()
+                },
+            });
+        }
+
+        let stdout = if joined.contains("repo view") {
+            r#"{"path_with_namespace":"acme/platform/backend","web_url":"https://gitlab.com/acme/platform/backend"}"#.to_owned()
+        } else if joined.contains("mr diff") {
+            self.mr_diff.clone()
+        } else if joined.contains("mr approve") {
+            "Approved".to_owned()
+        } else if joined.contains("mergeRequests(") {
+            self.mr_list_json.clone()
+        } else if joined.contains("mergeRequest(iid:") && joined.contains("diffRefs") {
+            self.mr_detail_json.clone()
+        } else if joined.contains("headPipeline") {
+            self.mr_checks_json.clone()
+        } else {
+            "{}".to_owned()
+        };
+
+        Ok(GlabCommandOutput {
+            success: true,
+            exit_code: Some(0),
+            stdout,
+            stderr: String::new(),
+        })
+    }
+}
+
+/// Isolated test environment (dedicated data dir + settings.json + fake `gh` & `glab` runners).
 pub struct IsolatedEnv {
     pub data_dir: TempDir,
     pub gh: ScriptedGhRunner,
+    pub glab: ScriptedGlabRunner,
 }
 
 impl IsolatedEnv {
@@ -327,7 +590,13 @@ impl IsolatedEnv {
         Self {
             data_dir: TempDir::new().expect("create isolated data dir"),
             gh: ScriptedGhRunner::with_sample_pr(),
+            glab: ScriptedGlabRunner::with_sample_mr(),
         }
+    }
+
+    pub fn with_glab(mut self, glab: ScriptedGlabRunner) -> Self {
+        self.glab = glab;
+        self
     }
 
     pub fn data_path(&self) -> PathBuf {
@@ -343,7 +612,8 @@ impl IsolatedEnv {
             self.data_path(),
             self.settings_path(),
             SharedGhRunner::custom(self.gh.clone()),
-        );
+        )
+        .with_glab_runner(SharedGlabRunner::custom(self.glab.clone()));
         cx.update(|cx| {
             cx.set_global(env);
             init_app(cx);

@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
     AppContext, Context, Entity, InteractiveElement, IntoElement, MouseButton, ParentElement,
@@ -14,7 +15,11 @@ use quark_core::{
     RecentWorkspaceEntry, RecentWorkspaceTarget, RecentWorkspacesStore, Settings, ThemeMode,
     format_display_path,
 };
-use quark_github::parse_github_target;
+use quark_forge::{CliAvailability, ForgeCliStatus, ForgeKind, RemoteTarget, parse_remote_target};
+use quark_github::probe_gh_availability;
+use quark_gitlab::probe_glab_availability;
+
+use crate::assets::forge_logo_path;
 
 use crate::chrome::{self, ButtonTone, CONTROL_RADIUS};
 use crate::theme::{QuarkPalette, color, hsla_color, rgba_color, sync_gpui_theme, with_alpha};
@@ -30,6 +35,7 @@ pub struct WelcomeView {
     data_dir: Option<PathBuf>,
     recent: RecentWorkspacesStore,
     pr_url_input: Entity<InputState>,
+    cli_status: Option<ForgeCliStatus>,
     error_message: Option<String>,
 }
 
@@ -49,7 +55,7 @@ impl WelcomeView {
 
         let pr_url_input = cx.new(|cx| {
             InputState::new(window, cx)
-                .placeholder("https://github.com/owner/repo/pull/42 or owner/repo#42")
+                .placeholder("GitHub PR or GitLab MR URL (owner/repo#42, group/repo!42)")
         });
 
         cx.subscribe_in(
@@ -63,7 +69,7 @@ impl WelcomeView {
                     }
                 }
                 InputEvent::PressEnter { .. } => {
-                    view.submit_github_pr(window, cx);
+                    view.submit_remote_target(window, cx);
                 }
                 _ => {}
             },
@@ -79,12 +85,33 @@ impl WelcomeView {
         })
         .detach();
 
+        let gh_runner = crate::resolve_gh_runner(cx);
+        let glab_runner = crate::resolve_glab_runner(cx);
+        cx.spawn_in(window, async move |this, cx| {
+            let status = cx
+                .background_executor()
+                .spawn(async move {
+                    ForgeCliStatus {
+                        gh: probe_gh_availability(&gh_runner),
+                        glab: probe_glab_availability(&glab_runner),
+                    }
+                })
+                .await;
+
+            let _ = this.update_in(cx, |view, _, cx| {
+                view.cli_status = Some(status);
+                cx.notify();
+            });
+        })
+        .detach();
+
         Self {
             settings,
             palette,
             data_dir,
             recent,
             pr_url_input,
+            cli_status: None,
             error_message: None,
         }
     }
@@ -95,26 +122,37 @@ impl WelcomeView {
         }
     }
 
-    fn submit_github_pr(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn submit_remote_target(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let raw = self.pr_url_input.read(cx).value().trim().to_owned();
         if raw.is_empty() {
             self.error_message = Some(String::from(
-                "Enter a GitHub Pull Request URL or owner/repo[#number].",
+                "Enter a GitHub Pull Request or GitLab Merge Request URL / shorthand.",
             ));
             cx.notify();
             return;
         }
 
-        match parse_github_target(&raw) {
+        match parse_remote_target(&raw, &self.settings.gitlab_hosts) {
             Ok(target) => {
                 self.error_message = None;
-                let config = LaunchConfig::remote_github(target.slug, target.pr_number);
+                let config = match target {
+                    RemoteTarget::GitHub(gh) => {
+                        let slug = quark_github::RepoSlug {
+                            owner: gh.slug.owner,
+                            name: gh.slug.name,
+                        };
+                        LaunchConfig::remote_github(slug, gh.pr_number)
+                    }
+                    RemoteTarget::GitLab { slug, mr_iid } => {
+                        LaunchConfig::remote_gitlab(slug, mr_iid)
+                    }
+                };
                 let display_id = window.display(cx).map(|d| d.id());
                 open_workspace_window_on_display(config, display_id, cx);
                 window.remove_window();
             }
             Err(err) => {
-                self.error_message = Some(format!("Invalid GitHub target: {err}"));
+                self.error_message = Some(format!("Invalid remote target: {err}"));
                 cx.notify();
             }
         }
@@ -156,6 +194,21 @@ impl WelcomeView {
                 );
                 window.remove_window();
             }
+            RecentWorkspaceTarget::RemoteGitlab {
+                host,
+                project_path,
+                mr_iid,
+            } => {
+                self.error_message = None;
+                let slug = quark_forge::GitlabProjectSlug { host, project_path };
+                let display_id = window.display(cx).map(|d| d.id());
+                open_workspace_window_on_display(
+                    LaunchConfig::remote_gitlab(slug, mr_iid),
+                    display_id,
+                    cx,
+                );
+                window.remove_window();
+            }
         }
     }
 
@@ -184,8 +237,8 @@ impl WelcomeView {
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let p = self.palette;
-        let (kind_label, subtitle) = match &entry.target {
-            RecentWorkspaceTarget::Local { path } => ("Local", format_display_path(path)),
+        let (kind_label, subtitle, forge_kind) = match &entry.target {
+            RecentWorkspaceTarget::Local { path } => ("Local", format_display_path(path), None),
             RecentWorkspaceTarget::RemoteGithub {
                 owner,
                 repo,
@@ -195,12 +248,23 @@ impl WelcomeView {
                     Some(num) => format!("github.com/{owner}/{repo}/pull/{num}"),
                     None => format!("github.com/{owner}/{repo}"),
                 };
-                ("GitHub", url_hint)
+                ("GitHub", url_hint, Some(ForgeKind::GitHub))
+            }
+            RecentWorkspaceTarget::RemoteGitlab {
+                host,
+                project_path,
+                mr_iid,
+            } => {
+                let url_hint = match mr_iid {
+                    Some(iid) => format!("{host}/{project_path}/-/merge_requests/{iid}"),
+                    None => format!("{host}/{project_path}"),
+                };
+                ("GitLab", url_hint, Some(ForgeKind::GitLab))
             }
         };
 
-        let is_github = matches!(entry.target, RecentWorkspaceTarget::RemoteGithub { .. });
-        let (badge_fg, badge_bg, badge_border) = if is_github {
+        let is_remote = forge_kind.is_some();
+        let (badge_fg, badge_bg, badge_border) = if is_remote {
             (p.accent_brand, p.accent_tint, p.accent_border)
         } else {
             (
@@ -258,6 +322,16 @@ impl WelcomeView {
                             )
                             .child(
                                 chrome::pill_badge(badge_fg, badge_bg, badge_border)
+                                    .when_some(forge_kind, |badge, forge| {
+                                        badge.child(
+                                            gpui_kit::img(forge_logo_path(
+                                                forge,
+                                                self.settings.theme,
+                                            ))
+                                            .size(px(11.))
+                                            .flex_shrink_0(),
+                                        )
+                                    })
                                     .child(kind_label),
                             ),
                     )
@@ -292,6 +366,128 @@ impl WelcomeView {
                     )
                     .child(Icon::new(IconName::Close).size_3()),
             )
+    }
+
+    fn render_cli_status_strip(&self) -> impl IntoElement {
+        let p = self.palette;
+        let Some(status) = self.cli_status else {
+            return div().into_any_element();
+        };
+
+        let render_cli_item = |id: &'static str, forge: ForgeKind, avail: CliAvailability| {
+            let (aria_status, icon_name, badge_color) = match avail {
+                CliAvailability::Ready => ("Ready", IconName::Check, p.status_success),
+                CliAvailability::NotAuthenticated => {
+                    ("Not logged in", IconName::TriangleAlert, p.status_warning)
+                }
+                CliAvailability::NotInstalled => {
+                    ("Not installed", IconName::Close, p.status_danger)
+                }
+            };
+            let aria = format!("{}: {aria_status}", forge.cli_name());
+
+            div()
+                .id(id)
+                .test_support()
+                .aria_label(SharedString::from(aria))
+                .px_2()
+                .py_1()
+                .rounded(px(CONTROL_RADIUS))
+                .bg(color(p.bg_canvas))
+                .border_1()
+                .border_color(color(p.border_subtle))
+                .flex()
+                .items_center()
+                .gap_1p5()
+                .child(
+                    gpui_kit::img(forge_logo_path(forge, self.settings.theme))
+                        .size(px(18.))
+                        .flex_shrink_0(),
+                )
+                .child(
+                    div()
+                        .w(px(16.))
+                        .h(px(16.))
+                        .rounded_full()
+                        .bg(rgba_color(with_alpha(badge_color, 0x22)))
+                        .border_1()
+                        .border_color(rgba_color(with_alpha(badge_color, 0x66)))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(
+                            Icon::new(icon_name)
+                                .size(px(10.))
+                                .text_color(color(badge_color)),
+                        ),
+                )
+        };
+
+        let missing_hint = match (status.gh, status.glab) {
+            (CliAvailability::Ready, CliAvailability::Ready) => None,
+            (CliAvailability::NotInstalled, CliAvailability::NotInstalled) => Some(
+                "Install `gh` (GitHub) or `glab` (GitLab) to enable Pull/Merge Request review. Local Git review works without them.",
+            ),
+            (CliAvailability::NotAuthenticated, _) | (_, CliAvailability::NotAuthenticated) => {
+                Some(
+                    "Authenticate with `gh auth login` or `glab auth login` to enable Pull/Merge Request actions.",
+                )
+            }
+            (CliAvailability::NotInstalled, _) => Some(
+                "GitHub CLI (`gh`) is not installed; GitHub PR review will be unavailable. Local Git review still works.",
+            ),
+            (_, CliAvailability::NotInstalled) => Some(
+                "GitLab CLI (`glab`) is not installed; GitLab MR review will be unavailable. Local Git review still works.",
+            ),
+        };
+
+        chrome::island(p, p.bg_surface)
+            .px_3p5()
+            .py_2()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_weight(gpui_kit::FontWeight::MEDIUM)
+                            .text_color(color(p.text_secondary))
+                            .child("CLI Integrations"),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(render_cli_item(
+                                "welcome-cli-gh",
+                                ForgeKind::GitHub,
+                                status.gh,
+                            ))
+                            .child(render_cli_item(
+                                "welcome-cli-glab",
+                                ForgeKind::GitLab,
+                                status.glab,
+                            )),
+                    ),
+            )
+            .when_some(missing_hint, |el, hint| {
+                el.child(
+                    div()
+                        .id("welcome-cli-hint")
+                        .test_support()
+                        .text_xs()
+                        .text_color(color(p.text_muted))
+                        .child(hint),
+                )
+            })
+            .into_any_element()
     }
 }
 
@@ -363,6 +559,7 @@ impl Render for WelcomeView {
                         .child(version_badge),
                     ),
             )
+            .child(self.render_cli_status_strip())
             .child(
                 chrome::island(p, p.bg_surface)
                     .flex()
@@ -408,7 +605,7 @@ impl Render for WelcomeView {
                                 div().flex_1().child(
                                     Input::new(&self.pr_url_input)
                                         .id("welcome-pr-url-input")
-                                        .aria_label("GitHub Pull Request URL"),
+                                        .aria_label("GitHub PR or GitLab MR URL"),
                                 ),
                             )
                             .child(
@@ -418,10 +615,10 @@ impl Render for WelcomeView {
                                     .on_mouse_down(
                                         MouseButton::Left,
                                         cx.listener(|view, _ev, window, cx| {
-                                            view.submit_github_pr(window, cx);
+                                            view.submit_remote_target(window, cx);
                                         }),
                                     )
-                                    .child("Open PR"),
+                                    .child("Open PR / MR"),
                             ),
                     )
                     .when_some(self.error_message.as_ref(), |this, err| {
@@ -481,7 +678,7 @@ impl Render for WelcomeView {
                             .id("welcome-recent-scroll")
                             .flex_1()
                             .min_h_0()
-                            .overflow_y_scroll()
+                            .overflow_y_scrollbar()
                             .flex()
                             .flex_col()
                             .gap_1p5()
@@ -495,7 +692,7 @@ impl Render for WelcomeView {
                                         .border_color(color(p.border_subtle))
                                         .text_xs()
                                         .text_color(color(p.text_muted))
-                                        .child("No recent repositories or Pull Requests yet. Open a local folder or paste a GitHub PR URL above."),
+                                        .child("No recent repositories or Pull/Merge Requests yet. Open a local folder or paste a GitHub PR / GitLab MR URL above."),
                                 )
                             })
                             .children(recent_rows),

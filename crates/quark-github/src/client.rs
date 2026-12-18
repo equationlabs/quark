@@ -1,10 +1,11 @@
 //! Hexagonal outbound port (`GhCommandRunner`) and `gh` CLI client orchestration.
 
-use std::ffi::OsString;
 use std::io::{ErrorKind, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
+
+use quark_forge::{CliAvailability, FALLBACK_CLI_DIRS, augmented_path_env, resolve_executable_in};
 
 use crate::codec::{
     parse_open_prs_response, parse_pr_checks_json, parse_pr_detail_response, parse_repo_slug,
@@ -34,61 +35,6 @@ pub trait GhCommandRunner {
 #[derive(Debug, Default, Clone, Copy)]
 pub struct ProcessGhRunner;
 
-/// Standard fallback directories searched when `gh` is not on the inherited `PATH`
-/// (for example when `Quark.app` is launched from macOS Finder or Dock).
-const FALLBACK_GH_DIRS: &[&str] = &["/opt/homebrew/bin", "/usr/local/bin", "/opt/local/bin"];
-
-fn resolve_gh_executable_in(
-    path_env: Option<&std::ffi::OsStr>,
-    home: Option<&Path>,
-    fallback_dirs: &[&str],
-) -> PathBuf {
-    let binary_name = if cfg!(windows) { "gh.exe" } else { "gh" };
-
-    if let Some(paths) = path_env {
-        for dir in std::env::split_paths(paths) {
-            let candidate = dir.join(binary_name);
-            if candidate.is_file() {
-                return candidate;
-            }
-        }
-    }
-
-    for dir in fallback_dirs {
-        let candidate = Path::new(dir).join(binary_name);
-        if candidate.is_file() {
-            return candidate;
-        }
-    }
-
-    if let Some(home_dir) = home {
-        for rel in [".local/bin", "bin"] {
-            let candidate = home_dir.join(rel).join(binary_name);
-            if candidate.is_file() {
-                return candidate;
-            }
-        }
-    }
-
-    PathBuf::from(binary_name)
-}
-
-fn augmented_path_env(
-    path_env: Option<&std::ffi::OsStr>,
-    fallback_dirs: &[&str],
-) -> Option<OsString> {
-    let mut entries: Vec<PathBuf> = path_env
-        .map(|p| std::env::split_paths(p).collect())
-        .unwrap_or_default();
-    for dir in fallback_dirs {
-        let path = PathBuf::from(dir);
-        if !entries.contains(&path) && path.is_dir() {
-            entries.push(path);
-        }
-    }
-    std::env::join_paths(entries).ok()
-}
-
 impl GhCommandRunner for ProcessGhRunner {
     fn run(&self, working_dir: &Path, args: &[&str]) -> Result<GhCommandOutput, GithubError> {
         const GH_TIMEOUT: Duration = Duration::from_secs(30);
@@ -97,8 +43,12 @@ impl GhCommandRunner for ProcessGhRunner {
 
         let path_env = std::env::var_os("PATH");
         let home_dir = std::env::var_os("HOME").map(PathBuf::from);
-        let gh_bin =
-            resolve_gh_executable_in(path_env.as_deref(), home_dir.as_deref(), FALLBACK_GH_DIRS);
+        let gh_bin = resolve_executable_in(
+            "gh",
+            path_env.as_deref(),
+            home_dir.as_deref(),
+            FALLBACK_CLI_DIRS,
+        );
 
         let mut command = Command::new(&gh_bin);
         command
@@ -107,7 +57,7 @@ impl GhCommandRunner for ProcessGhRunner {
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        if let Some(augmented) = augmented_path_env(path_env.as_deref(), FALLBACK_GH_DIRS) {
+        if let Some(augmented) = augmented_path_env(path_env.as_deref(), FALLBACK_CLI_DIRS) {
             command.env("PATH", augmented);
         }
 
@@ -183,6 +133,18 @@ impl GhCommandRunner for ProcessGhRunner {
             stdout: String::from_utf8_lossy(&stdout_bytes).into_owned(),
             stderr: String::from_utf8_lossy(&stderr_bytes).into_owned(),
         })
+    }
+}
+
+/// Checks whether the `gh` CLI is installed and authenticated.
+pub fn probe_gh_availability<R: GhCommandRunner>(runner: &R) -> CliAvailability {
+    let temp = std::env::temp_dir();
+    match runner.run(&temp, &["auth", "status"]) {
+        Ok(out) if out.success => CliAvailability::Ready,
+        Ok(_) => CliAvailability::NotAuthenticated,
+        Err(GithubError::GhNotFound) => CliAvailability::NotInstalled,
+        Err(GithubError::NotAuthenticated(_)) => CliAvailability::NotAuthenticated,
+        Err(_) => CliAvailability::NotAuthenticated,
     }
 }
 
@@ -826,21 +788,25 @@ mod tests {
     }
 
     #[test]
-    fn resolves_gh_from_fallback_dirs_when_launchservices_path_is_minimal() {
-        let base =
-            std::env::temp_dir().join(format!("quark-gh-fallback-test-{}", std::process::id()));
-        let empty_path_dir = base.join("empty_path");
-        let brew_bin = base.join("homebrew_bin");
-        let _ = std::fs::remove_dir_all(&base);
-        std::fs::create_dir_all(&empty_path_dir).unwrap();
-        std::fs::create_dir_all(&brew_bin).unwrap();
-        let fake_gh = brew_bin.join(if cfg!(windows) { "gh.exe" } else { "gh" });
-        std::fs::write(&fake_gh, "#!/bin/sh\n").unwrap();
+    fn probe_gh_availability_distinguishes_ready_unauthenticated_and_missing() {
+        let ready = FakeGhRunner::with_responses(vec![ok_out("Logged in to github.com")]);
+        assert_eq!(probe_gh_availability(&ready), CliAvailability::Ready);
 
-        let fallback = [brew_bin.to_str().unwrap()];
-        let resolved =
-            super::resolve_gh_executable_in(Some(empty_path_dir.as_os_str()), None, &fallback);
-        let _ = std::fs::remove_dir_all(&base);
-        assert_eq!(resolved, fake_gh);
+        let unauth = FakeGhRunner::with_responses(vec![Ok(GhCommandOutput {
+            success: false,
+            exit_code: Some(1),
+            stdout: String::new(),
+            stderr: "You are not logged into any GitHub hosts".to_owned(),
+        })]);
+        assert_eq!(
+            probe_gh_availability(&unauth),
+            CliAvailability::NotAuthenticated
+        );
+
+        let missing = FakeGhRunner::with_responses(vec![Err(GithubError::GhNotFound)]);
+        assert_eq!(
+            probe_gh_availability(&missing),
+            CliAvailability::NotInstalled
+        );
     }
 }

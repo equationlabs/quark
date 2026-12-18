@@ -169,6 +169,39 @@ pub fn inspect_repo(root: &Path) -> Result<Option<RepoSnapshot>, GitError> {
     }))
 }
 
+/// Inspects `root` and returns the configured Git remote URL, preferring `origin`
+/// and falling back to the first configured remote.
+///
+/// Returns `Ok(None)` when `root` is not inside a Git repository or has no remotes.
+pub fn detect_remote_url(root: &Path) -> Result<Option<String>, GitError> {
+    let repo = match Repository::discover(root) {
+        Ok(repo) => repo,
+        Err(err) if err.code() == ErrorCode::NotFound => return Ok(None),
+        Err(err) => return Err(GitError::OpenRepository(err)),
+    };
+
+    if let Ok(origin) = repo.find_remote("origin") {
+        return Ok(origin
+            .url()
+            .ok()
+            .map(str::trim)
+            .filter(|u| !u.is_empty())
+            .map(str::to_owned));
+    }
+
+    let remotes = repo.remotes().map_err(GitError::OpenRepository)?;
+    for idx in 0..remotes.len() {
+        if let Ok(Some(name)) = remotes.get(idx)
+            && let Ok(remote) = repo.find_remote(name)
+            && let Some(url) = remote.url().ok().map(str::trim).filter(|u| !u.is_empty())
+        {
+            return Ok(Some(url.to_owned()));
+        }
+    }
+
+    Ok(None)
+}
+
 fn is_staged_status(status: Status) -> bool {
     status.is_index_new()
         || status.is_index_modified()
@@ -233,7 +266,7 @@ mod tests {
     use git2::{IndexAddOption, ObjectFormat, Repository, RepositoryInitOptions, Signature};
     use tempfile::tempdir;
 
-    use super::{FileGitStatus, inspect_repo};
+    use super::{FileGitStatus, detect_remote_url, inspect_repo};
 
     fn commit_all(repo: &Repository, message: &str) {
         let mut index = repo.index().expect("open index");
@@ -354,6 +387,30 @@ mod tests {
         assert_eq!(
             snapshot.statuses.get(Path::new("extra.rs")),
             Some(&FileGitStatus::Untracked)
+        );
+    }
+
+    #[test]
+    fn detect_remote_url_handles_non_git_no_remotes_origin_and_fallback() {
+        let non_git = tempdir().expect("non-git tempdir");
+        assert_eq!(detect_remote_url(non_git.path()).unwrap(), None);
+
+        let dir = tempdir().expect("git tempdir");
+        let repo = Repository::init(dir.path()).expect("init repo");
+        assert_eq!(detect_remote_url(dir.path()).unwrap(), None);
+
+        repo.remote("upstream", "https://gitlab.com/group/sub/project.git")
+            .expect("add upstream");
+        assert_eq!(
+            detect_remote_url(dir.path()).unwrap().as_deref(),
+            Some("https://gitlab.com/group/sub/project.git")
+        );
+
+        repo.remote("origin", "git@github.com:equationlabs/quark.git")
+            .expect("add origin");
+        assert_eq!(
+            detect_remote_url(dir.path()).unwrap().as_deref(),
+            Some("git@github.com:equationlabs/quark.git")
         );
     }
 }

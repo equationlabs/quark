@@ -7,7 +7,7 @@
 COMPOSE     := docker compose -f docker-compose.yml
 COMPOSE_DEV := docker compose -f docker-compose.yml -f docker-compose.dev.yml
 DOCKER_RUN  := $(COMPOSE_DEV) run --rm --no-deps quark-core
-CORE_PKGS   := -p quark-core -p quark-git -p quark-github -p quark-terminal
+CORE_PKGS   := -p quark-core -p quark-forge -p quark-git -p quark-github -p quark-gitlab -p quark-terminal
 MAC_PATH    := /opt/homebrew/opt/rustup/bin:$(HOME)/.cargo/bin:$(PATH)
 
 BLUE  := \033[0;34m
@@ -42,7 +42,7 @@ audit: ## Runs cargo-deny security and license audit inside Docker
 	$(DOCKER_RUN) cargo deny check advisories licenses bans sources
 
 audit-unsafe: ## Audits unsafe Rust usage in core crates and dependencies via cargo-geiger (Docker)
-	@for crate in quark-core quark-git quark-github quark-terminal; do \
+	@for crate in quark-core quark-forge quark-git quark-github quark-gitlab quark-terminal; do \
 		echo "$(BLUE)==> [cargo-geiger] $$crate$(NC)"; \
 		$(DOCKER_RUN) cargo geiger --manifest-path "/workspace/crates/$$crate/Cargo.toml" --all-targets --output-format Ascii; \
 	done

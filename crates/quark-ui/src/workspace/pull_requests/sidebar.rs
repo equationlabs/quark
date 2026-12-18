@@ -7,6 +7,7 @@ use gpui_kit::{
 };
 use quark_github::{PrReviewThread, PullRequestDetail};
 
+use crate::assets::forge_logo_path;
 use crate::chrome;
 use crate::theme::color;
 
@@ -63,7 +64,7 @@ impl WorkspaceView {
                         view.sync_editor_pr_spacers(cx);
                         cx.notify();
                     }))
-                    .child("← PRs"),
+                    .child(format!("← {}", self.active_forge().short_request_plural())),
             )
             .child(
                 div()
@@ -85,6 +86,7 @@ impl WorkspaceView {
                     }),
             );
 
+        let prefix = self.active_forge().request_prefix();
         let (viewed_count, total_files, pct) = viewed_progress(detail);
         let pr_meta = div()
             .px_3()
@@ -99,7 +101,7 @@ impl WorkspaceView {
                     .text_xs()
                     .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                     .text_color(color(p.text_primary))
-                    .child(format!("#{pr_num} {}", detail.summary.title)),
+                    .child(format!("{prefix}{pr_num} {}", detail.summary.title)),
             )
             .child(
                 div()
@@ -484,8 +486,12 @@ impl WorkspaceView {
                                     view.pull_requests.replying_thread_id = None;
                                     view.pull_requests.new_comment = None;
                                     view.sync_editor_pr_spacers(cx);
+                                    let req_short = match view.active_forge() {
+                                        quark_forge::ForgeKind::GitHub => "PR",
+                                        quark_forge::ForgeKind::GitLab => "MR",
+                                    };
                                     view.shell.status_message = Some(format!(
-                                        "PR comment at {}:{}",
+                                        "{req_short} comment at {}:{}",
                                         t_path.display(),
                                         t_line
                                     ));
@@ -514,9 +520,13 @@ impl WorkspaceView {
 
     fn render_open_prs_list(&self, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
         let p = self.palette;
+        let forge = self.active_forge();
+        let prefix = forge.request_prefix();
+        let plural = forge.request_plural();
         let top_bar = div()
+            .min_h(px(38.))
             .px_3()
-            .py_2()
+            .py_2p5()
             .flex()
             .items_center()
             .justify_between()
@@ -524,8 +534,16 @@ impl WorkspaceView {
             .border_color(color(p.border_subtle))
             .child(
                 div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
                     .text_xs()
                     .text_color(color(p.text_muted))
+                    .child(
+                        gpui_kit::img(forge_logo_path(forge, self.settings.theme))
+                            .size(px(17.))
+                            .flex_shrink_0(),
+                    )
                     .child(format!("{} open", self.pull_requests.list.len())),
             )
             .child(
@@ -562,9 +580,9 @@ impl WorkspaceView {
                 .text_xs()
                 .text_color(color(p.text_muted))
                 .child(if self.pull_requests.loading {
-                    "Fetching Pull Requests..."
+                    format!("Fetching {plural}...")
                 } else {
-                    "No open Pull Requests found."
+                    format!("No open {plural} found.")
                 })
                 .into_any_element()
         } else {
@@ -578,7 +596,10 @@ impl WorkspaceView {
                     div()
                         .id(("pr-item", idx))
                         .test_support()
-                        .aria_label(SharedString::from(format!("#{} {}", pr.number, pr.title)))
+                        .aria_label(SharedString::from(format!(
+                            "{prefix}{} {}",
+                            pr.number, pr.title
+                        )))
                         .w_full()
                         .px_3()
                         .py(px(6.))
@@ -605,7 +626,7 @@ impl WorkspaceView {
                                         .text_xs()
                                         .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                                         .text_color(color(p.text_primary))
-                                        .child(format!("#{num} {}", pr.title)),
+                                        .child(format!("{prefix}{num} {}", pr.title)),
                                 )
                                 .when(pr.unresolved_threads > 0, |el| {
                                     el.child(
@@ -644,7 +665,7 @@ impl WorkspaceView {
                 el.child(chrome::loading_overlay(
                     "pr-sidebar-loading-overlay",
                     p,
-                    "Fetching Pull Requests...",
+                    format!("Fetching {plural}..."),
                 ))
             })
             .into_any_element()

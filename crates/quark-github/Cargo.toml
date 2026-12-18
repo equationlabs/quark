@@ -9,6 +9,7 @@ repository.workspace = true
 description = "GitHub Pull Request integration for Quark (Milestone 4)."
 
 [dependencies]
+quark-forge.workspace = true
 quark-git.workspace = true
 serde.workspace = true
 serde_json.workspace = true
