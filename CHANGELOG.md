@@ -5,6 +5,17 @@ All notable changes to **Quark IDE** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.2] - 2026-12-18
+
+### Added
+- `crates/quark-forge`: Added optional `avatar_url: Option<String>` field to `PrReviewComment`.
+- `crates/quark-github`: Requested `author { __typename login avatarUrl(size: 64) }` in `PR_DETAIL_QUERY` and parsed `avatarUrl` via `sanitize_http_url` (`http://` / `https://` only).
+- `crates/quark-gitlab`: Requested `author { username bot avatarUrl }` in `MR_DETAIL_QUERY` and parsed `avatarUrl` resolving relative `/uploads/...` paths against `base_origin` via `resolve_job_link`.
+- `crates/quark-ui` (`workspace/pull_requests/thread_card.rs`): Rendered circular `22×22` user avatars alongside `@author` in GitHub PR and GitLab MR review thread cards using `gpui_kit::img`, with clean bot-icon and uppercase-initial fallbacks.
+
+### Changed
+- `crates/quark-ui` (`chrome.rs`, `workspace/pull_requests/thread_card.rs`, `workspace/pull_requests/diff_view.rs`, `workspace/changes/diff_view.rs`, `workspace/pull_requests/review_panel.rs`): Refined `accent_card` and all comment cards, reply composers, local inline comment boxes, and review composers with Floating-Island rounded borders (`OVERLAY_RADIUS` `10 px` cards, `ISLAND_RADIUS` `8 px` input containers, `CONTROL_RADIUS` buttons, and inset pill-shaped left accent bars).
+
 ## [1.1.0] - 2026-12-18
 
 ### Added

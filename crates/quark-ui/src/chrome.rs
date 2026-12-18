@@ -233,10 +233,7 @@ pub fn pill_badge(fg_hex: u32, bg_rgba: u32, border_rgba: u32) -> Div {
         .text_color(color(fg_hex))
 }
 
-/// Elevated inline card with a subtle `1px` perimeter and a dedicated `3px` left accent strip.
-///
-/// Uses an inner strip instead of GPUI's `border_l_4().border_color(...)` so the perimeter
-/// retains `border_subtle` while only the left bar carries the semantic accent color.
+/// Elevated inline Floating-Island card with rounded corners and an inset pill accent strip.
 #[must_use]
 pub fn accent_card(
     id: impl Into<ElementId>,
@@ -247,14 +244,22 @@ pub fn accent_card(
     div()
         .id(id)
         .test_support()
-        .rounded(px(ISLAND_RADIUS))
+        .rounded(px(OVERLAY_RADIUS))
         .bg(color(p.bg_elevated))
         .border_1()
-        .border_color(color(p.border_subtle))
+        .border_color(color(p.border_strong))
         .overflow_hidden()
         .flex()
         .flex_row()
-        .child(div().w(px(3.)).flex_shrink_0().bg(color(accent_hex)))
+        .child(
+            div()
+                .my_2()
+                .ml_1p5()
+                .w(px(3.))
+                .rounded_full()
+                .flex_shrink_0()
+                .bg(color(accent_hex)),
+        )
         .child(div().flex_1().min_w_0().child(body))
 }
 

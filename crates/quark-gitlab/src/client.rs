@@ -505,7 +505,7 @@ query($fullPath: ID!, $iid: String!) {
               url
               system
               createdAt
-              author { username bot }
+              author { username bot avatarUrl }
               position { newPath oldPath newLine oldLine }
             }
           }

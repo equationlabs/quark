@@ -65,6 +65,8 @@ struct AuthorNode {
     username: String,
     #[serde(default)]
     bot: Option<bool>,
+    #[serde(rename = "avatarUrl", default)]
+    avatar_url: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -343,9 +345,14 @@ pub fn parse_mr_detail_response(
         let comments = user_notes
             .into_iter()
             .map(|note| {
-                let (author, bot_flag) = match note.author {
-                    Some(a) => (a.username, a.bot),
-                    None => ("ghost".to_owned(), None),
+                let (author, bot_flag, avatar_url) = match note.author {
+                    Some(a) => (
+                        a.username,
+                        a.bot,
+                        a.avatar_url
+                            .and_then(|url| resolve_job_link(&url, base_origin.as_deref())),
+                    ),
+                    None => ("ghost".to_owned(), None, None),
                 };
                 let author_is_bot = is_bot_author(&author, None, bot_flag);
                 let note_url = note
@@ -356,6 +363,7 @@ pub fn parse_mr_detail_response(
                     id: note.id,
                     author,
                     author_is_bot,
+                    avatar_url,
                     body: note.body,
                     url: note_url,
                     created_at: note.created_at,
@@ -625,7 +633,7 @@ mod tests {
                             "url": "https://gitlab.com/acme/api/-/merge_requests/17#note_1",
                             "system": false,
                             "createdAt": "2026-12-18T10:00:00Z",
-                            "author": { "username": "coderabbitai", "bot": true },
+                            "author": { "username": "coderabbitai", "bot": true, "avatarUrl": "/uploads/-/system/user/avatar/42/avatar.png" },
                             "position": {
                               "newPath": "src/lib.rs",
                               "oldPath": "src/lib.rs",
@@ -676,6 +684,10 @@ mod tests {
         assert_eq!(detail.threads[0].path, PathBuf::from("src/lib.rs"));
         assert_eq!(detail.threads[0].line, 12);
         assert!(detail.threads[0].is_bot_thread());
+        assert_eq!(
+            detail.threads[0].comments[0].avatar_url.as_deref(),
+            Some("https://gitlab.com/uploads/-/system/user/avatar/42/avatar.png")
+        );
 
         assert_eq!(detail.checks.len(), 2);
         assert_eq!(

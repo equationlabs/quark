@@ -30,7 +30,7 @@ While your CLI agent handles code generation and refactoring, Quark lets you ins
 
 ---
 
-https://github.com/user-attachments/assets/5fe27a9d-1e33-4da2-97c0-b7f03ab0a0b1
+![Quark — Native Code Review Surface](./assets/quark_screenshot.jpg)
 
 ---
 
