@@ -53,6 +53,8 @@ pub struct FileNode {
     pub depth: usize,
     /// Git status badge if modified/added/deleted/untracked.
     pub git_status: Option<FileGitStatus>,
+    /// `true` if this entry is ignored by `.gitignore` / global gitignore / `.git/info/exclude`.
+    pub is_ignored: bool,
 }
 
 /// Flattened, deterministically ordered workspace file tree.
@@ -65,12 +67,31 @@ pub struct FileTree {
 }
 
 impl FileTree {
-    /// Scans `root` respecting `.gitignore` and attaches `statuses` to matching files.
+    /// Scans `root` including ignored entries sitting inside non-ignored directories.
+    ///
+    /// Non-ignored directories are walked recursively; gitignored directories are listed
+    /// without recursing into them so large ignored trees (e.g. `target/`, `node_modules/`)
+    /// do not slow down workspace scans. Use [`Self::scan_with_expanded`] to lazily load
+    /// direct children of expanded ignored directories.
     pub fn scan(
         root: &Path,
         statuses: &BTreeMap<PathBuf, FileGitStatus>,
     ) -> Result<Self, CoreError> {
+        Self::scan_with_expanded(root, statuses, &HashSet::new())
+    }
+
+    /// Scans `root` including gitignored entries in non-ignored directories and the direct
+    /// children of any directory present in `expanded_dirs`.
+    pub fn scan_with_expanded(
+        root: &Path,
+        statuses: &BTreeMap<PathBuf, FileGitStatus>,
+        expanded_dirs: &HashSet<PathBuf>,
+    ) -> Result<Self, CoreError> {
         let mut nodes = Vec::new();
+        let mut seen: HashSet<PathBuf> = HashSet::new();
+        let mut non_ignored_dirs: Vec<PathBuf> = vec![PathBuf::new()];
+        let mut non_ignored_dir_set: HashSet<PathBuf> = HashSet::new();
+        non_ignored_dir_set.insert(PathBuf::new());
 
         let walker = WalkBuilder::new(root)
             .hidden(false)
@@ -100,7 +121,14 @@ impl FileTree {
             if file_type.is_symlink() {
                 continue;
             }
+            let rel_buf = rel.to_path_buf();
             let is_dir = file_type.is_dir();
+            if is_dir {
+                non_ignored_dir_set.insert(rel_buf.clone());
+                non_ignored_dirs.push(rel_buf.clone());
+            }
+            seen.insert(rel_buf.clone());
+
             let depth = rel.components().count().saturating_sub(1);
             let name = entry.file_name().to_string_lossy().into_owned();
             let git_status = if is_dir {
@@ -110,12 +138,29 @@ impl FileTree {
             };
 
             nodes.push(FileNode {
-                path: rel.to_path_buf(),
+                path: rel_buf,
                 name,
                 is_dir,
                 depth,
                 git_status,
+                is_ignored: false,
             });
+        }
+
+        // Surface ignored files & folders directly inside non-ignored directories.
+        for dir_rel in &non_ignored_dirs {
+            append_ignored_children(root, dir_rel, statuses, &mut seen, &mut nodes);
+        }
+
+        // Lazily expand direct children of any currently expanded ignored directory.
+        for dir_rel in expanded_dirs {
+            if dir_rel.as_os_str().is_empty() || non_ignored_dir_set.contains(dir_rel) {
+                continue;
+            }
+            if resolve_safe_repo_path(root, dir_rel).is_none() {
+                continue;
+            }
+            append_ignored_children(root, dir_rel, statuses, &mut seen, &mut nodes);
         }
 
         // Sort deterministically with a strict total order: directories before files at every level.
@@ -158,6 +203,59 @@ impl FileTree {
     }
 }
 
+fn append_ignored_children(
+    root: &Path,
+    dir_rel: &Path,
+    statuses: &BTreeMap<PathBuf, FileGitStatus>,
+    seen: &mut HashSet<PathBuf>,
+    nodes: &mut Vec<FileNode>,
+) {
+    let abs_dir = if dir_rel.as_os_str().is_empty() {
+        root.to_path_buf()
+    } else {
+        root.join(dir_rel)
+    };
+    let Ok(read_dir) = fs::read_dir(&abs_dir) else {
+        return;
+    };
+    for entry in read_dir.flatten() {
+        let file_name = entry.file_name();
+        if file_name == ".git" {
+            continue;
+        }
+        let Ok(file_type) = entry.file_type() else {
+            continue;
+        };
+        if file_type.is_symlink() {
+            continue;
+        }
+        let rel = if dir_rel.as_os_str().is_empty() {
+            PathBuf::from(&file_name)
+        } else {
+            dir_rel.join(&file_name)
+        };
+        if !seen.insert(rel.clone()) {
+            continue;
+        }
+        let is_dir = file_type.is_dir();
+        let depth = rel.components().count().saturating_sub(1);
+        let name = file_name.to_string_lossy().into_owned();
+        let git_status = if is_dir {
+            None
+        } else {
+            statuses.get(&rel).copied()
+        };
+        nodes.push(FileNode {
+            path: rel,
+            name,
+            is_dir,
+            depth,
+            git_status,
+            is_ignored: true,
+        });
+    }
+}
+
 fn tree_sort_key(node: &FileNode) -> Vec<(u8, String, String)> {
     let comps: Vec<_> = node.path.components().collect();
     let len = comps.len();
@@ -186,15 +284,18 @@ mod tests {
     use super::FileTree;
 
     #[test]
-    fn scan_respects_gitignore_excludes_dot_git_and_filters_modified() {
+    fn scan_includes_ignored_entries_excludes_dot_git_and_expands_lazily() {
         let dir = tempdir().expect("tempdir");
         fs::create_dir_all(dir.path().join(".git/objects")).expect("create .git");
         fs::create_dir_all(dir.path().join("src/nested")).expect("create src/nested");
-        fs::create_dir_all(dir.path().join("target")).expect("create target");
-        fs::write(dir.path().join(".gitignore"), "target/\n").expect("write .gitignore");
+        fs::create_dir_all(dir.path().join("target/debug")).expect("create target/debug");
+        fs::write(dir.path().join(".gitignore"), "target/\nROADMAP.md\n")
+            .expect("write .gitignore");
         fs::write(dir.path().join("src/main.rs"), "fn main() {}").expect("write main.rs");
         fs::write(dir.path().join("src/nested/mod.rs"), "// mod").expect("write mod.rs");
         fs::write(dir.path().join("target/ignored.txt"), "ignored").expect("write ignored");
+        fs::write(dir.path().join("target/debug/deep.o"), "deep").expect("write deep");
+        fs::write(dir.path().join("ROADMAP.md"), "# Roadmap").expect("write ROADMAP");
         fs::write(dir.path().join("README.md"), "# Quark").expect("write README");
 
         let mut statuses = BTreeMap::new();
@@ -204,9 +305,43 @@ mod tests {
         let paths: Vec<PathBuf> = tree.nodes.iter().map(|n| n.path.clone()).collect();
 
         assert!(!paths.iter().any(|p| p.starts_with(".git")));
-        assert!(!paths.iter().any(|p| p.starts_with("target")));
         assert!(paths.contains(&PathBuf::from("src/main.rs")));
         assert!(paths.contains(&PathBuf::from("src/nested/mod.rs")));
+        assert!(paths.contains(&PathBuf::from("ROADMAP.md")));
+        assert!(paths.contains(&PathBuf::from("target")));
+        // Collapsed ignored dir should not recurse into its contents by default.
+        assert!(!paths.contains(&PathBuf::from("target/ignored.txt")));
+        assert!(!paths.contains(&PathBuf::from("target/debug/deep.o")));
+
+        let roadmap = tree
+            .nodes
+            .iter()
+            .find(|n| n.path == std::path::Path::new("ROADMAP.md"))
+            .expect("roadmap node");
+        assert!(roadmap.is_ignored);
+        let target_dir = tree
+            .nodes
+            .iter()
+            .find(|n| n.path == std::path::Path::new("target"))
+            .expect("target node");
+        assert!(target_dir.is_ignored);
+        let readme = tree
+            .nodes
+            .iter()
+            .find(|n| n.path == std::path::Path::new("README.md"))
+            .expect("readme node");
+        assert!(!readme.is_ignored);
+
+        // Expanding `target` lazily loads its direct children without deep recursion.
+        let mut expanded = std::collections::HashSet::new();
+        expanded.insert(PathBuf::from("target"));
+        let expanded_tree =
+            FileTree::scan_with_expanded(dir.path(), &statuses, &expanded).expect("expanded tree");
+        let expanded_paths: Vec<PathBuf> =
+            expanded_tree.nodes.iter().map(|n| n.path.clone()).collect();
+        assert!(expanded_paths.contains(&PathBuf::from("target/ignored.txt")));
+        assert!(expanded_paths.contains(&PathBuf::from("target/debug")));
+        assert!(!expanded_paths.contains(&PathBuf::from("target/debug/deep.o")));
 
         let modified = tree.filter_modified();
         let mod_paths: Vec<PathBuf> = modified.iter().map(|n| n.path.clone()).collect();

@@ -3,6 +3,7 @@
 mod actions;
 mod changes;
 mod editor;
+mod editor_git_gutter;
 mod editor_pr_overlay;
 mod overlays;
 mod pull_requests;
@@ -525,13 +526,19 @@ impl WorkspaceView {
         }
     }
 
-    pub(super) fn refresh_repo_and_tree(&mut self) {
-        self.repo_snapshot = inspect_repo(&self.repo_root).ok().flatten();
+    pub(super) fn refresh_file_tree(&mut self) {
         let empty = BTreeMap::new();
         let statuses = self.repo_snapshot.as_ref().map_or(&empty, |s| &s.statuses);
-        if let Ok(tree) = FileTree::scan(&self.repo_root, statuses) {
+        if let Ok(tree) =
+            FileTree::scan_with_expanded(&self.repo_root, statuses, &self.shell.expanded_dirs)
+        {
             self.file_tree = tree;
         }
+    }
+
+    pub(super) fn refresh_repo_and_tree(&mut self) {
+        self.repo_snapshot = inspect_repo(&self.repo_root).ok().flatten();
+        self.refresh_file_tree();
         self.changes.file_diffs =
             compute_diff(&self.repo_root, &self.changes.diff_target).unwrap_or_default();
         if self

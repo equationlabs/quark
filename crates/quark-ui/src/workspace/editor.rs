@@ -701,6 +701,12 @@ impl WorkspaceView {
                 }
             }
         } else {
+            let git_markers = self
+                .editor
+                .active_tab
+                .and_then(|idx| self.editor.tabs.get(idx))
+                .map(|tab| self.render_editor_git_gutter_and_ruler(&tab.abs_path, cx))
+                .unwrap_or_default();
             let inline_overlays =
                 if self.editor.inline_pr_cards_enabled && !file_pr_threads.is_empty() {
                     self.render_editor_inline_pr_overlay(
@@ -731,6 +737,7 @@ impl WorkspaceView {
                                 .appearance(false),
                         ),
                 )
+                .children(git_markers)
                 .children(inline_overlays)
                 .into_any_element()
         };

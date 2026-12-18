@@ -1,6 +1,6 @@
 //! Workspace shell layout: titlebar, collapsible sidebar chrome, resize handle, status bar, and empty canvas.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
 
 use gpui_kit::assets::IconName;
@@ -11,6 +11,7 @@ use gpui_kit::{
     SharedString, StatefulInteractiveElement, Styled, TestSupportExt as _, div, px,
 };
 use quark_core::{FileNode, ReviewComment, SidebarPosition};
+use quark_git::FileGitStatus;
 use quark_github::PrReviewThread;
 
 use crate::assets::{FileIcon, resolve_file_icon};
@@ -410,6 +411,11 @@ impl WorkspaceView {
 
         let content = match self.shell.active_view {
             SidebarView::Files => {
+                let dir_statuses = self
+                    .repo_snapshot
+                    .as_ref()
+                    .map(|snap| compute_dir_statuses(&snap.statuses))
+                    .unwrap_or_default();
                 let visible_nodes: Vec<FileNode> = if self.shell.modified_only {
                     self.file_tree
                         .filter_modified()
@@ -446,19 +452,25 @@ impl WorkspaceView {
                             .and_then(|i| self.editor.tabs.get(i))
                             .is_some_and(|t| t.abs_path == abs_path);
                         let badge = node.git_status.map(|s| (s.badge(), status_color(p, s)));
+                        let dir_badge_color = if node.is_dir {
+                            dir_statuses.get(&node.path).map(|s| status_color(p, *s))
+                        } else {
+                            None
+                        };
                         let is_collapsed =
                             node.is_dir && !self.shell.expanded_dirs.contains(&node.path);
                         let icon =
                             resolve_file_icon(&node.name, &node.path, node.is_dir, is_collapsed);
+                        let icon_color = dir_badge_color.unwrap_or(p.text_muted);
                         let icon_el = match icon {
                             FileIcon::Custom(path) => gpui_kit::svg()
                                 .path(path)
                                 .size(px(14.))
-                                .text_color(color(p.text_muted))
+                                .text_color(color(icon_color))
                                 .into_any_element(),
                             FileIcon::Lucide(icon_name) => Icon::new(icon_name)
                                 .size(px(14.))
-                                .text_color(color(p.text_muted))
+                                .text_color(color(icon_color))
                                 .into_any_element(),
                         };
                         let label = node.name.clone();
@@ -491,8 +503,12 @@ impl WorkspaceView {
                             .text_xs()
                             .text_color(if let Some((_, badge_color)) = badge {
                                 color(badge_color)
+                            } else if let Some(dir_color) = dir_badge_color {
+                                color(dir_color)
                             } else if is_active {
                                 color(p.text_primary)
+                            } else if node.is_ignored {
+                                color(p.text_muted)
                             } else if node.is_dir {
                                 color(p.text_secondary)
                             } else {
@@ -502,6 +518,9 @@ impl WorkspaceView {
                                 if node.is_dir {
                                     if !view.shell.expanded_dirs.remove(&rel_path) {
                                         view.shell.expanded_dirs.insert(rel_path.clone());
+                                        if node.is_ignored {
+                                            view.refresh_file_tree();
+                                        }
                                     }
                                     cx.notify();
                                 } else {
@@ -797,5 +816,87 @@ impl WorkspaceView {
                             .child(concat!("v", env!("CARGO_PKG_VERSION"))),
                     ),
             )
+    }
+}
+
+fn dir_status_priority(status: FileGitStatus) -> u8 {
+    match status {
+        FileGitStatus::Conflicted => 5,
+        FileGitStatus::Modified => 4,
+        FileGitStatus::Deleted => 3,
+        FileGitStatus::Renamed => 2,
+        FileGitStatus::Added => 1,
+        FileGitStatus::Untracked => 0,
+    }
+}
+
+fn compute_dir_statuses(
+    statuses: &BTreeMap<PathBuf, FileGitStatus>,
+) -> HashMap<PathBuf, FileGitStatus> {
+    let mut dirs: HashMap<PathBuf, FileGitStatus> = HashMap::new();
+    for (path, status) in statuses {
+        let mut current = path.parent();
+        while let Some(parent) = current {
+            if parent.as_os_str().is_empty() {
+                break;
+            }
+            dirs.entry(parent.to_path_buf())
+                .and_modify(|existing| {
+                    if dir_status_priority(*status) > dir_status_priority(*existing) {
+                        *existing = *status;
+                    }
+                })
+                .or_insert(*status);
+            current = parent.parent();
+        }
+    }
+    dirs
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+    use std::path::PathBuf;
+
+    use quark_git::FileGitStatus;
+
+    use super::compute_dir_statuses;
+
+    #[test]
+    fn propagates_highest_priority_git_status_to_ancestor_dirs() {
+        let mut statuses = BTreeMap::new();
+        statuses.insert(
+            PathBuf::from("crates/quark-ui/src/workspace.rs"),
+            FileGitStatus::Modified,
+        );
+        statuses.insert(
+            PathBuf::from("crates/quark-ui/src/new_file.rs"),
+            FileGitStatus::Untracked,
+        );
+        statuses.insert(
+            PathBuf::from("crates/quark-core/src/tree.rs"),
+            FileGitStatus::Added,
+        );
+        statuses.insert(PathBuf::from("README.md"), FileGitStatus::Modified);
+
+        let dirs = compute_dir_statuses(&statuses);
+
+        assert_eq!(
+            dirs.get(&PathBuf::from("crates/quark-ui/src")),
+            Some(&FileGitStatus::Modified)
+        );
+        assert_eq!(
+            dirs.get(&PathBuf::from("crates/quark-ui")),
+            Some(&FileGitStatus::Modified)
+        );
+        assert_eq!(
+            dirs.get(&PathBuf::from("crates/quark-core/src")),
+            Some(&FileGitStatus::Added)
+        );
+        assert_eq!(
+            dirs.get(&PathBuf::from("crates")),
+            Some(&FileGitStatus::Modified)
+        );
+        assert!(!dirs.contains_key(&PathBuf::from("docs")));
     }
 }
