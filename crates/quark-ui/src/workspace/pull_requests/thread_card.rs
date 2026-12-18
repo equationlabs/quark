@@ -94,7 +94,7 @@ impl WorkspaceView {
 
         let jump_path = thread.path.clone();
         let jump_line = thread.line.max(1);
-        let is_remote = self.remote_repo.is_some();
+        let is_remote = self.is_remote();
 
         let accent_hex = if thread.is_resolved {
             p.status_success

@@ -281,6 +281,7 @@ pub fn parse_pr_detail_response(
         files: parse_unified_diff(diff_text),
         threads,
         viewed_files,
+        diff_refs: None,
     })
 }
 

@@ -28,8 +28,10 @@ Keep business logic decoupled from GPUI so core crates remain fast to compile an
 | Crate | Scope | Reference |
 | :--- | :--- | :--- |
 | `crates/quark-core` | Settings (`settings.json` + hot-reload), workspace state, file tree, watcher, search, agent handoff | [docs/references/quark-core.md](docs/references/quark-core.md) |
+| `crates/quark-forge` | Shared pure Forge domain models, unified diff parser, remote target parsers, CLI path resolution | [docs/references/quark-forge.md](docs/references/quark-forge.md) |
 | `crates/quark-git` | Git status, branch detection, working-tree/staged & base-branch diffs (SHA-1 & SHA-256) | [docs/references/quark-git.md](docs/references/quark-git.md) |
 | `crates/quark-github` | `gh` CLI / GraphQL PR integration, remote PR review, `Viewed` state, bot detection | [docs/references/quark-github.md](docs/references/quark-github.md) |
+| `crates/quark-gitlab` | `glab` CLI / GraphQL MR integration, remote MR review, self-hosted & subgroup support | [docs/references/quark-gitlab.md](docs/references/quark-gitlab.md) |
 | `crates/quark-terminal` | OS-agnostic PTY terminal backend (`alacritty_terminal`) | [docs/references/quark-terminal.md](docs/references/quark-terminal.md) |
 | `crates/quark-ui` | GPUI / `gpui-kit` desktop window, themes, 3-view sidebar, Diff + Inline Threads, Markdown | [docs/references/quark-ui.md](docs/references/quark-ui.md) |
 | `crates/quark` | Desktop app entrypoint (`Quark.app` with optional single-path launcher `quark [path]`) | [docs/references/quark.md](docs/references/quark.md) |
@@ -46,7 +48,7 @@ Read [docs/rust-coding-guidelines.md](docs/rust-coding-guidelines.md) before wri
 
 Follow the **`docker-and-orchestration`** workflow: expose all build, lint, test, and dev actions through a unified root `Makefile` so contributors only need **Docker + GNU Make** to work on all core crates.
 
-* **100% Dockerized Core (Zero Host Dependencies):** All OS-agnostic core crates (`quark-core`, `quark-git`, `quark-github`, `quark-terminal`) must build, format, lint, and test inside Docker (`make fmt`, `make lint`, `make audit`, `make test-core`, `make check-core`). Never assume host-installed Rust/Cargo for core checks.
+* **100% Dockerized Core (Zero Host Dependencies):** All OS-agnostic core crates (`quark-core`, `quark-forge`, `quark-git`, `quark-github`, `quark-gitlab`, `quark-terminal`) must build, format, lint, and test inside Docker (`make fmt`, `make lint`, `make audit`, `make test-core`, `make check-core`). Never assume host-installed Rust/Cargo for core checks.
 * **Native macOS Host (`quark-ui` & `quark` binary):** Because Docker on macOS runs a Linux VM without Apple Metal, CoreText, or AppKit, compiling and launching the native GPUI desktop window (`make dev`, `make build-mac`, `make test-ui`) runs via the host macOS Rust toolchain + Xcode Command Line Tools (invoked through the same `Makefile`). This same split naturally extends to Linux/Windows builds in `v1.1.0+`.
 
 ---

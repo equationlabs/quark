@@ -41,7 +41,7 @@ fn welcome_validates_pr_url_and_opens_remote_pr_workspace(cx: &mut TestAppContex
         assert!(err.visible());
         assert!(
             err.label()
-                .is_some_and(|msg| msg.contains("Invalid GitHub target")),
+                .is_some_and(|msg| msg.contains("Invalid remote target")),
             "expected invalid target error, got {:?}",
             err.label()
         );
@@ -137,6 +137,24 @@ fn welcome_lists_removes_and_reopens_recent_local_repositories(cx: &mut TestAppC
             window.find("titlebar-branch-switcher").label(),
             Some("main")
         );
+    })
+    .unwrap();
+
+    // Closing the last Workspace window automatically reopens the Welcome Window.
+    cx.update_window(workspace, |_, window, cx| {
+        window.dispatch_action(Box::new(quark_ui::CloseWindow), cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+
+    let reopened_welcome = cx
+        .windows()
+        .into_iter()
+        .find(|w| *w != workspace)
+        .expect("welcome window should reopen after closing last workspace");
+    render_frame(cx, reopened_welcome);
+    cx.update_window(reopened_welcome, |_, window, _| {
+        assert!(window.find("welcome-open-local-repo").visible());
     })
     .unwrap();
 }

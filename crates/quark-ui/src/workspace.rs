@@ -31,9 +31,12 @@ use gpui_kit::{
 use quark_core::{
     FileTree, ReviewStore, SearchOptions, SearchResults, Settings, SettingsEvent, SettingsWatcher,
     SidebarPosition, WorkspaceEvent, WorkspaceState, WorkspaceWatcher, fuzzy_find_files,
-    workspace_state_dir,
+    remote_gitlab_state_dir, workspace_state_dir,
 };
-use quark_git::{DiffTarget, RepoSnapshot, compute_diff, detect_base_branch, inspect_repo};
+use quark_forge::{ForgeKind, GitlabProjectSlug, detect_forge_from_remote_url};
+use quark_git::{
+    DiffTarget, RepoSnapshot, compute_diff, detect_base_branch, detect_remote_url, inspect_repo,
+};
 use quark_github::{PrReviewEvent, RepoSlug};
 use quark_terminal::TerminalSession;
 
@@ -47,7 +50,10 @@ pub struct WorkspaceView {
     repo_root: PathBuf,
     repo_name: String,
     remote_repo: Option<RepoSlug>,
+    remote_gitlab: Option<GitlabProjectSlug>,
+    detected_forge: Option<ForgeKind>,
     gh_runner: crate::SharedGhRunner,
+    glab_runner: crate::SharedGlabRunner,
     settings_path: PathBuf,
     settings: Settings,
     palette: QuarkPalette,
@@ -68,7 +74,8 @@ impl WorkspaceView {
     /// Initializes the workspace state, file tree, watchers, and Tree-sitter editor.
     pub fn new(config: LaunchConfig, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let remote_repo = config.remote_repo.clone();
-        let is_remote = remote_repo.is_some();
+        let remote_gitlab = config.remote_gitlab.clone();
+        let is_remote = remote_repo.is_some() || remote_gitlab.is_some();
         let repo_root = if is_remote {
             config.repo_root
         } else {
@@ -76,6 +83,8 @@ impl WorkspaceView {
         };
         let repo_name = if let Some(slug) = &remote_repo {
             format!("{}/{}", slug.owner, slug.name)
+        } else if let Some(slug) = &remote_gitlab {
+            slug.display_name()
         } else {
             repo_root
                 .file_name()
@@ -85,8 +94,19 @@ impl WorkspaceView {
         };
 
         let gh_runner = crate::resolve_gh_runner(cx);
+        let glab_runner = crate::resolve_glab_runner(cx);
         let settings_path = crate::resolve_settings_path(cx);
         let settings = Settings::load_from_path(&settings_path).unwrap_or_default();
+        let detected_forge = if remote_repo.is_some() {
+            Some(ForgeKind::GitHub)
+        } else if remote_gitlab.is_some() {
+            Some(ForgeKind::GitLab)
+        } else {
+            detect_remote_url(&repo_root)
+                .ok()
+                .flatten()
+                .and_then(|url| detect_forge_from_remote_url(&url, &settings.gitlab_hosts))
+        };
         let palette = QuarkPalette::from_settings(&settings);
         sync_gpui_theme(&settings, Some(window), cx);
 
@@ -180,7 +200,10 @@ impl WorkspaceView {
             repo_root,
             repo_name,
             remote_repo,
+            remote_gitlab,
+            detected_forge,
             gh_runner,
+            glab_runner,
             settings_path,
             settings,
             palette,
@@ -285,6 +308,10 @@ impl WorkspaceView {
     }
 
     fn wire_input_subscriptions(&self, window: &mut Window, cx: &mut Context<Self>) {
+        window.on_window_should_close(cx, |window, cx| {
+            crate::schedule_welcome_if_no_windows(window.window_handle(), cx);
+            true
+        });
         cx.observe_window_bounds(window, |_, window, cx| {
             crate::save_last_display_uuid(window, cx);
         })
@@ -417,6 +444,23 @@ impl WorkspaceView {
         }
     }
 
+    pub(super) fn is_remote(&self) -> bool {
+        self.remote_repo.is_some() || self.remote_gitlab.is_some()
+    }
+
+    pub(super) fn active_forge(&self) -> ForgeKind {
+        self.detected_forge.unwrap_or(ForgeKind::GitHub)
+    }
+
+    pub(super) fn viewed_state_dir(&self, cx: &gpui_kit::App) -> Option<PathBuf> {
+        if let Some(dir) = &self.state_dir {
+            return Some(dir.clone());
+        }
+        let slug = self.remote_gitlab.as_ref()?;
+        crate::resolve_data_dir(cx)
+            .map(|dir| remote_gitlab_state_dir(&dir, &slug.host, &slug.project_path))
+    }
+
     fn trigger_initial_pr_refresh(
         &mut self,
         initial_view: SidebarView,
@@ -426,7 +470,7 @@ impl WorkspaceView {
     ) {
         if initial_view == SidebarView::PullRequests {
             self.refresh_prs(pr_number, window, cx);
-        } else if self.remote_repo.is_none()
+        } else if !self.is_remote()
             && self
                 .repo_snapshot
                 .as_ref()
@@ -512,6 +556,15 @@ impl WorkspaceView {
         if let Some(new_settings) = latest_settings {
             let prev_inline = self.settings.editor.inline_pr_comments;
             self.settings = new_settings;
+            if !self.is_remote() {
+                self.detected_forge =
+                    detect_remote_url(&self.repo_root)
+                        .ok()
+                        .flatten()
+                        .and_then(|url| {
+                            detect_forge_from_remote_url(&url, &self.settings.gitlab_hosts)
+                        });
+            }
             if self.settings.editor.inline_pr_comments != prev_inline {
                 self.editor.inline_pr_cards_enabled = self.settings.editor.inline_pr_comments;
             }

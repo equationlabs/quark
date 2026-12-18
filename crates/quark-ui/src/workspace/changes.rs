@@ -101,6 +101,7 @@ impl WorkspaceView {
             branch,
             pr_number: None,
             pr_url: None,
+            is_merge_request: false,
         };
         let prompt = format_comments_for_agent(&ctx, comments);
         cx.write_to_clipboard(ClipboardItem::new_string(prompt));
@@ -239,6 +240,7 @@ impl WorkspaceView {
             failing_checks: &[],
             unresolved_thread_count: 0,
             diff_command: Some(&diff_command),
+            is_merge_request: false,
         };
         let prompt = format_review_request_for_agent(&ctx);
         cx.write_to_clipboard(ClipboardItem::new_string(prompt));
@@ -326,7 +328,7 @@ impl WorkspaceView {
     }
 
     pub(super) fn commit_staged_changes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.changes.committing || self.remote_repo.is_some() {
+        if self.changes.committing || self.is_remote() {
             return;
         }
         let staged_count = self

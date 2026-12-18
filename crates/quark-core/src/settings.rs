@@ -83,6 +83,8 @@ pub struct Settings {
     pub line_height: f32,
     /// Maximum width in pixels for Markdown preview content (`0` = full width).
     pub markdown_preview_max_width: u16,
+    /// Additional self-hosted GitLab hostnames (e.g. `["git.company.internal"]`).
+    pub gitlab_hosts: Vec<String>,
     /// Editor behavior settings.
     pub editor: EditorSettings,
 }
@@ -98,6 +100,7 @@ impl Default for Settings {
             font_size: 13,
             line_height: 1.5,
             markdown_preview_max_width: 1000,
+            gitlab_hosts: Vec::new(),
             editor: EditorSettings::default(),
         }
     }
@@ -391,6 +394,20 @@ mod tests {
                 ".config"
             ),
             Some(PathBuf::from("/home/alice/.config/quark"))
+        );
+    }
+
+    #[test]
+    fn gitlab_hosts_defaults_empty_and_deserializes() {
+        let defaults = Settings::default();
+        assert!(defaults.gitlab_hosts.is_empty());
+
+        let parsed: Settings =
+            serde_json::from_str(r#"{"gitlab_hosts": ["git.company.internal"]}"#)
+                .expect("parse gitlab_hosts");
+        assert_eq!(
+            parsed.gitlab_hosts,
+            vec![String::from("git.company.internal")]
         );
     }
 }

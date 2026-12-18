@@ -1,0 +1,19 @@
+[package]
+name = "quark-gitlab"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+authors.workspace = true
+repository.workspace = true
+description = "GitLab Merge Request integration for Quark via the local glab CLI."
+
+[dependencies]
+quark-forge.workspace = true
+quark-git.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

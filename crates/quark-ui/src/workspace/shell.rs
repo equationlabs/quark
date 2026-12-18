@@ -14,7 +14,7 @@ use quark_core::{FileNode, ReviewComment, SidebarPosition};
 use quark_git::FileGitStatus;
 use quark_github::PrReviewThread;
 
-use crate::assets::{FileIcon, resolve_file_icon};
+use crate::assets::{FileIcon, forge_logo_path, resolve_file_icon};
 use crate::chrome::{self, ButtonTone, CONTROL_RADIUS, SHELL_GUTTER};
 use crate::language::{PreviewKind, detect_language};
 use crate::theme::{color, rgba_color, with_alpha};
@@ -71,11 +71,12 @@ impl WorkspaceView {
             SidebarPosition::Left => IconName::PanelLeft,
         };
 
+        let forge = self.active_forge();
         let mode_items = [
             (
                 "mode-prs",
                 IconName::GitPullRequest,
-                "PRs",
+                forge.short_request_plural(),
                 SidebarView::PullRequests,
                 pr_badge_count,
                 unresolved_pr_count > 0,
@@ -98,13 +99,31 @@ impl WorkspaceView {
             ),
         ];
 
+        let left_logo = if let Some(forge) = self.detected_forge {
+            div()
+                .id("titlebar-forge-icon")
+                .test_support()
+                .aria_label(SharedString::from(forge.label()))
+                .flex()
+                .items_center()
+                .justify_center()
+                .flex_shrink_0()
+                .child(gpui_kit::img(forge_logo_path(forge, self.settings.theme)).size(px(22.)))
+                .into_any_element()
+        } else {
+            gpui_kit::img(logo_path)
+                .size(px(22.))
+                .flex_shrink_0()
+                .into_any_element()
+        };
+
         let left_zone = div()
             .flex_1()
             .min_w_0()
             .flex()
             .items_center()
             .gap_2p5()
-            .child(gpui_kit::img(logo_path).size(px(20.)).flex_shrink_0())
+            .child(left_logo)
             .child(
                 div()
                     .min_w_0()
@@ -114,10 +133,11 @@ impl WorkspaceView {
                     .text_color(color(p.text_primary))
                     .child(self.repo_name.clone()),
             )
-            .child(if self.remote_repo.is_some() {
+            .child(if self.is_remote() {
+                let remote_forge = self.active_forge();
                 chrome::pill_badge(p.accent_brand, p.accent_tint, p.accent_border)
                     .flex_shrink_0()
-                    .child("Remote PR")
+                    .child(remote_forge.remote_badge())
                     .into_any_element()
             } else {
                 let switcher_open = self.overlays.active == Some(OverlayKind::BranchSwitcher);
@@ -288,7 +308,7 @@ impl WorkspaceView {
             );
 
         div()
-            .h(px(42.))
+            .h(px(48.))
             .w_full()
             .px_3()
             .flex()
@@ -780,7 +800,14 @@ impl WorkspaceView {
                                     view.shell.sidebar_visible = true;
                                     cx.notify();
                                 }))
-                                .child(format!("PR #{pr_num} · {unresolved} open")),
+                                .child(format!(
+                                    "{} {}{pr_num} · {unresolved} open",
+                                    match self.active_forge() {
+                                        quark_forge::ForgeKind::GitHub => "PR",
+                                        quark_forge::ForgeKind::GitLab => "MR",
+                                    },
+                                    self.active_forge().request_prefix(),
+                                )),
                         )
                     })
                     .when(!status_note.is_empty(), |el| {

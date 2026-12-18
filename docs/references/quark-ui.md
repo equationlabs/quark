@@ -5,7 +5,7 @@
 
 **Platform constraint:** Depends on macOS Apple Metal / CoreText / AppKit via `gpui-kit`, so it builds and tests on the macOS host (`make check-mac`, `make test-ui`).
 
-**Minimal Visibility Boundary:** Only the application launch surface (`SidebarView`, `LaunchConfig`, `LaunchTarget`, `SharedGhRunner`, `QuarkEnv`, `init_app`, `run`, `refresh_app_menus`, `open_welcome_window`, `open_workspace_window`, `open_repository_picker`, `record_local_recent_and_refresh_menus`) is `pub`. Internal UI modules (`WelcomeView`, `WorkspaceView`) remain crate-private (`mod`) so `rustc` automatically detects dead code and integration E2E tests are enforced to be strictly black-box.
+**Minimal Visibility Boundary:** Only the application launch surface (`SidebarView`, `LaunchConfig`, `LaunchTarget`, `SharedGhRunner`, `SharedGlabRunner`, `QuarkEnv`, `init_app`, `run`, `refresh_app_menus`, `open_welcome_window`, `open_workspace_window`, `open_repository_picker`, `record_local_recent_and_refresh_menus`) is `pub`. Internal UI modules (`WelcomeView`, `WorkspaceView`) remain crate-private (`mod`) so `rustc` automatically detects dead code and integration E2E tests are enforced to be strictly black-box.
 
 ---
 
@@ -13,10 +13,10 @@
 
 ### Shell, Visual System & Supporting Services
 - `src/lib.rs` — GPUI actions, keybindings, native macOS menus (*Quark*, *File*, *Edit*, *Selection*, *View*), and window launchers.
-- `src/welcome.rs` — Standalone `WelcomeView` (`Entity`) for launching recent repos, opening local folders (`NSOpenPanel`), or opening GitHub PR URLs.
+- `src/welcome.rs` — Standalone `WelcomeView` (`Entity`) for launching recent repos, opening local folders (`NSOpenPanel`), opening GitHub PR / GitLab MR URLs, and displaying `gh` / `glab` CLI availability status.
 - `src/theme.rs` — `QuarkPalette` (`quark-dark` / `quark-light`, Warm Carbon + Electric Cyan accent), `sync_gpui_theme`, and `build_highlight_theme`.
 - `src/chrome.rs` — Reusable Floating Islands UI primitives (`island`, `button`, `icon_button`, `segmented_track`, `segment_item`, `pill_badge`, `accent_card`, `overlay_card`).
-- `src/assets.rs` — Embedded SVG brand logos, Lucide icons, and language/file icon resolver (`QuarkAssets`, `resolve_file_icon`).
+- `src/assets.rs` — Embedded SVG brand logos, GitHub/GitLab forge logos (`forge_logo_path`), Lucide icons, and language/file icon resolver (`QuarkAssets`, `resolve_file_icon`).
 - `src/language.rs` — Tree-sitter language detection, indentation detection, preview kind detection (`Markdown`, `Svg`, `RasterImage`), and safe file reader.
 - `src/markdown.rs` — Markdown normalization for native `TextView` preview and local/remote image URI resolution.
 - `src/diff_view.rs` — Shared pure diff helpers (`DiffMode`, `build_split_rows`, `extract_hunk_context`, `collect_diff_match_lines`, `format_diff_patch`).
@@ -34,7 +34,7 @@
 - `src/workspace/changes.rs` — `ChangesState`, `CommentDraft`, local review comments, Git staging/commit actions, diff find (`step_match_index`), and local `"Ask CLI to Review"` handoff.
   - `src/workspace/changes/sidebar.rs` — Changes sidebar, quick commit box, staged/unstaged file rows, and pending comments panel.
   - `src/workspace/changes/diff_view.rs` — Local inline/split diff viewer and local inline comment threads.
-- `src/workspace/pull_requests.rs` — `PullRequestState`, `PrThreadFilter`, pure `select_target_pr_number` / `viewed_progress`, async `GhClient` orchestration, and PR agent handoff.
+- `src/workspace/pull_requests.rs` — `PullRequestState`, `PrThreadFilter`, pure `select_target_pr_number` / `viewed_progress`, async multi-forge (`GhClient` / `GlabClient`) orchestration, and PR/MR agent handoff.
   - `src/workspace/pull_requests/sidebar.rs` — Open PRs list and PR detail sidebar (header, viewed progress, action bar, changed files with inline comment bubbles).
   - `src/workspace/pull_requests/review_panel.rs` — Expandable CI checks rollup panel and `Approve` / `Request Changes` / `Comment` review composer.
   - `src/workspace/pull_requests/diff_view.rs` — PR diff viewer, hunks, split cells, and inline new-comment composer.

@@ -5,6 +5,20 @@ All notable changes to **Quark IDE** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.0] - 2026-12-18
+
+### Added
+- `crates/quark-forge`: Extracted shared pure Forge domain models (`ForgeKind`, `PullRequestSummary`, `PullRequestDetail`, `DiffRefs`, `PrReviewThread`, `PrCheck`), unified diff parser (`parse_unified_diff` with ANSI stripping), GitHub/GitLab URL & shorthand parsers (`parse_remote_target`, `detect_forge_from_remote_url`), unified bot detection (`is_bot_author` including GitLab project/group token bots), and CLI availability/path resolution helpers.
+- `crates/quark-gitlab`: Added `glab` CLI / GraphQL adapter (`GlabCommandRunner`, `ProcessGlabRunner`, `GlabClient`, `probe_glab_availability`) supporting `gitlab.com`, self-hosted GitLab instances, and nested subgroups (`list_open_mrs`, `fetch_mr_detail`, `fetch_mr_checks`, `reply_to_discussion`, `set_discussion_resolved`, `create_diff_discussion` with `diffRefs`, and `submit_mr_review`).
+- `crates/quark-git`: Added `detect_remote_url` (preferring `origin` with fallback to the first configured remote) for automatic GitHub/GitLab forge detection.
+- `crates/quark-core`: Added `Settings::gitlab_hosts` for custom self-hosted GitLab domains, `RecentWorkspaceTarget::RemoteGitlab`, `ViewedFilesStore` (`mr_viewed.json`) for zero-pollution local `"Viewed"` tracking on GitLab MRs, and `MR !N` formatting in `"Copy for Agent"` and `"Ask My CLI to Review"` prompts.
+- `crates/quark-ui`: Added multi-forge Merge Request review parity (`MRs`, `!N`, `Remote MR`, `CI Pipeline`), embedded GitHub/GitLab SVG logos in the workspace titlebar and PR/MR sidebar header, `gh`/`glab` CLI availability indicators in the Welcome Window, scrollable Recent Repositories list, and automatic Welcome Window reopening when closing the last Workspace window.
+- `crates/quark-ui/tests/e2e_gitlab_mrs.rs` & `docs/references/`: Added black-box E2E tests for GitLab MR workflows (`ScriptedGlabRunner`) and updated per-crate reference docs (`quark-forge.md`, `quark-gitlab.md`).
+
+### Changed
+- `crates/quark-github`: Re-exported shared domain models and `parse_unified_diff` from `quark-forge` and added `probe_gh_availability`.
+- `crates/quark-ui`: Replaced the Quark icon in the workspace titlebar with the detected GitHub/GitLab logo when a known remote is present, increased titlebar (`48 px`) and PR/MR list header height for visual balance, and set native macOS window titlebar text to `"Quark"`.
+
 ## [1.0.0] - 2026-12-18
 
 ### Added

@@ -5,6 +5,8 @@ use std::path::Path;
 
 use gpui_kit::assets::{AllAssets, IconName};
 use gpui_kit::{AssetSource, Result, SharedString};
+use quark_core::ThemeMode;
+use quark_forge::ForgeKind;
 
 const ICON_RUST: (&str, &[u8]) = (
     "file_icons/rust.svg",
@@ -63,10 +65,25 @@ const BRAND_LOGO_LIGHT: (&str, &[u8]) = (
     "brand/quark_logo_light.svg",
     include_bytes!("../../../assets/quark_logo_light.svg"),
 );
+const FORGE_GITHUB_DARK: (&str, &[u8]) = (
+    "forge/github-dark.svg",
+    include_bytes!("../assets/forge/github-dark.svg"),
+);
+const FORGE_GITHUB_LIGHT: (&str, &[u8]) = (
+    "forge/github-light.svg",
+    include_bytes!("../assets/forge/github-light.svg"),
+);
+const FORGE_GITLAB: (&str, &[u8]) = (
+    "forge/gitlab.svg",
+    include_bytes!("../assets/forge/gitlab.svg"),
+);
 
 const CUSTOM_ICONS: &[(&str, &[u8])] = &[
     BRAND_LOGO_DARK,
     BRAND_LOGO_LIGHT,
+    FORGE_GITHUB_DARK,
+    FORGE_GITHUB_LIGHT,
+    FORGE_GITLAB,
     ICON_RUST,
     ICON_DOCKER,
     ICON_TOML,
@@ -84,6 +101,18 @@ const CUSTOM_ICONS: &[(&str, &[u8])] = &[
 /// Composite asset source serving Quark's custom language icons and `gpui-kit`'s `AllAssets`.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct QuarkAssets;
+
+/// Returns the embedded SVG asset path for a hosting forge in the active theme.
+#[must_use]
+pub const fn forge_logo_path(forge: ForgeKind, theme: ThemeMode) -> &'static str {
+    match forge {
+        ForgeKind::GitHub => match theme {
+            ThemeMode::QuarkDark => "forge/github-dark.svg",
+            ThemeMode::QuarkLight => "forge/github-light.svg",
+        },
+        ForgeKind::GitLab => "forge/gitlab.svg",
+    }
+}
 
 impl AssetSource for QuarkAssets {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {

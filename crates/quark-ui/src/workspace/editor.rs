@@ -333,6 +333,7 @@ impl WorkspaceView {
         if let Some(idx) = self.editor.active_tab {
             self.close_tab(idx, window, cx);
         } else {
+            crate::schedule_welcome_if_no_windows(window.window_handle(), cx);
             window.remove_window();
         }
     }
@@ -559,7 +560,14 @@ impl WorkspaceView {
                                 view.editor.pr_threads_visible = !view.editor.pr_threads_visible;
                                 cx.notify();
                             }))
-                            .child(format!("PR #{pr_num} · {count} threads")),
+                            .child(format!(
+                                "{} {}{pr_num} · {count} threads",
+                                match self.active_forge() {
+                                    quark_forge::ForgeKind::GitHub => "PR",
+                                    quark_forge::ForgeKind::GitLab => "MR",
+                                },
+                                self.active_forge().request_prefix(),
+                            )),
                         ),
                 )
             });

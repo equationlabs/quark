@@ -21,6 +21,7 @@ impl WorkspaceView {
     ) -> impl IntoElement {
         let p = self.palette;
         let checks_summary = summarize_pr_checks(&detail.checks);
+        let empty_checks_label = format!("No {}", self.active_forge().checks_label());
         let (checks_label, checks_color) = match checks_summary.state {
             PrChecksRollupState::Passing => (
                 format!(
@@ -43,7 +44,7 @@ impl WorkspaceView {
                 ),
                 p.status_warning,
             ),
-            PrChecksRollupState::Empty => ("No CI checks".to_owned(), p.text_muted),
+            PrChecksRollupState::Empty => (empty_checks_label, p.text_muted),
         };
         let pr_num_for_checks = detail.summary.number;
 
@@ -182,7 +183,10 @@ impl WorkspaceView {
             "Submitting..."
         } else {
             match self.pull_requests.review_event {
-                PrReviewEvent::Approve => "Approve PR",
+                PrReviewEvent::Approve => match self.active_forge() {
+                    quark_forge::ForgeKind::GitHub => "Approve PR",
+                    quark_forge::ForgeKind::GitLab => "Approve MR",
+                },
                 PrReviewEvent::RequestChanges => "Request Changes",
                 PrReviewEvent::Comment => "Post Comment",
             }

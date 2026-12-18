@@ -1,5 +1,6 @@
 //! Zero-pollution local workspace state and recent-repositories persistence.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -76,6 +77,18 @@ pub fn workspace_state_dir(base_data_dir: &Path, repo_root: &Path) -> PathBuf {
         .join(workspace_hash(repo_root))
 }
 
+/// Returns `<base_data_dir>/remote_gitlab/<project-hash>` for zero-pollution remote GitLab MR state.
+#[must_use]
+pub fn remote_gitlab_state_dir(base_data_dir: &Path, host: &str, project_path: &str) -> PathBuf {
+    let mut hasher = Sha256::new();
+    hasher.update(host.trim().to_ascii_lowercase().as_bytes());
+    hasher.update(b"/");
+    hasher.update(project_path.trim().as_bytes());
+    let digest = hasher.finalize();
+    let hash: String = digest[..8].iter().map(|b| format!("{b:02x}")).collect();
+    base_data_dir.join("remote_gitlab").join(hash)
+}
+
 /// Persisted UI state for a single repository workspace.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -136,6 +149,13 @@ pub enum RecentWorkspaceTarget {
         repo: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pr_number: Option<u64>,
+    },
+    /// Remote GitLab project or Merge Request opened without a local clone.
+    RemoteGitlab {
+        host: String,
+        project_path: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        mr_iid: Option<u64>,
     },
 }
 
@@ -213,6 +233,25 @@ impl RecentWorkspacesStore {
         self.push_front(label, target);
     }
 
+    /// Records a remote GitLab project or Merge Request at the front of the list.
+    pub fn record_remote_gitlab(&mut self, host: &str, project_path: &str, mr_iid: Option<u64>) {
+        let prefix = if host.eq_ignore_ascii_case("gitlab.com") {
+            project_path.to_owned()
+        } else {
+            format!("{host}/{project_path}")
+        };
+        let label = match mr_iid {
+            Some(iid) => format!("{prefix}!{iid}"),
+            None => prefix,
+        };
+        let target = RecentWorkspaceTarget::RemoteGitlab {
+            host: host.to_owned(),
+            project_path: project_path.to_owned(),
+            mr_iid,
+        };
+        self.push_front(label, target);
+    }
+
     /// Removes the matching entry from the list, returning `true` if one was removed.
     pub fn remove(&mut self, target: &RecentWorkspaceTarget) -> bool {
         let before = self.entries.len();
@@ -257,6 +296,54 @@ fn unix_now_seconds() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_secs())
+}
+
+/// Local `"Viewed"` file tracking per Merge Request IID for GitLab workspaces (`mr_viewed.json`).
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ViewedFilesStore {
+    pub by_mr: BTreeMap<u64, BTreeSet<PathBuf>>,
+}
+
+impl ViewedFilesStore {
+    /// Loads `mr_viewed.json` from `state_dir`, returning empty defaults if missing.
+    pub fn load(state_dir: &Path) -> Result<Self, CoreError> {
+        let path = state_dir.join("mr_viewed.json");
+        match fs::read_to_string(path) {
+            Ok(raw) => Ok(serde_json::from_str(&raw)?),
+            Err(err) if err.kind() == ErrorKind::NotFound => Ok(Self::default()),
+            Err(err) => Err(CoreError::Io(err)),
+        }
+    }
+
+    /// Atomically persists `mr_viewed.json` inside `state_dir` via a PID-scoped temp file and rename.
+    pub fn save(&self, state_dir: &Path) -> Result<(), CoreError> {
+        fs::create_dir_all(state_dir)?;
+        let target = state_dir.join("mr_viewed.json");
+        let tmp = state_dir.join(format!("mr_viewed.{}.tmp", std::process::id()));
+        let json = serde_json::to_string_pretty(self)?;
+        fs::write(&tmp, json)?;
+        fs::rename(tmp, target)?;
+        Ok(())
+    }
+
+    /// Returns the set of viewed file paths for Merge Request `mr_iid`.
+    #[must_use]
+    pub fn viewed_for(&self, mr_iid: u64) -> BTreeSet<PathBuf> {
+        self.by_mr.get(&mr_iid).cloned().unwrap_or_default()
+    }
+
+    /// Marks or unmarks `path` as viewed for Merge Request `mr_iid`.
+    pub fn set_viewed(&mut self, mr_iid: u64, path: PathBuf, viewed: bool) {
+        if viewed {
+            self.by_mr.entry(mr_iid).or_default().insert(path);
+        } else if let Some(set) = self.by_mr.get_mut(&mr_iid) {
+            set.remove(&path);
+            if set.is_empty() {
+                self.by_mr.remove(&mr_iid);
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -400,5 +487,37 @@ mod tests {
             super::format_display_path_with_home(&PathBuf::from("/opt/src/quark"), Some(&home)),
             "/opt/src/quark"
         );
+    }
+
+    #[test]
+    fn recent_workspaces_supports_remote_gitlab_and_viewed_store_persists() {
+        let data_dir = tempdir().expect("data tempdir");
+        let mut store = super::RecentWorkspacesStore::default();
+        store.record_remote_gitlab("gitlab.com", "acme/sub/api", Some(17));
+        store.record_remote_gitlab("git.corp.io", "team/app", None);
+        assert_eq!(store.entries[1].label, "acme/sub/api!17");
+        assert_eq!(store.entries[0].label, "git.corp.io/team/app");
+
+        store.save(data_dir.path()).expect("save recent");
+        let reloaded = super::RecentWorkspacesStore::load(data_dir.path()).expect("reload recent");
+        assert_eq!(reloaded, store);
+
+        let mr_state_dir =
+            super::remote_gitlab_state_dir(data_dir.path(), "gitlab.com", "acme/sub/api");
+        let mut viewed = super::ViewedFilesStore::load(&mr_state_dir).expect("load viewed");
+        assert!(viewed.viewed_for(17).is_empty());
+
+        viewed.set_viewed(17, PathBuf::from("src/main.rs"), true);
+        viewed.save(&mr_state_dir).expect("save viewed");
+        let reloaded_viewed = super::ViewedFilesStore::load(&mr_state_dir).expect("reload viewed");
+        assert!(
+            reloaded_viewed
+                .viewed_for(17)
+                .contains(&PathBuf::from("src/main.rs"))
+        );
+
+        let mut mutable = reloaded_viewed;
+        mutable.set_viewed(17, PathBuf::from("src/main.rs"), false);
+        assert!(mutable.viewed_for(17).is_empty());
     }
 }
