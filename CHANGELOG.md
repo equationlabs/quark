@@ -5,6 +5,11 @@ All notable changes to **Quark IDE** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.28.0] - 2026-12-18
+
+### Added
+- `README.md`: Embedded a 42-second demo video showcasing Quark's core workflows (via GitHub user-attachments) between **Why Quark?** and **Core Features**.
+
 ## [0.27.0] - 2026-12-18
 
 ### Added

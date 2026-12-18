@@ -30,6 +30,10 @@ While your CLI agent handles code generation and refactoring, Quark lets you ins
 
 ---
 
+https://github.com/user-attachments/assets/5fe27a9d-1e33-4da2-97c0-b7f03ab0a0b1
+
+---
+
 ## Core Features
 
 * **3-View Right-Side Workspace:** One native window per repository with **Files**, **Changes**, and **Pull Requests** in a configurable right-side sidebar.
