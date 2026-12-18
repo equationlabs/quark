@@ -409,6 +409,7 @@ mod tests {
                 id: "1".to_owned(),
                 author: "alice".to_owned(),
                 author_is_bot: false,
+                avatar_url: None,
                 body: body.to_owned(),
                 created_at: String::new(),
                 url: String::new(),

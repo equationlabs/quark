@@ -13,7 +13,7 @@ use quark_core::ReviewComment;
 use quark_git::{DiffHunk, DiffLine, DiffLineKind, FileDiff};
 
 use crate::SidebarView;
-use crate::chrome::{self, ButtonTone};
+use crate::chrome::{self, ButtonTone, CONTROL_RADIUS, ISLAND_RADIUS, OVERLAY_RADIUS};
 use crate::diff_view::{DiffMode, build_split_rows, extract_hunk_context};
 use crate::theme::{color, rgba_color, with_alpha};
 
@@ -731,12 +731,12 @@ impl WorkspaceView {
             wrapper = wrapper.child(
                 div()
                     .mx_6()
-                    .my_1()
+                    .my_1p5()
                     .p_3()
-                    .rounded_sm()
+                    .rounded(px(OVERLAY_RADIUS))
                     .bg(color(p.bg_elevated))
                     .border_1()
-                    .border_color(color(p.accent_brand))
+                    .border_color(color(p.border_strong))
                     .flex()
                     .flex_col()
                     .gap_2()
@@ -754,6 +754,11 @@ impl WorkspaceView {
                             .test_support()
                             .h(px(72.))
                             .w_full()
+                            .rounded(px(ISLAND_RADIUS))
+                            .overflow_hidden()
+                            .border_1()
+                            .border_color(color(p.border_subtle))
+                            .bg(color(p.bg_canvas))
                             .child(Textarea::new(&self.changes.comment_input).h_full()),
                     )
                     .child(
@@ -769,7 +774,7 @@ impl WorkspaceView {
                                     .test_support()
                                     .px_3()
                                     .py(px(4.))
-                                    .rounded_sm()
+                                    .rounded(px(CONTROL_RADIUS))
                                     .cursor_pointer()
                                     .bg(color(p.accent_brand))
                                     .text_xs()
@@ -786,7 +791,7 @@ impl WorkspaceView {
                                     .test_support()
                                     .px_3()
                                     .py(px(4.))
-                                    .rounded_sm()
+                                    .rounded(px(CONTROL_RADIUS))
                                     .cursor_pointer()
                                     .bg(color(p.bg_surface))
                                     .text_xs()

@@ -10,6 +10,7 @@ use quark_github::{
     PrCheckStatus, PrChecksRollupState, PrReviewEvent, PullRequestDetail, summarize_pr_checks,
 };
 
+use crate::chrome::{ISLAND_RADIUS, OVERLAY_RADIUS};
 use crate::theme::color;
 use crate::workspace::WorkspaceView;
 
@@ -200,10 +201,10 @@ impl WorkspaceView {
         div()
             .mt_1()
             .p_2()
-            .rounded_sm()
+            .rounded(px(OVERLAY_RADIUS))
             .bg(color(p.bg_elevated))
             .border_1()
-            .border_color(color(p.border_subtle))
+            .border_color(color(p.border_strong))
             .flex()
             .flex_col()
             .gap_2()
@@ -258,9 +259,11 @@ impl WorkspaceView {
                     .id("pr-review-input")
                     .test_support()
                     .h(px(72.))
-                    .rounded_sm()
+                    .rounded(px(ISLAND_RADIUS))
+                    .overflow_hidden()
                     .border_1()
                     .border_color(color(p.border_subtle))
+                    .bg(color(p.bg_canvas))
                     .child(Textarea::new(&self.pull_requests.review_input).h_full()),
             )
             .child(

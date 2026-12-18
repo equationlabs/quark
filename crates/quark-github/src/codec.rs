@@ -50,6 +50,8 @@ struct AuthorNode {
     #[serde(rename = "__typename", default)]
     typename: Option<String>,
     login: String,
+    #[serde(rename = "avatarUrl", default)]
+    avatar_url: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -255,15 +257,16 @@ pub fn parse_pr_detail_response(
                     .nodes
                     .into_iter()
                     .map(|c| {
-                        let (author, typename) = match c.author {
-                            Some(a) => (a.login, a.typename),
-                            None => ("ghost".to_owned(), None),
+                        let (author, typename, avatar_url) = match c.author {
+                            Some(a) => (a.login, a.typename, sanitize_http_url(a.avatar_url)),
+                            None => ("ghost".to_owned(), None, None),
                         };
                         let author_is_bot = is_bot_author(&author, typename.as_deref());
                         PrReviewComment {
                             id: c.id,
                             author,
                             author_is_bot,
+                            avatar_url,
                             body: c.body,
                             url: c.url,
                             created_at: c.created_at,
@@ -282,6 +285,18 @@ pub fn parse_pr_detail_response(
         threads,
         viewed_files,
         diff_refs: None,
+    })
+}
+
+fn sanitize_http_url(raw: Option<String>) -> Option<String> {
+    raw.and_then(|u| {
+        let trimmed = u.trim();
+        let lower = trimmed.to_ascii_lowercase();
+        if lower.starts_with("https://") || lower.starts_with("http://") {
+            Some(trimmed.to_owned())
+        } else {
+            None
+        }
     })
 }
 
@@ -423,7 +438,7 @@ mod tests {
                             "body": "Please rename this helper.",
                             "url": "https://github.com/equationlabs/quark/pull/42#discussion_r1",
                             "createdAt": "2026-12-09T12:00:00Z",
-                            "author": { "__typename": "Bot", "login": "coderabbitai" }
+                            "author": { "__typename": "Bot", "login": "coderabbitai", "avatarUrl": "https://avatars.githubusercontent.com/in/347564?v=4" }
                           }
                         ]
                       }
@@ -453,6 +468,10 @@ diff --git a/src/lib.rs b/src/lib.rs
         assert_eq!(detail.threads.len(), 1);
         assert_eq!(detail.threads[0].comments[0].author, "coderabbitai");
         assert!(detail.threads[0].comments[0].author_is_bot);
+        assert_eq!(
+            detail.threads[0].comments[0].avatar_url.as_deref(),
+            Some("https://avatars.githubusercontent.com/in/347564?v=4")
+        );
         assert!(detail.threads[0].is_bot_thread());
         assert_eq!(detail.threads[0].line, 2);
         assert!(detail.viewed_files.contains(&PathBuf::from("src/lib.rs")));

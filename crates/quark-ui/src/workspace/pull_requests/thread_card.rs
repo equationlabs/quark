@@ -7,11 +7,11 @@ use gpui_kit::component::text::TextView;
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
     Context, InteractiveElement, IntoElement, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, TestSupportExt as _, div, px,
+    StatefulInteractiveElement, Styled, StyledImage as _, TestSupportExt as _, div, px,
 };
 use quark_github::PrReviewThread;
 
-use crate::chrome::{self, ButtonTone};
+use crate::chrome::{self, ButtonTone, ISLAND_RADIUS};
 use crate::theme::{color, with_alpha};
 
 use super::PrThreadFilter;
@@ -212,11 +212,52 @@ impl WorkspaceView {
                     ),
             )
             .children(thread.comments.iter().map(|c| {
+                let avatar_url = c.avatar_url.as_deref().filter(|u| {
+                    let lower = u.trim().to_ascii_lowercase();
+                    lower.starts_with("https://") || lower.starts_with("http://")
+                });
+                let initial = c
+                    .author
+                    .chars()
+                    .next()
+                    .map_or_else(|| "?".to_owned(), |ch| ch.to_uppercase().to_string());
+                let avatar = div()
+                    .w(px(22.))
+                    .h(px(22.))
+                    .rounded_full()
+                    .overflow_hidden()
+                    .flex_shrink_0()
+                    .bg(color(p.bg_surface))
+                    .border_1()
+                    .border_color(color(p.border_subtle))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(if let Some(url) = avatar_url {
+                        gpui_kit::img(SharedString::from(url.to_owned()))
+                            .size_full()
+                            .rounded_full()
+                            .object_fit(gpui_kit::ObjectFit::Cover)
+                            .into_any_element()
+                    } else if c.author_is_bot {
+                        Icon::new(IconName::Bot)
+                            .size(px(12.))
+                            .text_color(color(p.accent_brand))
+                            .into_any_element()
+                    } else {
+                        div()
+                            .text_xs()
+                            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                            .text_color(color(p.text_secondary))
+                            .child(initial)
+                            .into_any_element()
+                    });
+
                 div()
                     .flex()
                     .flex_col()
-                    .gap_1()
-                    .pt_1p5()
+                    .gap_1p5()
+                    .pt_2()
                     .border_t_1()
                     .border_color(color(p.border_subtle))
                     .child(
@@ -224,6 +265,7 @@ impl WorkspaceView {
                             .flex()
                             .items_center()
                             .gap_2()
+                            .child(avatar)
                             .child(
                                 div()
                                     .text_xs()
@@ -270,7 +312,15 @@ impl WorkspaceView {
                         .flex()
                         .flex_col()
                         .gap_2()
-                        .child(Textarea::new(&self.pull_requests.input))
+                        .child(
+                            div()
+                                .rounded(px(ISLAND_RADIUS))
+                                .overflow_hidden()
+                                .border_1()
+                                .border_color(color(p.border_subtle))
+                                .bg(color(p.bg_canvas))
+                                .child(Textarea::new(&self.pull_requests.input)),
+                        )
                         .child(
                             div()
                                 .flex()

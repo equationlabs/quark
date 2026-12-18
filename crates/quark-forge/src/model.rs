@@ -147,6 +147,7 @@ pub struct PrReviewComment {
     pub id: String,
     pub author: String,
     pub author_is_bot: bool,
+    pub avatar_url: Option<String>,
     pub body: String,
     pub url: String,
     pub created_at: String,

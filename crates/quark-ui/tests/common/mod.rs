@@ -207,7 +207,7 @@ impl ScriptedGhRunner {
                             "body": "Consider trimming whitespace from `name`.",
                             "url": "https://github.com/equationlabs/quark-demo/pull/42#discussion_r101",
                             "createdAt": "2026-12-10T10:00:00Z",
-                            "author": { "__typename": "User", "login": "bob" }
+                            "author": { "__typename": "User", "login": "bob", "avatarUrl": "https://avatars.githubusercontent.com/u/1?v=4" }
                           }
                         ]
                       }
@@ -243,7 +243,7 @@ impl ScriptedGhRunner {
                             "body": "Looks good now!",
                             "url": "https://github.com/equationlabs/quark-demo/pull/42#discussion_r103",
                             "createdAt": "2026-12-10T10:10:00Z",
-                            "author": { "__typename": "User", "login": "bob" }
+                            "author": { "__typename": "User", "login": "bob", "avatarUrl": "https://avatars.githubusercontent.com/u/1?v=4" }
                           }
                         ]
                       }
@@ -420,7 +420,7 @@ impl ScriptedGlabRunner {
                             "url": "https://gitlab.com/acme/platform/backend/-/merge_requests/17#note_1",
                             "system": false,
                             "createdAt": "2026-12-18T10:00:00Z",
-                            "author": { "username": "bob", "bot": false },
+                            "author": { "username": "bob", "bot": false, "avatarUrl": "/uploads/-/system/user/avatar/7/bob.png" },
                             "position": { "newPath": "src/lib.rs", "oldPath": "src/lib.rs", "newLine": 2 }
                           }
                         ]
@@ -456,7 +456,7 @@ impl ScriptedGlabRunner {
                             "url": "https://gitlab.com/acme/platform/backend/-/merge_requests/17#note_3",
                             "system": false,
                             "createdAt": "2026-12-18T10:10:00Z",
-                            "author": { "username": "bob", "bot": false },
+                            "author": { "username": "bob", "bot": false, "avatarUrl": "/uploads/-/system/user/avatar/7/bob.png" },
                             "position": { "newPath": "src/lib.rs", "oldPath": "src/lib.rs", "newLine": 1 }
                           }
                         ]

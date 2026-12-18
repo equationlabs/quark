@@ -829,6 +829,7 @@ mod tests {
                     "alice".to_owned()
                 },
                 author_is_bot,
+                avatar_url: None,
                 body: "comment".to_owned(),
                 url: "https://github.com/org/repo/pull/1#r1".to_owned(),
                 created_at: "2026-12-16T00:00:00Z".to_owned(),

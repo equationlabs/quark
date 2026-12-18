@@ -14,7 +14,7 @@ use quark_git::{DiffHunk, DiffLine, DiffLineKind};
 use quark_github::PrReviewThread;
 
 use crate::SidebarView;
-use crate::chrome;
+use crate::chrome::{self, CONTROL_RADIUS, ISLAND_RADIUS, OVERLAY_RADIUS};
 use crate::diff_view::{DiffMode, build_split_rows, extract_hunk_context};
 use crate::theme::{color, rgba_color};
 
@@ -782,10 +782,10 @@ impl WorkspaceView {
             .mx_4()
             .my_2()
             .p_3()
-            .rounded_md()
-            .bg(color(p.bg_surface))
+            .rounded(px(OVERLAY_RADIUS))
+            .bg(color(p.bg_elevated))
             .border_1()
-            .border_color(color(p.accent_brand))
+            .border_color(color(p.border_strong))
             .flex()
             .flex_col()
             .gap_2()
@@ -801,7 +801,15 @@ impl WorkspaceView {
                         }
                     )),
             )
-            .child(Textarea::new(&self.pull_requests.input))
+            .child(
+                div()
+                    .rounded(px(ISLAND_RADIUS))
+                    .overflow_hidden()
+                    .border_1()
+                    .border_color(color(p.border_subtle))
+                    .bg(color(p.bg_canvas))
+                    .child(Textarea::new(&self.pull_requests.input)),
+            )
             .child(
                 div()
                     .flex()
@@ -813,7 +821,7 @@ impl WorkspaceView {
                             .test_support()
                             .px_3()
                             .py(px(4.))
-                            .rounded_sm()
+                            .rounded(px(CONTROL_RADIUS))
                             .cursor_pointer()
                             .bg(color(p.accent_brand))
                             .text_xs()
@@ -836,7 +844,7 @@ impl WorkspaceView {
                             .id("pr-new-cancel")
                             .px_2()
                             .py(px(4.))
-                            .rounded_sm()
+                            .rounded(px(CONTROL_RADIUS))
                             .cursor_pointer()
                             .text_xs()
                             .text_color(color(p.text_muted))

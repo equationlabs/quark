@@ -479,7 +479,7 @@ query($owner: String!, $name: String!, $number: Int!) {
               body
               url
               createdAt
-              author { __typename login }
+              author { __typename login avatarUrl(size: 64) }
             }
           }
         }
