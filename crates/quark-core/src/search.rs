@@ -256,6 +256,7 @@ mod tests {
             depth: rel.matches('/').count(),
             is_dir,
             git_status: None,
+            is_ignored: false,
         }
     }
 

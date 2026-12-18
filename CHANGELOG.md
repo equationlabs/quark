@@ -5,6 +5,13 @@ All notable changes to **Quark IDE** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.0] - 2026-12-18
+
+### Added
+- `crates/quark-core` (`tree.rs`): Added `FileNode::is_ignored` and `FileTree::scan_with_expanded` so local workspaces display gitignored files and folders (excluding `.git` and symlinks) while lazily loading direct children of expanded ignored directories (`target/`, `node_modules/`, etc.) without recursive slowdown.
+- `crates/quark-ui` (`workspace/shell.rs`): Rendered gitignored entries dimmed (`text_muted`) and added `compute_dir_statuses` to propagate the highest-priority Git status color (`Conflicted` > `Modified` > `Deleted` > `Renamed` > `Added` > `Untracked`) to ancestor folders in the Files tree.
+- `crates/quark-ui` (`workspace/editor_git_gutter.rs`): Added `3 px` Git gutter bars next to line numbers (added/modified/deleted indicators) and a `4 px` right-edge overview ruler inside the code editor reflecting uncommitted working-tree changes.
+
 ## [0.28.0] - 2026-12-18
 
 ### Added
