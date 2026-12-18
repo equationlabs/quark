@@ -827,20 +827,20 @@ mod tests {
 
     #[test]
     fn resolves_gh_from_fallback_dirs_when_launchservices_path_is_minimal() {
-        let brew_bin =
+        let base =
             std::env::temp_dir().join(format!("quark-gh-fallback-test-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&brew_bin);
+        let empty_path_dir = base.join("empty_path");
+        let brew_bin = base.join("homebrew_bin");
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&empty_path_dir).unwrap();
         std::fs::create_dir_all(&brew_bin).unwrap();
         let fake_gh = brew_bin.join(if cfg!(windows) { "gh.exe" } else { "gh" });
         std::fs::write(&fake_gh, "#!/bin/sh\n").unwrap();
 
         let fallback = [brew_bin.to_str().unwrap()];
-        let resolved = super::resolve_gh_executable_in(
-            Some(std::ffi::OsStr::new("/usr/bin:/bin")),
-            None,
-            &fallback,
-        );
-        let _ = std::fs::remove_dir_all(&brew_bin);
+        let resolved =
+            super::resolve_gh_executable_in(Some(empty_path_dir.as_os_str()), None, &fallback);
+        let _ = std::fs::remove_dir_all(&base);
         assert_eq!(resolved, fake_gh);
     }
 }
