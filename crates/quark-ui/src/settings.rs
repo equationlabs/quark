@@ -7,9 +7,10 @@ mod controls;
 mod sections;
 
 use gpui_kit::assets::IconName;
-use gpui_kit::component::Icon;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::scroll::ScrollableElement as _;
+use gpui_kit::component::select::{SearchableVec, SelectEvent, SelectState};
+use gpui_kit::component::{Icon, IndexPath};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
     AppContext, Context, Entity, FocusHandle, FontWeight, InteractiveElement, IntoElement,
@@ -42,19 +43,21 @@ impl SettingsCategory {
         }
     }
 
-    const fn label(self) -> &'static str {
+    fn label(self, locale: quark_core::Locale) -> &'static str {
+        let t = &crate::i18n::strings(locale).settings;
         match self {
-            Self::Appearance => "Appearance",
-            Self::Typography => "Typography",
-            Self::Editor => "Editor",
+            Self::Appearance => t.cat_appearance,
+            Self::Typography => t.cat_typography,
+            Self::Editor => t.cat_editor,
         }
     }
 
-    const fn subtitle(self) -> &'static str {
+    fn subtitle(self, locale: quark_core::Locale) -> &'static str {
+        let t = &crate::i18n::strings(locale).settings;
         match self {
-            Self::Appearance => "Theme, brand accent color, and workspace sidebar layout.",
-            Self::Typography => "Fonts, ligatures, spacing, and Markdown preview width.",
-            Self::Editor => "Indentation, wrapping, line numbers, and inline review overlays.",
+            Self::Appearance => t.cat_appearance_sub,
+            Self::Typography => t.cat_typography_sub,
+            Self::Editor => t.cat_editor_sub,
         }
     }
 
@@ -82,7 +85,7 @@ pub(crate) struct SettingsView {
     palette: QuarkPalette,
     active_category: SettingsCategory,
     accent_input: Entity<InputState>,
-    font_family_input: Entity<InputState>,
+    font_family_select: Entity<SelectState<SearchableVec<SharedString>>>,
     accent_error: Option<String>,
     status_message: Option<(String, bool)>,
     focus_handle: FocusHandle,
@@ -103,10 +106,20 @@ impl SettingsView {
             state.set_value(initial_accent, window, cx);
             state
         });
-        let font_family_input = cx.new(|cx| {
-            let mut state = InputState::new(window, cx).placeholder("FiraCode Nerd Font");
-            state.set_value(initial_font, window, cx);
-            state
+        let mut font_items: Vec<SharedString> = sections::FONT_PRESETS
+            .iter()
+            .map(|&f| SharedString::from(f))
+            .collect();
+        if !font_items.iter().any(|f| f.as_ref() == initial_font) {
+            font_items.insert(0, SharedString::from(initial_font.clone()));
+        }
+        let initial_font_idx = font_items
+            .iter()
+            .position(|f| f.as_ref() == initial_font)
+            .map(|row| IndexPath::default().row(row));
+        let font_family_select = cx.new(|cx| {
+            SelectState::new(SearchableVec::new(font_items), initial_font_idx, window, cx)
+                .searchable(true)
         });
 
         let settings_entity = crate::app_settings_entity(cx);
@@ -139,12 +152,12 @@ impl SettingsView {
             },
         ));
 
-        subscriptions.push(cx.subscribe_in(
-            &font_family_input,
-            window,
-            |view, _state, event: &InputEvent, window, cx| {
-                if matches!(event, InputEvent::PressEnter { .. }) {
-                    view.apply_font_family(window, cx);
+        subscriptions.push(cx.subscribe(
+            &font_family_select,
+            |view, _state, event: &SelectEvent<SearchableVec<SharedString>>, cx| {
+                if let SelectEvent::Confirm(Some(selected)) = event {
+                    let next = selected.to_string();
+                    view.mutate_settings(cx, |s| s.font_family = next);
                 }
             },
         ));
@@ -165,7 +178,7 @@ impl SettingsView {
             palette,
             active_category: SettingsCategory::Appearance,
             accent_input,
-            font_family_input,
+            font_family_select,
             accent_error: None,
             status_message: None,
             focus_handle,
@@ -202,44 +215,35 @@ impl SettingsView {
                 self.mutate_settings(cx, |s| s.accent = normalized);
             }
             None => {
-                self.accent_error = Some(String::from(
-                    "Enter a valid 6-digit hex color (e.g. #38BDF8).",
-                ));
+                let msg = crate::i18n::strings(self.settings.locale)
+                    .settings
+                    .invalid_hex_error;
+                self.accent_error = Some(String::from(msg));
                 cx.notify();
             }
         }
-    }
-
-    pub(super) fn apply_font_family(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let trimmed = self.font_family_input.read(cx).value().trim().to_owned();
-        if trimmed.is_empty() {
-            let current = self.settings.font_family.clone();
-            self.font_family_input.update(cx, |input, cx| {
-                input.set_value(current, window, cx);
-            });
-            cx.notify();
-            return;
-        }
-        self.mutate_settings(cx, |s| s.font_family = trimmed);
     }
 
     fn reset_to_defaults(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let defaults = Settings::default();
         self.accent_error = None;
         let default_accent = defaults.accent.clone();
-        let default_font = defaults.font_family.clone();
+        let default_font = SharedString::from(defaults.font_family.clone());
         self.accent_input.update(cx, |input, cx| {
             input.set_value(default_accent, window, cx);
         });
-        self.font_family_input.update(cx, |input, cx| {
-            input.set_value(default_font, window, cx);
+        self.font_family_select.update(cx, |select, cx| {
+            select.set_selected_value(&default_font, window, cx);
         });
 
         match crate::update_app_settings(cx, |s| *s = defaults) {
             Ok(updated) => {
+                let msg = crate::i18n::strings(updated.locale)
+                    .settings
+                    .defaults_restored;
                 self.settings = updated;
                 self.palette = QuarkPalette::from_settings(&self.settings);
-                self.status_message = Some((String::from("Defaults restored"), false));
+                self.status_message = Some((String::from(msg), false));
             }
             Err(err) => {
                 self.status_message = Some((err, true));
@@ -257,6 +261,8 @@ impl SettingsView {
 impl Render for SettingsView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = self.palette;
+        let locale = self.settings.locale;
+        let t = &crate::i18n::strings(locale).settings;
         let active = self.active_category;
 
         let sidebar = chrome::island(p, p.bg_surface)
@@ -284,7 +290,7 @@ impl Render for SettingsView {
                             .text_sm()
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(color(p.text_primary))
-                            .child("Settings"),
+                            .child(t.header),
                     ),
             )
             .child(div().flex_1().flex().flex_col().gap_1().children(
@@ -293,7 +299,7 @@ impl Render for SettingsView {
                     div()
                         .id(cat.id())
                         .test_support()
-                        .aria_label(cat.label())
+                        .aria_label(cat.label(locale))
                         .w_full()
                         .px_2p5()
                         .py_2()
@@ -337,7 +343,7 @@ impl Render for SettingsView {
                             cx.notify();
                         }))
                         .child(Icon::new(cat.icon()).size(px(14.)))
-                        .child(cat.label())
+                        .child(cat.label(locale))
                 }),
             ))
             .child(
@@ -348,12 +354,12 @@ impl Render for SettingsView {
                     .child(
                         chrome::button("settings-reset-defaults", p, ButtonTone::Ghost)
                             .w_full()
-                            .aria_label("Reset to Defaults")
+                            .aria_label(t.reset_defaults)
                             .on_click(cx.listener(|view, _, window, cx| {
                                 view.reset_to_defaults(window, cx);
                             }))
                             .child(Icon::new(IconName::Undo).size(px(12.)))
-                            .child("Reset to Defaults"),
+                            .child(t.reset_defaults),
                     ),
             );
 
@@ -384,13 +390,13 @@ impl Render for SettingsView {
                             .text_base()
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(color(p.text_primary))
-                            .child(active.label()),
+                            .child(active.label(locale)),
                     )
                     .child(
                         div()
                             .text_xs()
                             .text_color(color(p.text_muted))
-                            .child(active.subtitle()),
+                            .child(active.subtitle(locale)),
                     ),
             )
             .child(

@@ -7,6 +7,7 @@
 
 ## Module Map & Public APIs
 - `src/settings.rs`:
+  - `Locale` (`En`, `Es`, `It`, `De`, `Fr`), `detect_system_locale()`, `Locale::from_system_tag`, `Locale::from_apple_languages_output` — supported UI locales with OS auto-detection on first launch via `Settings::load_or_detect`.
   - `Settings`, `EditorSettings`, `SidebarPosition`, `ThemeMode` — opaque internal settings persisted atomically via `Settings::save_to_path` (`~/Library/Application Support/Quark/settings.json` on macOS; `$XDG_CONFIG_HOME/quark/settings.json` on Linux).
   - Pure validation & normalization helpers: `normalize_hex_accent`, `clamp_font_size`, `clamp_line_height`, `clamp_tab_size`, `clamp_markdown_max_width`, `normalize_gitlab_host`.
   - `SettingsWatcher` & `SettingsEvent` — retained non-UI `notify` watcher API.

@@ -3,10 +3,12 @@
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
 use gpui_kit::component::input::Input;
+use gpui_kit::component::select::Select;
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{Context, Div, ParentElement, StatefulInteractiveElement as _, Styled, div, px};
 use quark_core::{
-    SidebarPosition, ThemeMode, clamp_font_size, clamp_line_height, clamp_markdown_max_width,
+    Locale, SidebarPosition, ThemeMode, clamp_font_size, clamp_line_height,
+    clamp_markdown_max_width,
 };
 
 use crate::chrome::{self, ButtonTone};
@@ -26,19 +28,58 @@ pub(super) const ACCENT_PRESETS: [(&str, &str); 6] = [
     ("#FB7185", "Rose"),
 ];
 
-pub(super) const FONT_PRESETS: [&str; 4] = [
+pub(super) const FONT_PRESETS: [&str; 11] = [
     "FiraCode Nerd Font",
     "JetBrainsMono Nerd Font",
     "CaskaydiaCove Nerd Font",
+    "Hack Nerd Font",
+    "MesloLGS Nerd Font",
+    "GeistMono Nerd Font",
+    "Google Sans Code",
+    "SF Mono",
     "Menlo",
+    "Monaco",
+    "Courier New",
 ];
 
 impl SettingsView {
     pub(super) fn render_appearance_section(&self, cx: &mut Context<Self>) -> Div {
         let p = self.palette;
+        let locale = self.settings.locale;
+        let t = &crate::i18n::strings(locale).settings;
         let is_dark = self.settings.theme == ThemeMode::QuarkDark;
         let is_right = self.settings.sidebar_position == SidebarPosition::Right;
         let current_accent = self.settings.accent.to_ascii_uppercase();
+
+        let locale_control =
+            div()
+                .flex()
+                .flex_wrap()
+                .justify_end()
+                .gap_1p5()
+                .children(Locale::ALL.into_iter().map(|loc| {
+                    let id = match loc {
+                        Locale::En => "settings-locale-en",
+                        Locale::Es => "settings-locale-es",
+                        Locale::It => "settings-locale-it",
+                        Locale::De => "settings-locale-de",
+                        Locale::Fr => "settings-locale-fr",
+                    };
+                    let active = locale == loc;
+                    chrome::button(
+                        id,
+                        p,
+                        if active {
+                            ButtonTone::Tinted
+                        } else {
+                            ButtonTone::Secondary
+                        },
+                    )
+                    .on_click(cx.listener(move |view, _, _, cx| {
+                        view.mutate_settings(cx, |s| s.locale = loc);
+                    }))
+                    .child(loc.native_name())
+                }));
 
         let theme_control = chrome::segmented_track(p)
             .child(
@@ -47,7 +88,7 @@ impl SettingsView {
                         view.mutate_settings(cx, |s| s.theme = ThemeMode::QuarkDark);
                     }))
                     .child(Icon::new(IconName::Moon).size(px(12.)))
-                    .child("Quark Dark"),
+                    .child(t.theme_dark),
             )
             .child(
                 chrome::segment_item("settings-theme-light", p, !is_dark)
@@ -55,7 +96,7 @@ impl SettingsView {
                         view.mutate_settings(cx, |s| s.theme = ThemeMode::QuarkLight);
                     }))
                     .child(Icon::new(IconName::Sun).size(px(12.)))
-                    .child("Quark Light"),
+                    .child(t.theme_light),
             );
 
         let sidebar_control = chrome::segmented_track(p)
@@ -64,14 +105,14 @@ impl SettingsView {
                     .on_click(cx.listener(|view, _, _, cx| {
                         view.mutate_settings(cx, |s| s.sidebar_position = SidebarPosition::Left);
                     }))
-                    .child("Left"),
+                    .child(t.left),
             )
             .child(
                 chrome::segment_item("settings-sidebar-right", p, is_right)
                     .on_click(cx.listener(|view, _, _, cx| {
                         view.mutate_settings(cx, |s| s.sidebar_position = SidebarPosition::Right);
                     }))
-                    .child("Right"),
+                    .child(t.right),
             );
 
         let swatches = div().flex().items_center().gap_1p5().children(
@@ -115,11 +156,14 @@ impl SettingsView {
                                 div()
                                     .text_sm()
                                     .text_color(color(p.text_primary))
-                                    .child("Custom Hex Color"),
+                                    .child(t.custom_hex_title),
                             )
-                            .child(div().text_xs().text_color(color(p.text_muted)).child(
-                                "Enter any #RRGGBB color. Contrast is adjusted automatically.",
-                            )),
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(color(p.text_muted))
+                                    .child(t.custom_hex_desc),
+                            ),
                     )
                     .child(
                         div()
@@ -136,7 +180,7 @@ impl SettingsView {
                                     .on_click(cx.listener(|view, _, window, cx| {
                                         view.apply_custom_accent(window, cx);
                                     }))
-                                    .child("Apply"),
+                                    .child(t.apply),
                             ),
                     ),
             )
@@ -155,30 +199,21 @@ impl SettingsView {
             .gap_5()
             .child(section_card(
                 p,
-                "Theme & Brand",
+                t.group_theme_brand,
                 vec![
-                    setting_row(
-                        p,
-                        "Color Theme",
-                        "Choose between Warm Carbon (dark) and Warm Paper (light).",
-                        theme_control,
-                    ),
-                    setting_row(
-                        p,
-                        "Accent Color",
-                        "Highlight color used for primary actions and active indicators.",
-                        swatches,
-                    ),
+                    setting_row(p, t.language_title, t.language_desc, locale_control),
+                    setting_row(p, t.color_theme_title, t.color_theme_desc, theme_control),
+                    setting_row(p, t.accent_title, t.accent_desc, swatches),
                     custom_accent_row,
                 ],
             ))
             .child(section_card(
                 p,
-                "Workspace Layout",
+                t.group_layout,
                 vec![setting_row(
                     p,
-                    "Sidebar Position",
-                    "Dock the Files, Changes, and PRs sidebar on the left or right edge.",
+                    t.sidebar_pos_title,
+                    t.sidebar_pos_desc,
                     sidebar_control,
                 )],
             ))
@@ -186,85 +221,15 @@ impl SettingsView {
 
     pub(super) fn render_typography_section(&self, cx: &mut Context<Self>) -> Div {
         let p = self.palette;
+        let t = &crate::i18n::strings(self.settings.locale).settings;
         let font_size = self.settings.font_size;
         let line_height = self.settings.line_height;
         let md_width = self.settings.markdown_preview_max_width;
         let md_full_width = md_width == 0;
-        let current_family = self.settings.font_family.clone();
 
-        let family_row = div()
-            .w_full()
-            .px_3p5()
-            .py_3()
-            .flex()
-            .flex_col()
-            .gap_2p5()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap_4()
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap_0p5()
-                            .child(
-                                div()
-                                    .text_sm()
-                                    .text_color(color(p.text_primary))
-                                    .child("Font Family"),
-                            )
-                            .child(div().text_xs().text_color(color(p.text_muted)).child(
-                                "Monospace Nerd Font used in the editor, diffs, and terminal.",
-                            )),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .child(
-                                div()
-                                    .w(px(210.))
-                                    .child(Input::new(&self.font_family_input).cleanable(false)),
-                            )
-                            .child(
-                                chrome::button(
-                                    "settings-font-family-apply",
-                                    p,
-                                    ButtonTone::Secondary,
-                                )
-                                .on_click(cx.listener(|view, _, window, cx| {
-                                    view.apply_font_family(window, cx);
-                                }))
-                                .child("Apply"),
-                            ),
-                    ),
-            )
-            .child(div().flex().flex_wrap().gap_1p5().children(
-                FONT_PRESETS.into_iter().enumerate().map(|(idx, preset)| {
-                    let active = current_family == preset;
-                    chrome::button(
-                        ("settings-font-preset", idx),
-                        p,
-                        if active {
-                            ButtonTone::Tinted
-                        } else {
-                            ButtonTone::Secondary
-                        },
-                    )
-                    .on_click(cx.listener(move |view, _, window, cx| {
-                        let next = preset.to_owned();
-                        view.font_family_input.update(cx, |input, cx| {
-                            input.set_value(next.clone(), window, cx);
-                        });
-                        view.mutate_settings(cx, |s| s.font_family = next);
-                    }))
-                    .child(preset)
-                }),
-            ));
+        let font_family_control = div()
+            .w(px(260.))
+            .child(Select::new(&self.font_family_select));
 
         let font_size_control = stepper(
             p,
@@ -336,13 +301,13 @@ impl SettingsView {
 
         let mut preview_rows = vec![setting_row(
             p,
-            "Full-Width Markdown Preview",
-            "Expand rendered Markdown files across the entire editor pane.",
+            t.md_full_width_title,
+            t.md_full_width_desc,
             toggle_switch(
                 "settings-md-full-width",
                 p,
                 md_full_width,
-                "Toggle full-width Markdown preview",
+                t.md_full_width_title,
             )
             .on_click(cx.listener(|view, _, _, cx| {
                 view.mutate_settings(cx, |s| {
@@ -357,8 +322,8 @@ impl SettingsView {
         if !md_full_width {
             preview_rows.push(setting_row(
                 p,
-                "Markdown Max Width",
-                "Maximum reading column width for rendered Markdown documents.",
+                t.md_max_width_title,
+                t.md_max_width_desc,
                 md_width_control,
             ));
         }
@@ -369,24 +334,24 @@ impl SettingsView {
             .gap_5()
             .child(section_card(
                 p,
-                "Code Typography",
+                t.group_code_typography,
                 vec![
-                    family_row,
                     setting_row(
                         p,
-                        "Font Size",
-                        "Base size for code, diffs, and the embedded terminal (9–28 pt).",
-                        font_size_control,
+                        t.font_family_title,
+                        t.font_family_desc,
+                        font_family_control,
                     ),
+                    setting_row(p, t.font_size_title, t.font_size_desc, font_size_control),
                     setting_row(
                         p,
-                        "Font Ligatures",
-                        "Enable programming ligatures when supported by your font.",
+                        t.font_ligatures_title,
+                        t.font_ligatures_desc,
                         toggle_switch(
                             "settings-font-ligatures",
                             p,
                             self.settings.font_ligatures,
-                            "Toggle font ligatures",
+                            t.font_ligatures_title,
                         )
                         .on_click(cx.listener(|view, _, _, cx| {
                             view.mutate_settings(cx, |s| s.font_ligatures = !s.font_ligatures);
@@ -394,17 +359,18 @@ impl SettingsView {
                     ),
                     setting_row(
                         p,
-                        "Line Height",
-                        "Vertical line spacing multiplier for code and diffs (1.1–2.2).",
+                        t.line_height_title,
+                        t.line_height_desc,
                         line_height_control,
                     ),
                 ],
             ))
-            .child(section_card(p, "Markdown Preview", preview_rows))
+            .child(section_card(p, t.group_markdown_preview, preview_rows))
     }
 
     pub(super) fn render_editor_section(&self, cx: &mut Context<Self>) -> Div {
         let p = self.palette;
+        let t = &crate::i18n::strings(self.settings.locale).settings;
         let ed = &self.settings.editor;
 
         let tab_size_control = chrome::segmented_track(p)
@@ -436,14 +402,14 @@ impl SettingsView {
                     .on_click(cx.listener(|view, _, _, cx| {
                         view.mutate_settings(cx, |s| s.editor.use_tabs = false);
                     }))
-                    .child("Spaces"),
+                    .child(t.spaces),
             )
             .child(
                 chrome::segment_item("settings-indent-tabs", p, ed.use_tabs)
                     .on_click(cx.listener(|view, _, _, cx| {
                         view.mutate_settings(cx, |s| s.editor.use_tabs = true);
                     }))
-                    .child("Tabs"),
+                    .child(t.tabs),
             );
 
         div()
@@ -452,25 +418,20 @@ impl SettingsView {
             .gap_5()
             .child(section_card(
                 p,
-                "Indentation & Wrapping",
+                t.group_indent_wrap,
                 vec![
+                    setting_row(p, t.tab_size_title, t.tab_size_desc, tab_size_control),
                     setting_row(
                         p,
-                        "Tab Size",
-                        "Number of spaces represented by a single tab stop.",
-                        tab_size_control,
-                    ),
-                    setting_row(
-                        p,
-                        "Indentation Mode",
-                        "Insert spaces or literal tab characters when indenting.",
+                        t.indent_mode_title,
+                        t.indent_mode_desc,
                         indent_style_control,
                     ),
                     setting_row(
                         p,
-                        "Word Wrap",
-                        "Soft-wrap long lines to fit inside the editor viewport.",
-                        toggle_switch("settings-word-wrap", p, ed.word_wrap, "Toggle word wrap")
+                        t.word_wrap_title,
+                        t.word_wrap_desc,
+                        toggle_switch("settings-word-wrap", p, ed.word_wrap, t.word_wrap_title)
                             .on_click(cx.listener(|view, _, _, cx| {
                                 view.mutate_settings(cx, |s| {
                                     s.editor.word_wrap = !s.editor.word_wrap;
@@ -481,17 +442,17 @@ impl SettingsView {
             ))
             .child(section_card(
                 p,
-                "Display & Review Overlays",
+                t.group_display_overlays,
                 vec![
                     setting_row(
                         p,
-                        "Relative Line Numbers",
-                        "Display line numbers relative to the current cursor line.",
+                        t.relative_lines_title,
+                        t.relative_lines_desc,
                         toggle_switch(
                             "settings-relative-line-numbers",
                             p,
                             ed.relative_line_numbers,
-                            "Toggle relative line numbers",
+                            t.relative_lines_title,
                         )
                         .on_click(cx.listener(|view, _, _, cx| {
                             view.mutate_settings(cx, |s| {
@@ -501,13 +462,13 @@ impl SettingsView {
                     ),
                     setting_row(
                         p,
-                        "Indent Guides",
-                        "Render subtle vertical guides aligned with indentation levels.",
+                        t.indent_guides_title,
+                        t.indent_guides_desc,
                         toggle_switch(
                             "settings-indent-guides",
                             p,
                             ed.indent_guides,
-                            "Toggle indent guides",
+                            t.indent_guides_title,
                         )
                         .on_click(cx.listener(|view, _, _, cx| {
                             view.mutate_settings(cx, |s| {
@@ -517,13 +478,13 @@ impl SettingsView {
                     ),
                     setting_row(
                         p,
-                        "Inline PR/MR Comments",
-                        "Show active review comment cards directly between lines in the editor.",
+                        t.inline_comments_title,
+                        t.inline_comments_desc,
                         toggle_switch(
                             "settings-inline-pr-comments",
                             p,
                             ed.inline_pr_comments,
-                            "Toggle inline PR/MR comments",
+                            t.inline_comments_title,
                         )
                         .on_click(cx.listener(|view, _, _, cx| {
                             view.mutate_settings(cx, |s| {

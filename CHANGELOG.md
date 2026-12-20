@@ -5,6 +5,17 @@ All notable changes to **Quark IDE** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.0] - 2026-12-20
+
+### Added
+- `crates/quark-core` (`settings.rs`): Added `Locale` (`En`, `Es`, `It`, `De`, `Fr`), `Locale::from_system_tag`, `Locale::from_apple_languages_output`, `detect_system_locale()` (checking `LC_ALL`/`LC_MESSAGES`/`LANG` with macOS `defaults read -g AppleLanguages` fallback), `Settings::locale`, and `Settings::load_or_detect` for first-launch OS locale auto-detection.
+- `crates/quark-ui` (`i18n.rs`, `i18n/{en,es,it,de,fr}.rs`): Added a zero-dependency, compile-time-exhaustive translation catalog for **English**, **Spanish**, **Italian**, **German**, and **French** covering native macOS menus, Settings Window, Welcome Window, Workspace shell, PR/MR thread actions, and live input placeholders.
+- `crates/quark-ui/tests/e2e_i18n.rs`: Added black-box E2E tests covering first-launch system locale auto-detection (`QuarkEnv::with_system_locale`) and live language switching across all 5 locales plus Reset to Defaults.
+
+### Changed
+- `crates/quark-ui` (`lib.rs`, `settings.rs`, `settings/sections.rs`): Added the **Language** picker exclusively inside **Settings → Appearance** with immediate live reload across all open windows and native macOS menus; widened the Settings Window default dimensions (`960×720`, min `760×520`); replaced the Font Family text input + pill buttons with a searchable native `Select` combo box.
+- `ROADMAP.md` & `docs/references/`: Checked off `v1.3.0` (Milestone 31) and updated `quark-core.md` and `quark-ui.md` references.
+
 ## [1.2.0] - 2026-12-20
 
 ### Added

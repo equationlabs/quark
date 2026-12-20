@@ -82,7 +82,7 @@ impl WorkspaceView {
                     .child(if self.pull_requests.loading {
                         "Loading..."
                     } else {
-                        "Refresh"
+                        crate::i18n::strings(self.settings.locale).pr.refresh
                     }),
             );
 
@@ -125,7 +125,11 @@ impl WorkspaceView {
                             .justify_between()
                             .text_xs()
                             .text_color(color(p.text_muted))
-                            .child(format!("{viewed_count}/{total_files} reviewed")),
+                            .child(crate::i18n::reviewed_progress(
+                                self.settings.locale,
+                                viewed_count,
+                                total_files,
+                            )),
                     )
                     .child(
                         div()
@@ -563,7 +567,7 @@ impl WorkspaceView {
                     .child(if self.pull_requests.loading {
                         "Loading..."
                     } else {
-                        "Refresh"
+                        crate::i18n::strings(self.settings.locale).pr.refresh
                     }),
             );
 

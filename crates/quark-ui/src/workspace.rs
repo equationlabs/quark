@@ -544,6 +544,7 @@ impl WorkspaceView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let prev_locale = self.settings.locale;
         let prev_inline = self.settings.editor.inline_pr_comments;
         let prev_wrap = self.settings.editor.word_wrap;
         let prev_tab_size = self.settings.editor.tab_size;
@@ -551,6 +552,30 @@ impl WorkspaceView {
         let prev_indent_guides = self.settings.editor.indent_guides;
 
         self.settings = new_settings;
+        if self.settings.locale != prev_locale {
+            let t = crate::i18n::strings(self.settings.locale);
+            self.overlays.fuzzy_input.update(cx, |input, cx| {
+                input.set_placeholder(t.overlays.fuzzy_placeholder, window, cx);
+            });
+            self.overlays.search_input.update(cx, |input, cx| {
+                input.set_placeholder(t.overlays.search_placeholder, window, cx);
+            });
+            self.overlays.switcher_filter_input.update(cx, |input, cx| {
+                input.set_placeholder(t.overlays.switcher_placeholder, window, cx);
+            });
+            self.changes.comment_input.update(cx, |input, cx| {
+                input.set_placeholder(t.changes.comment_placeholder, window, cx);
+            });
+            self.changes.commit_message_input.update(cx, |input, cx| {
+                input.set_placeholder(t.changes.commit_placeholder, window, cx);
+            });
+            self.pull_requests.input.update(cx, |input, cx| {
+                input.set_placeholder(t.pr.reply_placeholder, window, cx);
+            });
+            self.pull_requests.review_input.update(cx, |input, cx| {
+                input.set_placeholder(t.pr.review_placeholder, window, cx);
+            });
+        }
         if !self.is_remote() {
             self.detected_forge = detect_remote_url(&self.repo_root)
                 .ok()

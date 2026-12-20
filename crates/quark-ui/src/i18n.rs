@@ -1,0 +1,226 @@
+//! Compile-time-exhaustive internationalization (i18n) catalog for Quark UI.
+
+mod de;
+mod en;
+mod es;
+mod fr;
+mod it;
+
+use quark_core::Locale;
+
+pub(crate) struct MenuStrings {
+    pub app_settings: &'static str,
+    pub install_cli_launcher: &'static str,
+    pub quit_quark: &'static str,
+    pub file_menu: &'static str,
+    pub welcome_window: &'static str,
+    pub open_repository: &'static str,
+    pub open_remote: &'static str,
+    pub open_recent: &'static str,
+    pub clear_recent: &'static str,
+    pub quick_open: &'static str,
+    pub save: &'static str,
+    pub close_tab: &'static str,
+    pub close_window: &'static str,
+    pub edit_menu: &'static str,
+    pub undo: &'static str,
+    pub redo: &'static str,
+    pub cut: &'static str,
+    pub copy: &'static str,
+    pub paste: &'static str,
+    pub find_in_file: &'static str,
+    pub find_in_project: &'static str,
+    pub selection_menu: &'static str,
+    pub select_all: &'static str,
+    pub view_menu: &'static str,
+    pub toggle_sidebar: &'static str,
+    pub toggle_terminal: &'static str,
+    pub zoom_in: &'static str,
+    pub zoom_out: &'static str,
+    pub zoom_reset: &'static str,
+}
+
+pub(crate) struct WelcomeStrings {
+    pub tagline: &'static str,
+    pub open_local_repo: &'static str,
+    pub open_btn: &'static str,
+    pub remote_url_placeholder: &'static str,
+    pub empty_target_error: &'static str,
+    pub invalid_target_prefix: &'static str,
+    pub recent_repositories: &'static str,
+    pub clear: &'static str,
+    pub no_recent_repos: &'static str,
+    pub local_badge: &'static str,
+    pub checking: &'static str,
+    pub ready: &'static str,
+    pub missing: &'static str,
+    pub not_auth: &'static str,
+    pub cli_tools_title: &'static str,
+}
+
+pub(crate) struct SettingsStrings {
+    pub window_title: &'static str,
+    pub header: &'static str,
+    pub cat_appearance: &'static str,
+    pub cat_appearance_sub: &'static str,
+    pub cat_typography: &'static str,
+    pub cat_typography_sub: &'static str,
+    pub cat_editor: &'static str,
+    pub cat_editor_sub: &'static str,
+    pub reset_defaults: &'static str,
+    pub defaults_restored: &'static str,
+    pub group_theme_brand: &'static str,
+    pub language_title: &'static str,
+    pub language_desc: &'static str,
+    pub color_theme_title: &'static str,
+    pub color_theme_desc: &'static str,
+    pub theme_dark: &'static str,
+    pub theme_light: &'static str,
+    pub accent_title: &'static str,
+    pub accent_desc: &'static str,
+    pub custom_hex_title: &'static str,
+    pub custom_hex_desc: &'static str,
+    pub apply: &'static str,
+    pub invalid_hex_error: &'static str,
+    pub group_layout: &'static str,
+    pub sidebar_pos_title: &'static str,
+    pub sidebar_pos_desc: &'static str,
+    pub left: &'static str,
+    pub right: &'static str,
+    pub group_code_typography: &'static str,
+    pub font_family_title: &'static str,
+    pub font_family_desc: &'static str,
+    pub font_size_title: &'static str,
+    pub font_size_desc: &'static str,
+    pub font_ligatures_title: &'static str,
+    pub font_ligatures_desc: &'static str,
+    pub line_height_title: &'static str,
+    pub line_height_desc: &'static str,
+    pub group_markdown_preview: &'static str,
+    pub md_full_width_title: &'static str,
+    pub md_full_width_desc: &'static str,
+    pub md_max_width_title: &'static str,
+    pub md_max_width_desc: &'static str,
+    pub group_indent_wrap: &'static str,
+    pub tab_size_title: &'static str,
+    pub tab_size_desc: &'static str,
+    pub indent_mode_title: &'static str,
+    pub indent_mode_desc: &'static str,
+    pub spaces: &'static str,
+    pub tabs: &'static str,
+    pub word_wrap_title: &'static str,
+    pub word_wrap_desc: &'static str,
+    pub group_display_overlays: &'static str,
+    pub relative_lines_title: &'static str,
+    pub relative_lines_desc: &'static str,
+    pub indent_guides_title: &'static str,
+    pub indent_guides_desc: &'static str,
+    pub inline_comments_title: &'static str,
+    pub inline_comments_desc: &'static str,
+}
+
+pub(crate) struct ShellStrings {
+    pub files: &'static str,
+    pub changes: &'static str,
+    pub modified: &'static str,
+    pub copy_for_agent: &'static str,
+    pub hint_quick_open: &'static str,
+    pub hint_search: &'static str,
+    pub hint_sidebar: &'static str,
+    pub hint_terminal: &'static str,
+    pub hint_settings: &'static str,
+}
+
+pub(crate) struct ChangesStrings {
+    pub commit_placeholder: &'static str,
+    pub comment_placeholder: &'static str,
+}
+
+pub(crate) struct PrStrings {
+    pub refresh: &'static str,
+    pub reply: &'static str,
+    pub resolve: &'static str,
+    pub unresolve: &'static str,
+    pub copy_for_agent: &'static str,
+    pub reply_placeholder: &'static str,
+    pub review_placeholder: &'static str,
+}
+
+pub(crate) struct OverlayStrings {
+    pub fuzzy_placeholder: &'static str,
+    pub search_placeholder: &'static str,
+    pub switcher_placeholder: &'static str,
+}
+
+pub(crate) struct TerminalStrings {
+    pub title: &'static str,
+    pub restart: &'static str,
+}
+
+pub(crate) struct Strings {
+    pub menu: MenuStrings,
+    pub welcome: WelcomeStrings,
+    pub settings: SettingsStrings,
+    pub shell: ShellStrings,
+    pub changes: ChangesStrings,
+    pub pr: PrStrings,
+    pub overlays: OverlayStrings,
+    pub terminal: TerminalStrings,
+}
+
+/// Returns the static translation catalog for `locale`.
+#[must_use]
+pub(crate) const fn strings(locale: Locale) -> &'static Strings {
+    match locale {
+        Locale::En => &en::STRINGS,
+        Locale::Es => &es::STRINGS,
+        Locale::It => &it::STRINGS,
+        Locale::De => &de::STRINGS,
+        Locale::Fr => &fr::STRINGS,
+    }
+}
+
+/// Formats `"Copy for Agent (N)"` in `locale`.
+#[must_use]
+pub(crate) fn copy_for_agent_count(locale: Locale, count: usize) -> String {
+    format!("{} ({count})", strings(locale).shell.copy_for_agent)
+}
+
+/// Formats `"{viewed}/{total} reviewed"` in `locale`.
+#[must_use]
+pub(crate) fn reviewed_progress(locale: Locale, viewed: usize, total: usize) -> String {
+    match locale {
+        Locale::En => format!("{viewed}/{total} reviewed"),
+        Locale::Es => format!("{viewed}/{total} revisados"),
+        Locale::It => format!("{viewed}/{total} revisionati"),
+        Locale::De => format!("{viewed}/{total} geprüft"),
+        Locale::Fr => format!("{viewed}/{total} relus"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use quark_core::Locale;
+
+    use super::{copy_for_agent_count, reviewed_progress, strings};
+
+    #[test]
+    fn all_locales_have_non_empty_core_strings_and_formatters() {
+        for locale in Locale::ALL {
+            let s = strings(locale);
+            assert!(!s.menu.app_settings.is_empty());
+            assert!(!s.welcome.tagline.is_empty());
+            assert!(!s.settings.window_title.is_empty());
+            assert!(!s.settings.cat_appearance.is_empty());
+            assert!(!s.settings.cat_typography.is_empty());
+            assert!(!s.settings.cat_editor.is_empty());
+            assert!(!s.shell.files.is_empty());
+            assert!(!s.changes.commit_placeholder.is_empty());
+            assert!(!s.pr.refresh.is_empty());
+            assert!(!s.overlays.fuzzy_placeholder.is_empty());
+            assert!(!s.terminal.title.is_empty());
+            assert!(copy_for_agent_count(locale, 3).contains("(3)"));
+            assert!(reviewed_progress(locale, 2, 5).contains("2/5"));
+        }
+    }
+}

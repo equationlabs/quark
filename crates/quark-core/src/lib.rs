@@ -27,9 +27,9 @@ pub use search::{
     FuzzyMatch, SearchMatch, SearchOptions, SearchResults, fuzzy_find_files, search_project,
 };
 pub use settings::{
-    EditorSettings, Settings, SettingsEvent, SettingsWatcher, SidebarPosition, ThemeMode,
+    EditorSettings, Locale, Settings, SettingsEvent, SettingsWatcher, SidebarPosition, ThemeMode,
     clamp_font_size, clamp_line_height, clamp_markdown_max_width, clamp_tab_size,
-    default_config_dir, normalize_gitlab_host, normalize_hex_accent,
+    default_config_dir, detect_system_locale, normalize_gitlab_host, normalize_hex_accent,
 };
 pub use state::{
     DisplayWindowBounds, MAX_RECENT_WORKSPACES, RecentWorkspaceEntry, RecentWorkspaceTarget,
