@@ -172,7 +172,10 @@ impl WorkspaceView {
                             .size(px(13.))
                             .text_color(color(p.accent_brand)),
                     )
-                    .child(format!("TERMINAL · {shell_label}"))
+                    .child(format!(
+                        "{} · {shell_label}",
+                        crate::i18n::strings(self.settings.locale).terminal.title
+                    ))
                     .when(exited, |el| {
                         el.child(div().text_color(color(p.status_danger)).child("(exited)"))
                     }),
@@ -188,7 +191,7 @@ impl WorkspaceView {
                             .on_click(cx.listener(|view, _, window, cx| {
                                 view.restart_terminal(window, cx);
                             }))
-                            .child("Restart"),
+                            .child(crate::i18n::strings(self.settings.locale).terminal.restart),
                     )
                     .child(
                         chrome::button("terminal-close-btn", p, ButtonTone::Ghost)

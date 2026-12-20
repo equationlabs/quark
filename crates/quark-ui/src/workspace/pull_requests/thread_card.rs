@@ -164,7 +164,7 @@ impl WorkspaceView {
                                         cx.stop_propagation();
                                         cx.notify();
                                     }))
-                                    .child("Reply"),
+                                    .child(crate::i18n::strings(self.settings.locale).pr.reply),
                                 )
                             })
                             .child(
@@ -188,9 +188,9 @@ impl WorkspaceView {
                                     cx.stop_propagation();
                                 }))
                                 .child(if thread.is_resolved {
-                                    "Unresolve"
+                                    crate::i18n::strings(self.settings.locale).pr.unresolve
                                 } else {
-                                    "Resolve"
+                                    crate::i18n::strings(self.settings.locale).pr.resolve
                                 }),
                             )
                             .child(
@@ -207,7 +207,9 @@ impl WorkspaceView {
                                     view.copy_pr_threads_for_agent(&[&thread_copy], cx);
                                     cx.stop_propagation();
                                 }))
-                                .child("Copy for Agent"),
+                                .child(
+                                    crate::i18n::strings(self.settings.locale).pr.copy_for_agent,
+                                ),
                             ),
                     ),
             )

@@ -10,6 +10,106 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::CoreError;
 
+/// Supported UI languages for Quark.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Locale {
+    #[default]
+    En,
+    Es,
+    It,
+    De,
+    Fr,
+}
+
+impl Locale {
+    /// All supported locales in display order.
+    pub const ALL: [Self; 5] = [Self::En, Self::Es, Self::It, Self::De, Self::Fr];
+
+    /// ISO 639-1 lowercase language code.
+    #[must_use]
+    pub const fn code(self) -> &'static str {
+        match self {
+            Self::En => "en",
+            Self::Es => "es",
+            Self::It => "it",
+            Self::De => "de",
+            Self::Fr => "fr",
+        }
+    }
+
+    /// Native display name shown in the Settings language picker.
+    #[must_use]
+    pub const fn native_name(self) -> &'static str {
+        match self {
+            Self::En => "English",
+            Self::Es => "Español",
+            Self::It => "Italiano",
+            Self::De => "Deutsch",
+            Self::Fr => "Français",
+        }
+    }
+
+    /// Maps a POSIX/BCP-47 locale tag (e.g. `"es_ES.UTF-8"`, `"fr-CA"`) to a supported [`Locale`].
+    #[must_use]
+    pub fn from_system_tag(tag: &str) -> Option<Self> {
+        let trimmed = tag.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+        let primary = trimmed
+            .split(['_', '-', '.', '@'])
+            .next()?
+            .to_ascii_lowercase();
+        match primary.as_str() {
+            "en" => Some(Self::En),
+            "es" => Some(Self::Es),
+            "it" => Some(Self::It),
+            "de" => Some(Self::De),
+            "fr" => Some(Self::Fr),
+            _ => None,
+        }
+    }
+
+    /// Parses the output of macOS `defaults read -g AppleLanguages`.
+    #[must_use]
+    pub fn from_apple_languages_output(output: &str) -> Option<Self> {
+        for raw in output.split([',', '\n', '(', ')']) {
+            let token = raw.trim().trim_matches('"').trim_matches('\'');
+            if let Some(locale) = Self::from_system_tag(token) {
+                return Some(locale);
+            }
+        }
+        None
+    }
+}
+
+/// Detects the user's preferred supported [`Locale`] from the OS environment.
+/// Falls back to [`Locale::En`] when no supported language is detected.
+#[must_use]
+pub fn detect_system_locale() -> Locale {
+    for var in ["LC_ALL", "LC_MESSAGES", "LANG"] {
+        if let Ok(val) = std::env::var(var)
+            && let Some(locale) = Locale::from_system_tag(&val)
+        {
+            return locale;
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    if let Ok(output) = std::process::Command::new("defaults")
+        .args(["read", "-g", "AppleLanguages"])
+        .output()
+        && output.status.success()
+        && let Ok(stdout) = std::str::from_utf8(&output.stdout)
+        && let Some(locale) = Locale::from_apple_languages_output(stdout)
+    {
+        return locale;
+    }
+
+    Locale::En
+}
+
 /// Visual theme mode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -67,6 +167,8 @@ impl Default for EditorSettings {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
+    /// Active UI language.
+    pub locale: Locale,
     /// Active UI theme.
     pub theme: ThemeMode,
     /// Brand accent hex color (default Electric Cyan `#38BDF8`).
@@ -92,6 +194,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            locale: Locale::En,
             theme: ThemeMode::QuarkDark,
             accent: String::from("#38BDF8"),
             sidebar_position: SidebarPosition::Right,
@@ -165,9 +268,17 @@ impl Settings {
 
     /// Loads settings from `path`, returning `Settings::default()` if the file does not exist.
     pub fn load_from_path(path: &Path) -> Result<Self, CoreError> {
+        Self::load_or_detect(path, Locale::En)
+    }
+
+    /// Loads settings from `path`, using `fallback_locale` only when the settings file does not exist yet (first launch).
+    pub fn load_or_detect(path: &Path, fallback_locale: Locale) -> Result<Self, CoreError> {
         match fs::read_to_string(path) {
             Ok(raw) => Ok(serde_json::from_str(&raw)?),
-            Err(err) if err.kind() == ErrorKind::NotFound => Ok(Self::default()),
+            Err(err) if err.kind() == ErrorKind::NotFound => Ok(Self {
+                locale: fallback_locale,
+                ..Self::default()
+            }),
             Err(err) => Err(CoreError::Io(err)),
         }
     }
@@ -619,5 +730,51 @@ mod tests {
         assert_eq!(super::normalize_gitlab_host("notahost"), None);
         assert_eq!(super::normalize_gitlab_host("git company.com"), None);
         assert_eq!(super::normalize_gitlab_host("git.company.com?foo=1"), None);
+    }
+
+    #[test]
+    fn locale_parsing_serde_and_first_launch_detection() {
+        use super::Locale;
+
+        for locale in Locale::ALL {
+            let json = serde_json::to_string(&locale).expect("serialize locale");
+            let parsed: Locale = serde_json::from_str(&json).expect("deserialize locale");
+            assert_eq!(parsed, locale);
+        }
+
+        assert_eq!(Locale::from_system_tag("es_ES.UTF-8"), Some(Locale::Es));
+        assert_eq!(Locale::from_system_tag("fr-CA"), Some(Locale::Fr));
+        assert_eq!(Locale::from_system_tag("de_DE@euro"), Some(Locale::De));
+        assert_eq!(Locale::from_system_tag("it"), Some(Locale::It));
+        assert_eq!(Locale::from_system_tag("en-US"), Some(Locale::En));
+        assert_eq!(Locale::from_system_tag("C"), None);
+        assert_eq!(Locale::from_system_tag("POSIX"), None);
+        assert_eq!(Locale::from_system_tag("ja_JP.UTF-8"), None);
+        assert_eq!(Locale::from_system_tag(""), None);
+
+        let apple_output = "(\n    \"ja-JP\",\n    \"es-ES\",\n    \"en-US\"\n)";
+        assert_eq!(
+            Locale::from_apple_languages_output(apple_output),
+            Some(Locale::Es)
+        );
+        assert_eq!(
+            Locale::from_apple_languages_output("(\n    \"ko-KR\"\n)"),
+            None
+        );
+
+        let dir = tempdir().expect("tempdir");
+        let path = dir.path().join("settings.json");
+
+        let first_launch = Settings::load_or_detect(&path, Locale::Fr).expect("first launch");
+        assert_eq!(first_launch.locale, Locale::Fr);
+
+        let saved = Settings {
+            locale: Locale::De,
+            ..Settings::default()
+        };
+        saved.save_to_path(&path).expect("save locale");
+
+        let subsequent = Settings::load_or_detect(&path, Locale::Es).expect("subsequent launch");
+        assert_eq!(subsequent.locale, Locale::De);
     }
 }

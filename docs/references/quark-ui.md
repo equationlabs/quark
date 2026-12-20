@@ -15,6 +15,7 @@
 - `src/lib.rs` — GPUI actions, keybindings, native macOS menus (*Quark*, *File*, *Edit*, *Selection*, *View*), and window launchers.
 - `src/welcome.rs` — Standalone `WelcomeView` (`Entity`) for launching recent repos, opening local folders (`NSOpenPanel`), opening GitHub PR / GitLab MR URLs, and displaying `gh` / `glab` CLI availability status.
 - `src/settings.rs` (+ `src/settings/controls.rs`, `src/settings/sections.rs`) — Singleton native `SettingsView` (`Cmd+,`) with categorized preferences (*Appearance*, *Typography*, *Editor*), atomic persistence via global `AppSettings`, live updates across all windows, and zero user-facing JSON editing.
+- `src/i18n.rs` (+ `src/i18n/{en,es,it,de,fr}.rs`) — Compile-time-exhaustive static translation catalog for English, Spanish, Italian, German, and French with live updates across windows and native menus (language selectable exclusively in Settings, auto-detected from OS on first launch).
 - `src/theme.rs` — `QuarkPalette` (`quark-dark` / `quark-light`, Warm Carbon + Electric Cyan accent), `sync_gpui_theme`, and `build_highlight_theme`.
 - `src/chrome.rs` — Reusable Floating Islands UI primitives (`island`, `button`, `icon_button`, `segmented_track`, `segment_item`, `pill_badge`, `accent_card`, `overlay_card`).
 - `src/assets.rs` — Embedded SVG brand logos, GitHub/GitLab forge logos (`forge_logo_path`), Lucide icons, and language/file icon resolver (`QuarkAssets`, `resolve_file_icon`).

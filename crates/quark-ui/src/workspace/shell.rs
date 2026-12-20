@@ -72,6 +72,7 @@ impl WorkspaceView {
         };
 
         let forge = self.active_forge();
+        let t_shell = &crate::i18n::strings(self.settings.locale).shell;
         let mode_items = [
             (
                 "mode-prs",
@@ -84,7 +85,7 @@ impl WorkspaceView {
             (
                 "mode-files",
                 IconName::Folder,
-                "Files",
+                t_shell.files,
                 SidebarView::Files,
                 0usize,
                 false,
@@ -92,7 +93,7 @@ impl WorkspaceView {
             (
                 "mode-changes",
                 IconName::FileDiff,
-                "Changes",
+                t_shell.changes,
                 SidebarView::Changes,
                 modified_count,
                 false,
@@ -260,7 +261,10 @@ impl WorkspaceView {
                             view.copy_comments_to_clipboard(&refs, cx);
                         }))
                         .child(Icon::new(IconName::Copy).size(px(12.)))
-                        .child(format!("Copy for Agent ({comment_count})")),
+                        .child(crate::i18n::copy_for_agent_count(
+                            self.settings.locale,
+                            comment_count,
+                        )),
                 )
             })
             .child(
@@ -327,12 +331,13 @@ impl WorkspaceView {
             quark_core::ThemeMode::QuarkDark => "brand/quark_logo.svg",
             quark_core::ThemeMode::QuarkLight => "brand/quark_logo_light.svg",
         };
+        let t_shell = &crate::i18n::strings(self.settings.locale).shell;
         let hints = [
-            ("Cmd+P", "Quick Open"),
-            ("Cmd+Shift+F", "Search"),
-            ("Cmd+B", "Sidebar"),
-            ("Cmd+J", "Terminal"),
-            ("Cmd+,", "Settings"),
+            ("Cmd+P", t_shell.hint_quick_open),
+            ("Cmd+Shift+F", t_shell.hint_search),
+            ("Cmd+B", t_shell.hint_sidebar),
+            ("Cmd+J", t_shell.hint_terminal),
+            ("Cmd+,", t_shell.hint_settings),
         ];
 
         div()
@@ -387,9 +392,10 @@ impl WorkspaceView {
     pub(super) fn render_sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let p = self.palette;
 
+        let t_shell = &crate::i18n::strings(self.settings.locale).shell;
         let header_title = match self.shell.active_view {
-            SidebarView::Files => "FILES",
-            SidebarView::Changes => "CHANGES",
+            SidebarView::Files => t_shell.files,
+            SidebarView::Changes => t_shell.changes,
             SidebarView::PullRequests => "PULL REQUESTS",
         };
 
@@ -425,7 +431,7 @@ impl WorkspaceView {
                         view.persist_state();
                         cx.notify();
                     }))
-                    .child("Modified"),
+                    .child(t_shell.modified),
                 )
             });
 

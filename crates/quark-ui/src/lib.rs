@@ -4,6 +4,7 @@ mod assets;
 mod chrome;
 mod diff_view;
 mod http_client;
+mod i18n;
 mod language;
 mod markdown;
 mod settings;
@@ -21,9 +22,10 @@ use gpui_kit::{
     point, px, size,
 };
 use quark_core::{
-    RecentWorkspaceTarget, RecentWorkspacesStore, SavedWindowBounds, Settings, WindowGeometryStore,
-    WindowKind, WindowMode, clamp_window_bounds_to_display, default_data_dir,
-    default_launcher_target_dirs, install_cli_launcher_in_candidates, resolve_app_bundle_from_exe,
+    Locale, RecentWorkspaceTarget, RecentWorkspacesStore, SavedWindowBounds, Settings,
+    WindowGeometryStore, WindowKind, WindowMode, clamp_window_bounds_to_display, default_data_dir,
+    default_launcher_target_dirs, detect_system_locale, install_cli_launcher_in_candidates,
+    resolve_app_bundle_from_exe,
 };
 use quark_forge::GitlabProjectSlug;
 use quark_github::{GhCommandOutput, GhCommandRunner, GithubError, ProcessGhRunner};
@@ -212,6 +214,7 @@ pub struct QuarkEnv {
     pub settings_path: Option<PathBuf>,
     pub gh_runner: SharedGhRunner,
     pub glab_runner: SharedGlabRunner,
+    pub system_locale: Option<Locale>,
 }
 
 impl Global for QuarkEnv {}
@@ -219,6 +222,7 @@ impl Global for QuarkEnv {}
 impl QuarkEnv {
     /// Creates an isolated environment rooted at `data_dir` with a custom `gh` runner
     /// (and an isolated `glab` stub returning `GlabNotFound` unless overridden via [`Self::with_glab_runner`]).
+    /// Defaults `system_locale` to `Locale::En` so tests remain deterministic regardless of host OS locale.
     #[must_use]
     pub fn isolated(data_dir: PathBuf, settings_path: PathBuf, gh_runner: SharedGhRunner) -> Self {
         Self {
@@ -226,6 +230,7 @@ impl QuarkEnv {
             settings_path: Some(settings_path),
             gh_runner,
             glab_runner: SharedGlabRunner::custom(MissingGlabStub),
+            system_locale: Some(Locale::En),
         }
     }
 
@@ -235,6 +240,23 @@ impl QuarkEnv {
         self.glab_runner = glab_runner;
         self
     }
+
+    /// Overrides the simulated OS system locale used on first launch.
+    #[must_use]
+    pub fn with_system_locale(mut self, locale: Locale) -> Self {
+        self.system_locale = Some(locale);
+        self
+    }
+}
+
+pub(crate) fn resolve_initial_locale(cx: &App) -> Locale {
+    if let Some(locale) = cx
+        .try_global::<QuarkEnv>()
+        .and_then(|env| env.system_locale)
+    {
+        return locale;
+    }
+    detect_system_locale()
 }
 
 pub(crate) fn resolve_data_dir(cx: &App) -> Option<PathBuf> {
@@ -296,6 +318,7 @@ pub(crate) fn update_app_settings(
     mutate: impl FnOnce(&mut Settings),
 ) -> Result<Settings, String> {
     let mut updated = current_settings(cx);
+    let prev_locale = updated.locale;
     mutate(&mut updated);
     let path = resolve_settings_path(cx);
     updated
@@ -307,6 +330,9 @@ pub(crate) fn update_app_settings(
         *state = snapshot;
         cx.notify();
     });
+    if updated.locale != prev_locale {
+        refresh_app_menus(cx);
+    }
     Ok(updated)
 }
 
@@ -334,7 +360,9 @@ pub(crate) fn schedule_welcome_if_no_windows(closing_window: AnyWindowHandle, cx
 /// Initializes GPUI Kit, menus, global actions, and keyboard bindings for Quark.
 pub fn init_app(cx: &mut App) {
     gpui_kit::init(cx);
-    let initial_settings = Settings::load_from_path(&resolve_settings_path(cx)).unwrap_or_default();
+    let initial_settings =
+        Settings::load_or_detect(&resolve_settings_path(cx), resolve_initial_locale(cx))
+            .unwrap_or_default();
     let settings_entity = cx.new(|_| initial_settings);
     cx.set_global(AppSettings(settings_entity));
     cx.set_global(SettingsWindowHandle::default());
@@ -425,50 +453,51 @@ pub fn run(target: LaunchTarget) {
     });
 }
 
-/// Rebuilds the macOS application menu bar, syncing `File → Open Recent`.
+/// Rebuilds the macOS application menu bar, syncing `File → Open Recent` and active locale.
 pub fn refresh_app_menus(cx: &mut App) {
+    let t = &i18n::strings(current_settings(cx).locale).menu;
     let recent_items = build_open_recent_menu_items(cx);
     cx.set_menus(vec![
         Menu::new("Quark").items([
-            MenuItem::action("Settings...", OpenSettings),
-            MenuItem::action("Install Command-Line Launcher...", InstallCliLauncher),
+            MenuItem::action(t.app_settings, OpenSettings),
+            MenuItem::action(t.install_cli_launcher, InstallCliLauncher),
             MenuItem::separator(),
-            MenuItem::action("Quit Quark", Quit),
+            MenuItem::action(t.quit_quark, Quit),
         ]),
-        Menu::new("File").items([
-            MenuItem::action("Welcome Window", OpenWelcomeWindow),
-            MenuItem::action("Open Repository...", OpenRepository),
-            MenuItem::action("Open GitHub PR / GitLab MR...", OpenGithubPr),
-            MenuItem::submenu(Menu::new("Open Recent").items(recent_items)),
+        Menu::new(t.file_menu).items([
+            MenuItem::action(t.welcome_window, OpenWelcomeWindow),
+            MenuItem::action(t.open_repository, OpenRepository),
+            MenuItem::action(t.open_remote, OpenGithubPr),
+            MenuItem::submenu(Menu::new(t.open_recent).items(recent_items)),
             MenuItem::separator(),
-            MenuItem::action("Quick Open...", OpenFuzzyFinder),
+            MenuItem::action(t.quick_open, OpenFuzzyFinder),
             MenuItem::separator(),
-            MenuItem::action("Save", SaveActiveFile),
-            MenuItem::action("Close Tab", CloseActiveTab),
-            MenuItem::action("Close Window", CloseWindow),
+            MenuItem::action(t.save, SaveActiveFile),
+            MenuItem::action(t.close_tab, CloseActiveTab),
+            MenuItem::action(t.close_window, CloseWindow),
         ]),
-        Menu::new("Edit").items([
-            MenuItem::action("Undo", gpui_kit::component::input::Undo),
-            MenuItem::action("Redo", gpui_kit::component::input::Redo),
+        Menu::new(t.edit_menu).items([
+            MenuItem::action(t.undo, gpui_kit::component::input::Undo),
+            MenuItem::action(t.redo, gpui_kit::component::input::Redo),
             MenuItem::separator(),
-            MenuItem::action("Cut", gpui_kit::component::input::Cut),
-            MenuItem::action("Copy", gpui_kit::component::input::Copy),
-            MenuItem::action("Paste", gpui_kit::component::input::Paste),
+            MenuItem::action(t.cut, gpui_kit::component::input::Cut),
+            MenuItem::action(t.copy, gpui_kit::component::input::Copy),
+            MenuItem::action(t.paste, gpui_kit::component::input::Paste),
             MenuItem::separator(),
-            MenuItem::action("Find in File", gpui_kit::component::input::Search),
-            MenuItem::action("Find in Project", OpenProjectSearch),
+            MenuItem::action(t.find_in_file, gpui_kit::component::input::Search),
+            MenuItem::action(t.find_in_project, OpenProjectSearch),
         ]),
-        Menu::new("Selection").items([MenuItem::action(
-            "Select All",
+        Menu::new(t.selection_menu).items([MenuItem::action(
+            t.select_all,
             gpui_kit::component::input::SelectAll,
         )]),
-        Menu::new("View").items([
-            MenuItem::action("Toggle Sidebar", ToggleSidebar),
-            MenuItem::action("Toggle Terminal", ToggleTerminal),
+        Menu::new(t.view_menu).items([
+            MenuItem::action(t.toggle_sidebar, ToggleSidebar),
+            MenuItem::action(t.toggle_terminal, ToggleTerminal),
             MenuItem::separator(),
-            MenuItem::action("Zoom In", ZoomIn),
-            MenuItem::action("Zoom Out", ZoomOut),
-            MenuItem::action("Reset Zoom", ZoomReset),
+            MenuItem::action(t.zoom_in, ZoomIn),
+            MenuItem::action(t.zoom_out, ZoomOut),
+            MenuItem::action(t.zoom_reset, ZoomReset),
         ]),
     ]);
 }
@@ -513,11 +542,14 @@ pub fn open_settings_window(cx: &mut App) {
     }
 
     let display_id = active_display_id(cx).or_else(|| load_last_display_id(cx));
-    let default_size = size(px(780.), px(640.));
-    let min_size = size(px(640.), px(460.));
+    let title = i18n::strings(current_settings(cx).locale)
+        .settings
+        .window_title;
+    let default_size = size(px(960.), px(720.));
+    let min_size = size(px(760.), px(520.));
     let window_options = WindowOptions {
         titlebar: Some(TitlebarOptions {
-            title: Some("Settings".into()),
+            title: Some(title.into()),
             ..Default::default()
         }),
         display_id,
@@ -708,11 +740,14 @@ pub fn open_repository_picker(close_window: Option<AnyWindowHandle>, cx: &mut Ap
     let target_display = close_window
         .and_then(|handle| display_id_for_handle(handle, cx))
         .or_else(|| active_display_id(cx));
+    let prompt = i18n::strings(current_settings(cx).locale)
+        .menu
+        .open_repository;
     let receiver = cx.prompt_for_paths(PathPromptOptions {
         files: false,
         directories: true,
         multiple: false,
-        prompt: Some("Open Repository".into()),
+        prompt: Some(prompt.into()),
     });
 
     cx.spawn(async move |cx| {
@@ -769,10 +804,8 @@ fn build_open_recent_menu_items(cx: &App) -> Vec<MenuItem> {
     if !items.is_empty() {
         items.push(MenuItem::separator());
     }
-    items.push(MenuItem::action(
-        "Clear Recently Opened",
-        ClearRecentWorkspaces,
-    ));
+    let clear_label = i18n::strings(current_settings(cx).locale).menu.clear_recent;
+    items.push(MenuItem::action(clear_label, ClearRecentWorkspaces));
     items
 }
 

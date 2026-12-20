@@ -50,8 +50,17 @@ impl WelcomeView {
 
         let settings_entity = crate::app_settings_entity(cx);
         cx.observe_in(&settings_entity, window, |view, entity, window, cx| {
+            let prev_locale = view.settings.locale;
             let next = entity.read(cx).clone();
             view.settings = next;
+            if view.settings.locale != prev_locale {
+                let ph = crate::i18n::strings(view.settings.locale)
+                    .welcome
+                    .remote_url_placeholder;
+                view.pr_url_input.update(cx, |input, cx| {
+                    input.set_placeholder(ph, window, cx);
+                });
+            }
             view.palette = QuarkPalette::from_settings(&view.settings);
             sync_gpui_theme(&view.settings, Some(window), cx);
             cx.notify();
@@ -64,10 +73,10 @@ impl WelcomeView {
             .map(RecentWorkspacesStore::load_or_default)
             .unwrap_or_default();
 
-        let pr_url_input = cx.new(|cx| {
-            InputState::new(window, cx)
-                .placeholder("GitHub PR or GitLab MR URL (owner/repo#42, group/repo!42)")
-        });
+        let initial_ph = crate::i18n::strings(settings.locale)
+            .welcome
+            .remote_url_placeholder;
+        let pr_url_input = cx.new(|cx| InputState::new(window, cx).placeholder(initial_ph));
 
         cx.subscribe_in(
             &pr_url_input,
@@ -136,9 +145,10 @@ impl WelcomeView {
     fn submit_remote_target(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let raw = self.pr_url_input.read(cx).value().trim().to_owned();
         if raw.is_empty() {
-            self.error_message = Some(String::from(
-                "Enter a GitHub Pull Request or GitLab Merge Request URL / shorthand.",
-            ));
+            let msg = crate::i18n::strings(self.settings.locale)
+                .welcome
+                .empty_target_error;
+            self.error_message = Some(String::from(msg));
             cx.notify();
             return;
         }
@@ -163,7 +173,10 @@ impl WelcomeView {
                 window.remove_window();
             }
             Err(err) => {
-                self.error_message = Some(format!("Invalid remote target: {err}"));
+                let prefix = crate::i18n::strings(self.settings.locale)
+                    .welcome
+                    .invalid_target_prefix;
+                self.error_message = Some(format!("{prefix}: {err}"));
                 cx.notify();
             }
         }
@@ -249,7 +262,13 @@ impl WelcomeView {
     ) -> impl IntoElement + use<> {
         let p = self.palette;
         let (kind_label, subtitle, forge_kind) = match &entry.target {
-            RecentWorkspaceTarget::Local { path } => ("Local", format_display_path(path), None),
+            RecentWorkspaceTarget::Local { path } => (
+                crate::i18n::strings(self.settings.locale)
+                    .welcome
+                    .local_badge,
+                format_display_path(path),
+                None,
+            ),
             RecentWorkspaceTarget::RemoteGithub {
                 owner,
                 repo,
@@ -381,14 +400,15 @@ impl WelcomeView {
 
     fn render_cli_status_strip(&self) -> impl IntoElement {
         let p = self.palette;
+        let t_welcome = &crate::i18n::strings(self.settings.locale).welcome;
 
         let render_cli_item =
             |id: &'static str, forge: ForgeKind, avail: Option<CliAvailability>| {
                 let aria_status = match avail {
-                    None => "Checking...",
-                    Some(CliAvailability::Ready) => "Ready",
-                    Some(CliAvailability::NotAuthenticated) => "Not logged in",
-                    Some(CliAvailability::NotInstalled) => "Not installed",
+                    None => t_welcome.checking,
+                    Some(CliAvailability::Ready) => t_welcome.ready,
+                    Some(CliAvailability::NotAuthenticated) => t_welcome.not_auth,
+                    Some(CliAvailability::NotInstalled) => t_welcome.missing,
                 };
                 let aria = format!("{}: {aria_status}", forge.cli_name());
 
@@ -492,7 +512,11 @@ impl WelcomeView {
                             .text_xs()
                             .font_weight(gpui_kit::FontWeight::MEDIUM)
                             .text_color(color(p.text_secondary))
-                            .child("CLI Integrations"),
+                            .child(
+                                crate::i18n::strings(self.settings.locale)
+                                    .welcome
+                                    .cli_tools_title,
+                            ),
                     )
                     .child(
                         div()
@@ -527,6 +551,7 @@ impl WelcomeView {
 impl Render for WelcomeView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = self.palette;
+        let t = &crate::i18n::strings(self.settings.locale).welcome;
         let logo_path = match self.settings.theme {
             ThemeMode::QuarkDark => "brand/quark_logo.svg",
             ThemeMode::QuarkLight => "brand/quark_logo_light.svg",
@@ -577,9 +602,7 @@ impl Render for WelcomeView {
                                         div()
                                             .text_xs()
                                             .text_color(color(p.text_secondary))
-                                            .child(
-                                                "The native code review surface for AI coding CLIs.",
-                                            ),
+                                            .child(t.tagline),
                                     ),
                             ),
                     )
@@ -598,7 +621,11 @@ impl Render for WelcomeView {
                             )
                             .child(
                                 chrome::icon_button("welcome-settings", p, false)
-                                    .aria_label("Settings")
+                                    .aria_label(
+                                        crate::i18n::strings(self.settings.locale)
+                                            .settings
+                                            .window_title,
+                                    )
                                     .on_click(cx.listener(|_, _, _, cx| {
                                         crate::open_settings_window(cx);
                                     }))
@@ -627,11 +654,14 @@ impl Render for WelcomeView {
                                     .on_mouse_down(
                                         MouseButton::Left,
                                         cx.listener(|_view, _ev, window, cx| {
-                                            open_repository_picker(Some(window.window_handle()), cx);
+                                            open_repository_picker(
+                                                Some(window.window_handle()),
+                                                cx,
+                                            );
                                         }),
                                     )
                                     .child(Icon::new(IconName::FolderOpen).size_4())
-                                    .child("Open Local Repository..."),
+                                    .child(t.open_local_repo),
                             )
                             .child(
                                 chrome::pill_badge(
@@ -665,7 +695,7 @@ impl Render for WelcomeView {
                                             view.submit_remote_target(window, cx);
                                         }),
                                     )
-                                    .child("Open PR / MR"),
+                                    .child(t.open_btn),
                             ),
                     )
                     .when_some(self.error_message.as_ref(), |this, err| {
@@ -704,7 +734,7 @@ impl Render for WelcomeView {
                                     .text_xs()
                                     .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                                     .text_color(color(p.text_secondary))
-                                    .child("RECENT"),
+                                    .child(t.recent_repositories),
                             )
                             .when(!self.recent.entries.is_empty(), |this| {
                                 this.child(
@@ -716,7 +746,7 @@ impl Render for WelcomeView {
                                                 view.clear_recent_entries(cx);
                                             }),
                                         )
-                                        .child("Clear"),
+                                        .child(t.clear),
                                 )
                             }),
                     )
@@ -739,7 +769,7 @@ impl Render for WelcomeView {
                                         .border_color(color(p.border_subtle))
                                         .text_xs()
                                         .text_color(color(p.text_muted))
-                                        .child("No recent repositories or Pull/Merge Requests yet. Open a local folder or paste a GitHub PR / GitLab MR URL above."),
+                                        .child(t.no_recent_repos),
                                 )
                             })
                             .children(recent_rows),
