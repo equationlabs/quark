@@ -44,10 +44,19 @@ pub struct WelcomeView {
 impl WelcomeView {
     /// Initializes the Welcome Window, optionally focusing the GitHub PR URL input.
     pub fn new(focus_pr_input: bool, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let settings_path = crate::resolve_settings_path(cx);
-        let settings = Settings::load_from_path(&settings_path).unwrap_or_default();
+        let settings = crate::current_settings(cx);
         let palette = QuarkPalette::from_settings(&settings);
         sync_gpui_theme(&settings, Some(window), cx);
+
+        let settings_entity = crate::app_settings_entity(cx);
+        cx.observe_in(&settings_entity, window, |view, entity, window, cx| {
+            let next = entity.read(cx).clone();
+            view.settings = next;
+            view.palette = QuarkPalette::from_settings(&view.settings);
+            sync_gpui_theme(&view.settings, Some(window), cx);
+            cx.notify();
+        })
+        .detach();
 
         let data_dir = crate::resolve_data_dir(cx);
         let recent = data_dir
@@ -83,7 +92,7 @@ impl WelcomeView {
         }
 
         cx.observe_window_bounds(window, |_, window, cx| {
-            crate::save_last_display_uuid(window, cx);
+            crate::save_window_geometry(quark_core::WindowKind::Welcome, window, cx);
         })
         .detach();
 
@@ -575,12 +584,26 @@ impl Render for WelcomeView {
                             ),
                     )
                     .child(
-                        chrome::pill_badge(
-                            p.text_secondary,
-                            with_alpha(p.bg_surface, 0xFF),
-                            with_alpha(p.border_subtle, 0xFF),
-                        )
-                        .child(version_badge),
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                chrome::pill_badge(
+                                    p.text_secondary,
+                                    with_alpha(p.bg_surface, 0xFF),
+                                    with_alpha(p.border_subtle, 0xFF),
+                                )
+                                .child(version_badge),
+                            )
+                            .child(
+                                chrome::icon_button("welcome-settings", p, false)
+                                    .aria_label("Settings")
+                                    .on_click(cx.listener(|_, _, _, cx| {
+                                        crate::open_settings_window(cx);
+                                    }))
+                                    .child(Icon::new(IconName::Settings).size(px(15.))),
+                            ),
                     ),
             )
             .child(self.render_cli_status_strip())

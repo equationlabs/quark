@@ -7,10 +7,11 @@
 
 ## Module Map & Public APIs
 - `src/settings.rs`:
-  - `Settings`, `EditorSettings`, `SidebarPosition`, `ThemeMode` — declarative JSON config (`~/Library/Application Support/Quark/settings.json` on macOS; `$XDG_CONFIG_HOME/quark/settings.json` on Linux).
-  - `SettingsWatcher` & `SettingsEvent` — live hot-reload via `notify` when `settings.json` changes.
+  - `Settings`, `EditorSettings`, `SidebarPosition`, `ThemeMode` — opaque internal settings persisted atomically via `Settings::save_to_path` (`~/Library/Application Support/Quark/settings.json` on macOS; `$XDG_CONFIG_HOME/quark/settings.json` on Linux).
+  - Pure validation & normalization helpers: `normalize_hex_accent`, `clamp_font_size`, `clamp_line_height`, `clamp_tab_size`, `clamp_markdown_max_width`, `normalize_gitlab_host`.
+  - `SettingsWatcher` & `SettingsEvent` — retained non-UI `notify` watcher API.
 - `src/state.rs`:
-  - `WorkspaceState`, `RecentWorkspacesStore`, `RecentWorkspaceEntry`, `RecentWorkspaceTarget` — persisted open tabs, active file, sidebar visibility, `modified_only_filter`, and recent repositories (`recent_workspaces.json`).
+  - `WorkspaceState`, `RecentWorkspacesStore`, `RecentWorkspaceEntry`, `RecentWorkspaceTarget`, `WindowGeometryStore`, `DisplayWindowBounds`, `SavedWindowBounds`, `WindowKind`, `WindowMode`, `clamp_window_bounds_to_display` — persisted open tabs, active file, sidebar visibility, `modified_only_filter`, recent repositories (`recent_workspaces.json`), and per-display window geometry (`window_geometry.json` with legacy `last_display_uuid` fallback).
   - `default_data_dir()`, `workspace_hash()`, `workspace_state_dir()` — stores per-workspace state under `<data_dir>/workspaces/<repo-hash>/state.json` via atomic temp-file + rename (`~/Library/Application Support/Quark/` on macOS; `$XDG_DATA_HOME/quark/` on Linux).
 - `src/review.rs`:
   - `ReviewStore`, `ReviewComment`, `HandoffContext` — local inline review comments persisted per workspace.

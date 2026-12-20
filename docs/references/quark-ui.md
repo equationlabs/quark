@@ -5,7 +5,7 @@
 
 **Platform constraint:** Depends on macOS Apple Metal / CoreText / AppKit via `gpui-kit`, so it builds and tests on the macOS host (`make check-mac`, `make test-ui`).
 
-**Minimal Visibility Boundary:** Only the application launch surface (`SidebarView`, `LaunchConfig`, `LaunchTarget`, `SharedGhRunner`, `SharedGlabRunner`, `QuarkEnv`, `init_app`, `run`, `refresh_app_menus`, `open_welcome_window`, `open_workspace_window`, `open_repository_picker`, `record_local_recent_and_refresh_menus`) is `pub`. Internal UI modules (`WelcomeView`, `WorkspaceView`) remain crate-private (`mod`) so `rustc` automatically detects dead code and integration E2E tests are enforced to be strictly black-box.
+**Minimal Visibility Boundary:** Only the application launch surface (`SidebarView`, `LaunchConfig`, `LaunchTarget`, `SharedGhRunner`, `SharedGlabRunner`, `QuarkEnv`, `init_app`, `run`, `refresh_app_menus`, `open_welcome_window`, `open_settings_window`, `open_workspace_window`, `open_repository_picker`, `record_local_recent_and_refresh_menus`) is `pub`. Internal UI modules (`WelcomeView`, `SettingsView`, `WorkspaceView`) remain crate-private (`mod`) so `rustc` automatically detects dead code and integration E2E tests are enforced to be strictly black-box.
 
 ---
 
@@ -14,6 +14,7 @@
 ### Shell, Visual System & Supporting Services
 - `src/lib.rs` — GPUI actions, keybindings, native macOS menus (*Quark*, *File*, *Edit*, *Selection*, *View*), and window launchers.
 - `src/welcome.rs` — Standalone `WelcomeView` (`Entity`) for launching recent repos, opening local folders (`NSOpenPanel`), opening GitHub PR / GitLab MR URLs, and displaying `gh` / `glab` CLI availability status.
+- `src/settings.rs` (+ `src/settings/controls.rs`, `src/settings/sections.rs`) — Singleton native `SettingsView` (`Cmd+,`) with categorized preferences (*Appearance*, *Typography*, *Editor*), atomic persistence via global `AppSettings`, live updates across all windows, and zero user-facing JSON editing.
 - `src/theme.rs` — `QuarkPalette` (`quark-dark` / `quark-light`, Warm Carbon + Electric Cyan accent), `sync_gpui_theme`, and `build_highlight_theme`.
 - `src/chrome.rs` — Reusable Floating Islands UI primitives (`island`, `button`, `icon_button`, `segmented_track`, `segment_item`, `pill_badge`, `accent_card`, `overlay_card`).
 - `src/assets.rs` — Embedded SVG brand logos, GitHub/GitLab forge logos (`forge_logo_path`), Lucide icons, and language/file icon resolver (`QuarkAssets`, `resolve_file_icon`).

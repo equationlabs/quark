@@ -13,7 +13,6 @@ use gpui_kit::{
     StatefulInteractiveElement, StyleRefinement, Styled, TestSupportExt as _, Window, div, img, px,
     rems,
 };
-use quark_core::Settings;
 use quark_github::PrReviewThread;
 
 use crate::chrome::{self, ButtonTone, CONTROL_RADIUS};
@@ -22,7 +21,7 @@ use crate::language::{
     detect_preview_kind, read_file_for_editor,
 };
 use crate::markdown::{normalize_markdown_for_preview, resolve_markdown_image_source};
-use crate::theme::{QuarkPalette, color, hsla_color, rgba_color, sync_gpui_theme};
+use crate::theme::{color, hsla_color, rgba_color};
 use crate::{CloseActiveTab, SaveActiveFile, SidebarView};
 
 use super::WorkspaceView;
@@ -31,7 +30,7 @@ use super::actions::clamp_zoomed_font_size;
 /// An open file tab in the editor.
 #[derive(Debug, Clone)]
 pub(super) struct OpenTab {
-    /// Absolute path on disk (allows opening native settings.json too).
+    /// Absolute path on disk within the repository.
     pub(super) abs_path: PathBuf,
     /// Display title in the tab bar.
     pub(super) title: String,
@@ -136,19 +135,9 @@ impl WorkspaceView {
         }
     }
 
-    /// Verifies that `candidate` resolves inside `self.repo_root` (or equals `self.settings_path`),
+    /// Verifies that `candidate` resolves inside `self.repo_root`,
     /// blocking path traversal (`..`) and symlinks escaping the repository.
     pub(super) fn resolve_allowed_editor_path(&self, candidate: &Path) -> Option<PathBuf> {
-        if candidate == self.settings_path {
-            return Some(self.settings_path.clone());
-        }
-        if let (Ok(canon_cand), Ok(canon_settings)) = (
-            fs::canonicalize(candidate),
-            fs::canonicalize(&self.settings_path),
-        ) && canon_cand == canon_settings
-        {
-            return Some(self.settings_path.clone());
-        }
         quark_core::resolve_safe_repo_path(&self.repo_root, candidate)
     }
 
@@ -270,7 +259,7 @@ impl WorkspaceView {
     pub(super) fn on_save_active_file(
         &mut self,
         _: &SaveActiveFile,
-        window: &mut Window,
+        _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let Some(idx) = self.editor.active_tab else {
@@ -296,22 +285,7 @@ impl WorkspaceView {
                 if let Some(tab) = self.editor.tabs.get_mut(idx) {
                     tab.dirty = false;
                 }
-                if safe_path == self.settings_path {
-                    match Settings::load_from_path(&self.settings_path) {
-                        Ok(new_settings) => {
-                            self.settings = new_settings;
-                            self.palette = QuarkPalette::from_settings(&self.settings);
-                            sync_gpui_theme(&self.settings, Some(window), cx);
-                            self.shell.status_message = Some("Settings saved & applied".to_owned());
-                        }
-                        Err(err) => {
-                            self.shell.status_message =
-                                Some(format!("Invalid settings.json: {err}"));
-                        }
-                    }
-                } else {
-                    self.shell.status_message = Some(format!("Saved {saved_title}"));
-                }
+                self.shell.status_message = Some(format!("Saved {saved_title}"));
             }
             Err(err) => {
                 self.shell.status_message = Some(format!("Save failed: {err}"));

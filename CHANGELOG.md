@@ -5,6 +5,18 @@ All notable changes to **Quark IDE** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.0] - 2026-12-20
+
+### Added
+- `crates/quark-core` (`settings.rs`): Added atomic `Settings::save_to_path` and pure validation/normalization helpers (`normalize_hex_accent`, `clamp_font_size`, `clamp_line_height`, `clamp_tab_size`, `clamp_markdown_max_width`, `normalize_gitlab_host`).
+- `crates/quark-core` (`state.rs`): Added `WindowGeometryStore` (`window_geometry.json` with legacy `last_display_uuid` fallback), `WindowKind`, `WindowMode`, `SavedWindowBounds`, and `clamp_window_bounds_to_display` to persist window position, size, and presentation mode per monitor and window kind.
+- `crates/quark-ui` (`settings.rs`, `settings/controls.rs`, `settings/sections.rs`): Added singleton native Settings Window (`Cmd+,`, `Quark → Settings...`, and titlebar/Welcome gear buttons) styled with Quark's Floating Islands design system across **Appearance**, **Typography**, and **Editor** categories, with immediate live updates across all open windows via global `AppSettings` and a **Reset to Defaults** action.
+- `crates/quark-ui/tests/e2e_settings_window.rs`: Added black-box E2E tests covering Settings Window launch, singleton behavior, atomic persistence, and reset-to-defaults.
+
+### Changed
+- `crates/quark-ui` (`lib.rs`, `workspace.rs`, `welcome.rs`, `workspace/actions.rs`, `workspace/editor.rs`, `workspace/shell.rs`): Removed all user-facing `settings.json` editor flows (including the `settings_path` bypass in `resolve_allowed_editor_path`) so settings are modified exclusively through the native Settings Window; updated all top-level windows (`Workspace`, `Welcome`, `Settings`) to persist and restore per-display position, size, and mode.
+- `ROADMAP.md` & `docs/references/`: Reordered post-`v1.1.2` milestones (`v1.2.0` Native Settings Window, `v1.3.0` i18n, `v1.4.0` Lightweight LSP, shifting subsequent milestones down) and updated `quark-core.md` / `quark-ui.md` references.
+
 ## [1.1.2] - 2026-12-18
 
 ### Added

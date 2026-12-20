@@ -6,6 +6,7 @@ mod diff_view;
 mod http_client;
 mod language;
 mod markdown;
+mod settings;
 mod terminal_view;
 mod theme;
 mod welcome;
@@ -15,17 +16,20 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use gpui_kit::{
-    AnyWindowHandle, App, AppContext, Global, KeyBinding, Menu, MenuItem, PathPromptOptions,
-    PromptLevel, TitlebarOptions, WindowOptions, px, size,
+    AnyWindowHandle, App, AppContext, Bounds, Entity, Global, KeyBinding, Menu, MenuItem,
+    PathPromptOptions, Pixels, PromptLevel, Size, TitlebarOptions, WindowBounds, WindowOptions,
+    point, px, size,
 };
 use quark_core::{
-    RecentWorkspaceTarget, RecentWorkspacesStore, Settings, default_data_dir,
+    RecentWorkspaceTarget, RecentWorkspacesStore, SavedWindowBounds, Settings, WindowGeometryStore,
+    WindowKind, WindowMode, clamp_window_bounds_to_display, default_data_dir,
     default_launcher_target_dirs, install_cli_launcher_in_candidates, resolve_app_bundle_from_exe,
 };
 use quark_forge::GitlabProjectSlug;
 use quark_github::{GhCommandOutput, GhCommandRunner, GithubError, ProcessGhRunner};
 use quark_gitlab::{GitlabError, GlabCommandOutput, GlabCommandRunner, ProcessGlabRunner};
 
+use crate::settings::SettingsView;
 use crate::welcome::WelcomeView;
 use crate::workspace::WorkspaceView;
 
@@ -261,10 +265,60 @@ pub(crate) fn resolve_glab_runner(cx: &App) -> SharedGlabRunner {
         .map_or_else(SharedGlabRunner::process, |env| env.glab_runner.clone())
 }
 
+struct AppSettings(Entity<Settings>);
+
+impl Global for AppSettings {}
+
+#[derive(Default)]
+struct SettingsWindowHandle(Option<AnyWindowHandle>);
+
+impl Global for SettingsWindowHandle {}
+
 #[derive(Default)]
 struct QuittingApp(bool);
 
 impl Global for QuittingApp {}
+
+/// Returns the reactive global [`Settings`] entity.
+pub(crate) fn app_settings_entity(cx: &App) -> Entity<Settings> {
+    cx.global::<AppSettings>().0.clone()
+}
+
+/// Returns a cloned snapshot of the current application [`Settings`].
+pub(crate) fn current_settings(cx: &App) -> Settings {
+    app_settings_entity(cx).read(cx).clone()
+}
+
+/// Applies `mutate` to a copy of the current [`Settings`], atomically persists it
+/// to native OS storage, and notifies all observing windows.
+pub(crate) fn update_app_settings(
+    cx: &mut App,
+    mutate: impl FnOnce(&mut Settings),
+) -> Result<Settings, String> {
+    let mut updated = current_settings(cx);
+    mutate(&mut updated);
+    let path = resolve_settings_path(cx);
+    updated
+        .save_to_path(&path)
+        .map_err(|err| format!("Failed to save settings: {err}"))?;
+    let entity = app_settings_entity(cx);
+    let snapshot = updated.clone();
+    entity.update(cx, |state, cx| {
+        *state = snapshot;
+        cx.notify();
+    });
+    Ok(updated)
+}
+
+/// Clears the singleton Settings window handle when that window closes.
+pub(crate) fn clear_settings_window_handle(handle: AnyWindowHandle, cx: &mut App) {
+    if cx.has_global::<SettingsWindowHandle>() {
+        let slot = cx.global_mut::<SettingsWindowHandle>();
+        if slot.0 == Some(handle) {
+            slot.0 = None;
+        }
+    }
+}
 
 /// Schedules reopening the Welcome Window if closing a Workspace leaves no other open windows
 /// and the user did not explicitly quit the app.
@@ -280,12 +334,19 @@ pub(crate) fn schedule_welcome_if_no_windows(closing_window: AnyWindowHandle, cx
 /// Initializes GPUI Kit, menus, global actions, and keyboard bindings for Quark.
 pub fn init_app(cx: &mut App) {
     gpui_kit::init(cx);
+    let initial_settings = Settings::load_from_path(&resolve_settings_path(cx)).unwrap_or_default();
+    let settings_entity = cx.new(|_| initial_settings);
+    cx.set_global(AppSettings(settings_entity));
+    cx.set_global(SettingsWindowHandle::default());
     cx.set_global(QuittingApp(false));
     refresh_app_menus(cx);
 
     cx.on_action(|_: &Quit, cx| {
         cx.set_global(QuittingApp(true));
         cx.quit();
+    });
+    cx.on_action(|_: &OpenSettings, cx| {
+        open_settings_window(cx);
     });
     cx.on_action(|_: &InstallCliLauncher, cx| {
         install_cli_launcher_action(cx);
@@ -415,21 +476,70 @@ pub fn refresh_app_menus(cx: &mut App) {
 /// Opens the centered Welcome / Launcher window on the last used display (if still connected).
 pub fn open_welcome_window(focus_pr_input: bool, cx: &mut App) {
     let display_id = load_last_display_id(cx);
+    let default_size = size(px(720.), px(620.));
+    let min_size = size(px(620.), px(440.));
     let window_options = WindowOptions {
         titlebar: Some(TitlebarOptions {
             title: Some("Quark".into()),
             ..Default::default()
         }),
         display_id,
-        window_bounds: Some(gpui_kit::WindowBounds::Windowed(
-            gpui_kit::Bounds::centered(display_id, size(px(720.), px(620.)), cx),
+        window_bounds: Some(resolve_window_bounds(
+            WindowKind::Welcome,
+            display_id,
+            default_size,
+            min_size,
+            cx,
         )),
-        window_min_size: Some(size(px(620.), px(440.))),
+        window_min_size: Some(min_size),
         ..Default::default()
     };
 
     gpui_kit::open_window(window_options, cx, move |window, cx| {
         cx.new(|cx| WelcomeView::new(focus_pr_input, window, cx))
+    })
+    .detach();
+}
+
+/// Opens the singleton native Settings Window, or focuses it if already open.
+pub fn open_settings_window(cx: &mut App) {
+    if let Some(existing) = cx.try_global::<SettingsWindowHandle>().and_then(|g| g.0)
+        && cx.windows().contains(&existing)
+    {
+        let _ = existing.update(cx, |_, window, _| {
+            window.activate_window();
+        });
+        return;
+    }
+
+    let display_id = active_display_id(cx).or_else(|| load_last_display_id(cx));
+    let default_size = size(px(780.), px(640.));
+    let min_size = size(px(640.), px(460.));
+    let window_options = WindowOptions {
+        titlebar: Some(TitlebarOptions {
+            title: Some("Settings".into()),
+            ..Default::default()
+        }),
+        display_id,
+        window_bounds: Some(resolve_window_bounds(
+            WindowKind::Settings,
+            display_id,
+            default_size,
+            min_size,
+            cx,
+        )),
+        window_min_size: Some(min_size),
+        ..Default::default()
+    };
+
+    gpui_kit::open_window(window_options, cx, |window, cx| {
+        let handle = window.window_handle();
+        if cx.has_global::<SettingsWindowHandle>() {
+            cx.global_mut::<SettingsWindowHandle>().0 = Some(handle);
+        } else {
+            cx.set_global(SettingsWindowHandle(Some(handle)));
+        }
+        cx.new(|cx| SettingsView::new(window, cx))
     })
     .detach();
 }
@@ -461,16 +571,22 @@ pub fn open_workspace_window_on_display(
     }
     refresh_app_menus(cx);
 
+    let default_size = size(px(1280.), px(820.));
+    let min_size = size(px(800.), px(520.));
     let window_options = WindowOptions {
         titlebar: Some(TitlebarOptions {
             title: Some("Quark".into()),
             ..Default::default()
         }),
         display_id,
-        window_bounds: Some(gpui_kit::WindowBounds::Windowed(
-            gpui_kit::Bounds::centered(display_id, size(px(1280.), px(820.)), cx),
+        window_bounds: Some(resolve_window_bounds(
+            WindowKind::Workspace,
+            display_id,
+            default_size,
+            min_size,
+            cx,
         )),
-        window_min_size: Some(size(px(800.), px(520.))),
+        window_min_size: Some(min_size),
         ..Default::default()
     };
 
@@ -492,9 +608,7 @@ fn active_display_id(cx: &mut App) -> Option<gpui_kit::DisplayId> {
         .and_then(|handle| display_id_for_handle(handle, cx))
 }
 
-const LAST_DISPLAY_FILE: &str = "last_display_uuid";
-
-pub(crate) fn save_last_display_uuid(window: &gpui_kit::Window, cx: &App) {
+pub(crate) fn save_window_geometry(kind: WindowKind, window: &gpui_kit::Window, cx: &App) {
     let Some(dir) = resolve_data_dir(cx) else {
         return;
     };
@@ -505,14 +619,80 @@ pub(crate) fn save_last_display_uuid(window: &gpui_kit::Window, cx: &App) {
     else {
         return;
     };
-    if std::fs::create_dir_all(&dir).is_ok() {
-        let _ = std::fs::write(dir.join(LAST_DISPLAY_FILE), uuid);
+    let wb = window.window_bounds();
+    let mode = match wb {
+        WindowBounds::Windowed(_) => WindowMode::Windowed,
+        WindowBounds::Maximized(_) => WindowMode::Maximized,
+        WindowBounds::Fullscreen(_) => WindowMode::Fullscreen,
+    };
+    let bounds = wb.get_bounds();
+    let saved = SavedWindowBounds {
+        x: f32::from(bounds.origin.x),
+        y: f32::from(bounds.origin.y),
+        width: f32::from(bounds.size.width),
+        height: f32::from(bounds.size.height),
+        mode,
+    };
+    if saved.width <= 0.0 || saved.height <= 0.0 {
+        return;
+    }
+
+    let mut store = WindowGeometryStore::load_or_default(&dir);
+    store.record(&uuid, kind, saved);
+    let _ = store.save(&dir);
+}
+
+fn resolve_window_bounds(
+    kind: WindowKind,
+    display_id: Option<gpui_kit::DisplayId>,
+    default_size: Size<Pixels>,
+    min_size: Size<Pixels>,
+    cx: &App,
+) -> WindowBounds {
+    let fallback = WindowBounds::centered(display_id, default_size, cx);
+    let Some(dir) = resolve_data_dir(cx) else {
+        return fallback;
+    };
+    let display = display_id
+        .and_then(|id| cx.find_display(id))
+        .or_else(|| cx.primary_display());
+    let Some(display) = display else {
+        return fallback;
+    };
+    let Ok(uuid) = display.uuid() else {
+        return fallback;
+    };
+    let store = WindowGeometryStore::load_or_default(&dir);
+    let Some(saved) = store.bounds_for(&uuid.to_string(), kind) else {
+        return fallback;
+    };
+    let visible = display.visible_bounds();
+    let Some(clamped) = clamp_window_bounds_to_display(
+        saved,
+        f32::from(visible.origin.x),
+        f32::from(visible.origin.y),
+        f32::from(visible.size.width),
+        f32::from(visible.size.height),
+        f32::from(min_size.width),
+        f32::from(min_size.height),
+    ) else {
+        return fallback;
+    };
+    let bounds = Bounds {
+        origin: point(px(clamped.x), px(clamped.y)),
+        size: size(px(clamped.width), px(clamped.height)),
+    };
+    match clamped.mode {
+        WindowMode::Windowed => WindowBounds::Windowed(bounds),
+        WindowMode::Maximized => WindowBounds::Maximized(bounds),
+        WindowMode::Fullscreen => WindowBounds::Fullscreen(bounds),
     }
 }
 
 fn load_last_display_id(cx: &App) -> Option<gpui_kit::DisplayId> {
     let dir = resolve_data_dir(cx)?;
-    let saved = std::fs::read_to_string(dir.join(LAST_DISPLAY_FILE)).ok()?;
+    let store = WindowGeometryStore::load_or_default(&dir);
+    let saved = store.last_display_uuid?;
     let saved = saved.trim();
     if saved.is_empty() {
         return None;

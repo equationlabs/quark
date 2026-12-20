@@ -22,16 +22,16 @@ use std::fs;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use gpui_kit::component::input::{EditorState, InputEvent, InputState, TextareaState};
+use gpui_kit::component::input::{EditorState, InputEvent, InputState, TabSize, TextareaState};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
     AppContext, Context, InteractiveElement, IntoElement, MouseButton, MouseMoveEvent,
     MouseUpEvent, ParentElement, Render, Styled, Window, div, px,
 };
 use quark_core::{
-    FileTree, ReviewStore, SearchOptions, SearchResults, Settings, SettingsEvent, SettingsWatcher,
-    SidebarPosition, WorkspaceEvent, WorkspaceState, WorkspaceWatcher, fuzzy_find_files,
-    remote_gitlab_state_dir, workspace_state_dir,
+    FileTree, ReviewStore, SearchOptions, SearchResults, Settings, SidebarPosition, WorkspaceEvent,
+    WorkspaceState, WorkspaceWatcher, fuzzy_find_files, remote_gitlab_state_dir,
+    workspace_state_dir,
 };
 use quark_forge::{ForgeKind, GitlabProjectSlug, detect_forge_from_remote_url};
 use quark_git::{
@@ -54,7 +54,6 @@ pub struct WorkspaceView {
     detected_forge: Option<ForgeKind>,
     gh_runner: crate::SharedGhRunner,
     glab_runner: crate::SharedGlabRunner,
-    settings_path: PathBuf,
     settings: Settings,
     palette: QuarkPalette,
     state_dir: Option<PathBuf>,
@@ -67,7 +66,6 @@ pub struct WorkspaceView {
     overlays: OverlayState,
     terminal: TerminalDrawerState,
     _workspace_watcher: Option<WorkspaceWatcher>,
-    _settings_watcher: Option<SettingsWatcher>,
 }
 
 impl WorkspaceView {
@@ -95,8 +93,7 @@ impl WorkspaceView {
 
         let gh_runner = crate::resolve_gh_runner(cx);
         let glab_runner = crate::resolve_glab_runner(cx);
-        let settings_path = crate::resolve_settings_path(cx);
-        let settings = Settings::load_from_path(&settings_path).unwrap_or_default();
+        let settings = crate::current_settings(cx);
         let detected_forge = if remote_repo.is_some() {
             Some(ForgeKind::GitHub)
         } else if remote_gitlab.is_some() {
@@ -146,7 +143,6 @@ impl WorkspaceView {
         } else {
             WorkspaceWatcher::new(&repo_root, 75).ok()
         };
-        let settings_watcher = SettingsWatcher::new(&settings_path).ok();
 
         let diff_target = DiffTarget::WorkingTree;
         let base_branch = if is_remote {
@@ -204,7 +200,6 @@ impl WorkspaceView {
             detected_forge,
             gh_runner,
             glab_runner,
-            settings_path,
             settings,
             palette,
             state_dir,
@@ -296,7 +291,6 @@ impl WorkspaceView {
                 cursor_last_toggle: Instant::now(),
             },
             _workspace_watcher: workspace_watcher,
-            _settings_watcher: settings_watcher,
         };
 
         view.wire_input_subscriptions(window, cx);
@@ -313,7 +307,13 @@ impl WorkspaceView {
             true
         });
         cx.observe_window_bounds(window, |_, window, cx| {
-            crate::save_last_display_uuid(window, cx);
+            crate::save_window_geometry(quark_core::WindowKind::Workspace, window, cx);
+        })
+        .detach();
+        let settings_entity = crate::app_settings_entity(cx);
+        cx.observe_in(&settings_entity, window, |view, entity, window, cx| {
+            let next = entity.read(cx).clone();
+            view.apply_settings(next, window, cx);
         })
         .detach();
         cx.observe(&self.editor.editor_state, |_view, _editor, cx| {
@@ -536,47 +536,58 @@ impl WorkspaceView {
             }
             cx.notify();
         }
+    }
 
-        let mut latest_settings: Option<Settings> = None;
-        let mut latest_invalid: Option<String> = None;
-        if let Some(watcher) = &self._settings_watcher {
-            while let Ok(event) = watcher.receiver().try_recv() {
-                match event {
-                    SettingsEvent::Reloaded(s) => {
-                        latest_settings = Some(s);
-                        latest_invalid = None;
-                    }
-                    SettingsEvent::Invalid { message } => {
-                        latest_invalid = Some(message);
-                    }
-                }
-            }
-        }
+    fn apply_settings(
+        &mut self,
+        new_settings: Settings,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let prev_inline = self.settings.editor.inline_pr_comments;
+        let prev_wrap = self.settings.editor.word_wrap;
+        let prev_tab_size = self.settings.editor.tab_size;
+        let prev_use_tabs = self.settings.editor.use_tabs;
+        let prev_indent_guides = self.settings.editor.indent_guides;
 
-        if let Some(new_settings) = latest_settings {
-            let prev_inline = self.settings.editor.inline_pr_comments;
-            self.settings = new_settings;
-            if !self.is_remote() {
-                self.detected_forge =
-                    detect_remote_url(&self.repo_root)
-                        .ok()
-                        .flatten()
-                        .and_then(|url| {
-                            detect_forge_from_remote_url(&url, &self.settings.gitlab_hosts)
-                        });
-            }
-            if self.settings.editor.inline_pr_comments != prev_inline {
-                self.editor.inline_pr_cards_enabled = self.settings.editor.inline_pr_comments;
-            }
-            self.palette = QuarkPalette::from_settings(&self.settings);
-            sync_gpui_theme(&self.settings, Some(window), cx);
-            self.sync_editor_pr_spacers(cx);
-            self.shell.status_message = Some("Settings reloaded".to_owned());
-            cx.notify();
-        } else if let Some(msg) = latest_invalid {
-            self.shell.status_message = Some(format!("Invalid settings.json: {msg}"));
-            cx.notify();
+        self.settings = new_settings;
+        if !self.is_remote() {
+            self.detected_forge = detect_remote_url(&self.repo_root)
+                .ok()
+                .flatten()
+                .and_then(|url| detect_forge_from_remote_url(&url, &self.settings.gitlab_hosts));
         }
+        if self.settings.editor.inline_pr_comments != prev_inline {
+            self.editor.inline_pr_cards_enabled = self.settings.editor.inline_pr_comments;
+        }
+        if self.settings.editor.word_wrap != prev_wrap {
+            let wrap = self.settings.editor.word_wrap;
+            self.editor.editor_state.update(cx, |editor, cx| {
+                editor.set_soft_wrap(wrap, window, cx);
+            });
+        }
+        if self.settings.editor.tab_size != prev_tab_size
+            || self.settings.editor.use_tabs != prev_use_tabs
+        {
+            let tab = TabSize {
+                tab_size: self.settings.editor.tab_size,
+                hard_tabs: self.settings.editor.use_tabs,
+            };
+            self.editor.editor_state.update(cx, |editor, cx| {
+                editor.set_tab_size(tab, cx);
+            });
+        }
+        if self.settings.editor.indent_guides != prev_indent_guides {
+            let guides = self.settings.editor.indent_guides;
+            self.editor.editor_state.update(cx, |editor, cx| {
+                editor.set_indent_guides(guides, window, cx);
+            });
+        }
+        self.palette = QuarkPalette::from_settings(&self.settings);
+        sync_gpui_theme(&self.settings, Some(window), cx);
+        self.sync_editor_pr_spacers(cx);
+        self.resize_terminal_if_open(window);
+        cx.notify();
     }
 
     pub(super) fn refresh_file_tree(&mut self) {
@@ -707,7 +718,6 @@ impl Render for WorkspaceView {
                 }),
             )
             .on_action(cx.listener(Self::on_toggle_sidebar))
-            .on_action(cx.listener(Self::on_open_settings))
             .on_action(cx.listener(Self::on_save_active_file))
             .on_action(cx.listener(Self::on_close_active_tab))
             .on_action(cx.listener(Self::on_close_window))
