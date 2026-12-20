@@ -346,6 +346,159 @@ impl ViewedFilesStore {
     }
 }
 
+/// Kind of top-level desktop window whose geometry is persisted per display.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum WindowKind {
+    Workspace,
+    Welcome,
+    Settings,
+}
+
+/// Window presentation mode persisted alongside bounds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum WindowMode {
+    #[default]
+    Windowed,
+    Maximized,
+    Fullscreen,
+}
+
+/// Saved window origin, size, and mode in logical pixels for a specific display.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct SavedWindowBounds {
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+    #[serde(default)]
+    pub mode: WindowMode,
+}
+
+/// Per-display saved window bounds grouped by window kind.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DisplayWindowBounds {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace: Option<SavedWindowBounds>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub welcome: Option<SavedWindowBounds>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub settings: Option<SavedWindowBounds>,
+}
+
+/// Persisted last-used monitor and per-monitor window geometry (`window_geometry.json`).
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WindowGeometryStore {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_display_uuid: Option<String>,
+    #[serde(default)]
+    pub displays: BTreeMap<String, DisplayWindowBounds>,
+}
+
+const WINDOW_GEOMETRY_FILE: &str = "window_geometry.json";
+const LEGACY_LAST_DISPLAY_FILE: &str = "last_display_uuid";
+
+impl WindowGeometryStore {
+    /// Loads `window_geometry.json` from `data_dir`, falling back to legacy `last_display_uuid`.
+    #[must_use]
+    pub fn load_or_default(data_dir: &Path) -> Self {
+        let mut store = match fs::read_to_string(data_dir.join(WINDOW_GEOMETRY_FILE)) {
+            Ok(raw) => serde_json::from_str(&raw).unwrap_or_default(),
+            Err(_) => Self::default(),
+        };
+        if store.last_display_uuid.is_none()
+            && let Ok(legacy) = fs::read_to_string(data_dir.join(LEGACY_LAST_DISPLAY_FILE))
+        {
+            let trimmed = legacy.trim();
+            if !trimmed.is_empty() {
+                store.last_display_uuid = Some(trimmed.to_owned());
+            }
+        }
+        store
+    }
+
+    /// Atomically persists `window_geometry.json` inside `data_dir`.
+    pub fn save(&self, data_dir: &Path) -> Result<(), CoreError> {
+        fs::create_dir_all(data_dir)?;
+        let target = data_dir.join(WINDOW_GEOMETRY_FILE);
+        let tmp = data_dir.join("window_geometry.json.tmp");
+        let json = serde_json::to_string_pretty(self)?;
+        fs::write(&tmp, json)?;
+        fs::rename(tmp, target)?;
+        Ok(())
+    }
+
+    /// Records the latest window bounds for `kind` on `display_uuid` and marks it as last used.
+    pub fn record(&mut self, display_uuid: &str, kind: WindowKind, bounds: SavedWindowBounds) {
+        self.last_display_uuid = Some(display_uuid.to_owned());
+        let entry = self.displays.entry(display_uuid.to_owned()).or_default();
+        match kind {
+            WindowKind::Workspace => entry.workspace = Some(bounds),
+            WindowKind::Welcome => entry.welcome = Some(bounds),
+            WindowKind::Settings => entry.settings = Some(bounds),
+        }
+    }
+
+    /// Looks up saved window bounds for `kind` on `display_uuid`.
+    #[must_use]
+    pub fn bounds_for(&self, display_uuid: &str, kind: WindowKind) -> Option<SavedWindowBounds> {
+        let entry = self.displays.get(display_uuid)?;
+        match kind {
+            WindowKind::Workspace => entry.workspace,
+            WindowKind::Welcome => entry.welcome,
+            WindowKind::Settings => entry.settings,
+        }
+    }
+}
+
+/// Clamps saved window bounds so the window stays visible and meets minimum size on a display.
+#[must_use]
+pub fn clamp_window_bounds_to_display(
+    saved: SavedWindowBounds,
+    display_x: f32,
+    display_y: f32,
+    display_w: f32,
+    display_h: f32,
+    min_w: f32,
+    min_h: f32,
+) -> Option<SavedWindowBounds> {
+    if !saved.x.is_finite()
+        || !saved.y.is_finite()
+        || !saved.width.is_finite()
+        || !saved.height.is_finite()
+        || !display_x.is_finite()
+        || !display_y.is_finite()
+        || !display_w.is_finite()
+        || !display_h.is_finite()
+        || display_w <= 0.0
+        || display_h <= 0.0
+        || saved.width <= 0.0
+        || saved.height <= 0.0
+    {
+        return None;
+    }
+
+    let min_width = min_w.max(0.0).min(display_w);
+    let min_height = min_h.max(0.0).min(display_h);
+    let width = saved.width.clamp(min_width, display_w);
+    let height = saved.height.clamp(min_height, display_h);
+    let max_x = (display_x + display_w - width).max(display_x);
+    let max_y = (display_y + display_h - height).max(display_y);
+    let x = saved.x.clamp(display_x, max_x);
+    let y = saved.y.clamp(display_y, max_y);
+
+    Some(SavedWindowBounds {
+        x,
+        y,
+        width,
+        height,
+        mode: saved.mode,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
@@ -519,5 +672,129 @@ mod tests {
         let mut mutable = reloaded_viewed;
         mutable.set_viewed(17, PathBuf::from("src/main.rs"), false);
         assert!(mutable.viewed_for(17).is_empty());
+    }
+
+    #[test]
+    fn window_geometry_store_persists_per_display_and_falls_back_to_legacy_uuid() {
+        let dir = tempdir().expect("tempdir");
+
+        std::fs::write(dir.path().join("last_display_uuid"), "legacy-monitor-1\n")
+            .expect("write legacy uuid");
+        let legacy = super::WindowGeometryStore::load_or_default(dir.path());
+        assert_eq!(
+            legacy.last_display_uuid.as_deref(),
+            Some("legacy-monitor-1")
+        );
+
+        let ws_bounds = super::SavedWindowBounds {
+            x: 100.0,
+            y: 80.0,
+            width: 1440.0,
+            height: 900.0,
+            mode: super::WindowMode::Windowed,
+        };
+        let welcome_bounds = super::SavedWindowBounds {
+            x: 320.0,
+            y: 200.0,
+            width: 720.0,
+            height: 620.0,
+            mode: super::WindowMode::Maximized,
+        };
+        let settings_bounds = super::SavedWindowBounds {
+            x: 1960.0,
+            y: 120.0,
+            width: 780.0,
+            height: 640.0,
+            mode: super::WindowMode::Fullscreen,
+        };
+
+        let mut store = legacy;
+        store.record("display-a", super::WindowKind::Workspace, ws_bounds);
+        store.record("display-a", super::WindowKind::Welcome, welcome_bounds);
+        store.record("display-b", super::WindowKind::Settings, settings_bounds);
+        store.save(dir.path()).expect("save window geometry");
+
+        let reloaded = super::WindowGeometryStore::load_or_default(dir.path());
+        assert_eq!(reloaded.last_display_uuid.as_deref(), Some("display-b"));
+        assert_eq!(
+            reloaded.bounds_for("display-a", super::WindowKind::Workspace),
+            Some(ws_bounds)
+        );
+        assert_eq!(
+            reloaded.bounds_for("display-a", super::WindowKind::Welcome),
+            Some(welcome_bounds)
+        );
+        assert_eq!(
+            reloaded.bounds_for("display-b", super::WindowKind::Settings),
+            Some(settings_bounds)
+        );
+        assert_eq!(
+            reloaded.bounds_for("display-b", super::WindowKind::Workspace),
+            None
+        );
+    }
+
+    #[test]
+    fn clamp_window_bounds_keeps_windows_on_display_and_rejects_invalid_values() {
+        let normal = super::SavedWindowBounds {
+            x: 100.0,
+            y: 100.0,
+            width: 1280.0,
+            height: 820.0,
+            mode: super::WindowMode::Windowed,
+        };
+        assert_eq!(
+            super::clamp_window_bounds_to_display(normal, 0.0, 25.0, 1920.0, 1055.0, 800.0, 520.0),
+            Some(normal)
+        );
+
+        // Oversized and off-screen window gets clamped into display visible bounds.
+        let oversized = super::SavedWindowBounds {
+            x: 2400.0,
+            y: -50.0,
+            width: 2600.0,
+            height: 1500.0,
+            mode: super::WindowMode::Maximized,
+        };
+        assert_eq!(
+            super::clamp_window_bounds_to_display(
+                oversized, 0.0, 25.0, 1440.0, 875.0, 800.0, 520.0
+            ),
+            Some(super::SavedWindowBounds {
+                x: 0.0,
+                y: 25.0,
+                width: 1440.0,
+                height: 875.0,
+                mode: super::WindowMode::Maximized,
+            })
+        );
+
+        // Invalid dimensions or NaN coordinates return None.
+        let invalid = super::SavedWindowBounds {
+            x: f32::NAN,
+            y: 0.0,
+            width: 800.0,
+            height: 600.0,
+            mode: super::WindowMode::Windowed,
+        };
+        assert_eq!(
+            super::clamp_window_bounds_to_display(invalid, 0.0, 0.0, 1440.0, 900.0, 800.0, 520.0),
+            None
+        );
+        assert_eq!(
+            super::clamp_window_bounds_to_display(
+                super::SavedWindowBounds {
+                    width: 0.0,
+                    ..normal
+                },
+                0.0,
+                0.0,
+                1440.0,
+                900.0,
+                800.0,
+                520.0
+            ),
+            None
+        );
     }
 }

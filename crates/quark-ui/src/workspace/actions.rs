@@ -1,13 +1,12 @@
 //! Global workspace keyboard/menu actions, zoom controls, and state persistence.
 
-use std::fs;
 use std::path::Path;
 
 use gpui_kit::{ClipboardItem, Context, Window};
 use quark_core::WorkspaceState;
 
 use crate::diff_view::format_diff_patch;
-use crate::{CloseWindow, OpenSettings, SidebarView, ToggleSidebar, ZoomIn, ZoomOut, ZoomReset};
+use crate::{CloseWindow, SidebarView, ToggleSidebar, ZoomIn, ZoomOut, ZoomReset};
 
 use super::WorkspaceView;
 
@@ -55,42 +54,6 @@ impl WorkspaceView {
         self.shell.sidebar_visible = !self.shell.sidebar_visible;
         self.persist_state();
         cx.notify();
-    }
-
-    pub(super) fn on_open_settings(
-        &mut self,
-        _: &OpenSettings,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if !self.settings_path.exists() {
-            if let Some(parent) = self.settings_path.parent()
-                && let Err(err) = fs::create_dir_all(parent)
-            {
-                self.shell.status_message =
-                    Some(format!("Failed to create settings directory: {err}"));
-                cx.notify();
-                return;
-            }
-            match serde_json::to_string_pretty(&self.settings) {
-                Ok(json) => {
-                    if let Err(err) = fs::write(&self.settings_path, json) {
-                        self.shell.status_message =
-                            Some(format!("Failed to create settings.json: {err}"));
-                        cx.notify();
-                        return;
-                    }
-                }
-                Err(err) => {
-                    self.shell.status_message =
-                        Some(format!("Failed to serialize settings.json: {err}"));
-                    cx.notify();
-                    return;
-                }
-            }
-        }
-        let path = self.settings_path.clone();
-        self.open_file_path(&path, window, cx);
     }
 
     pub(super) fn on_close_window(

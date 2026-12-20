@@ -171,6 +171,133 @@ impl Settings {
             Err(err) => Err(CoreError::Io(err)),
         }
     }
+
+    /// Atomically persists settings to `path` via a temporary sibling file and rename.
+    pub fn save_to_path(&self, path: &Path) -> Result<(), CoreError> {
+        let parent = path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        fs::create_dir_all(parent)?;
+
+        let file_name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("settings.json");
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        let tmp = parent.join(format!("{file_name}.tmp.{}.{nanos}", std::process::id()));
+        let json = serde_json::to_string_pretty(self)?;
+        if let Err(err) = fs::write(&tmp, json) {
+            let _ = fs::remove_file(&tmp);
+            return Err(CoreError::Io(err));
+        }
+        if let Err(err) = fs::rename(&tmp, path) {
+            let _ = fs::remove_file(&tmp);
+            return Err(CoreError::Io(err));
+        }
+        Ok(())
+    }
+}
+
+/// Validates and normalizes a `#RRGGBB` or `RRGGBB` hex accent color to uppercase `#RRGGBB`.
+#[must_use]
+pub fn normalize_hex_accent(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    let hex = trimmed.strip_prefix('#').unwrap_or(trimmed);
+    if hex.len() != 6 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    Some(format!("#{}", hex.to_ascii_uppercase()))
+}
+
+/// Clamps code/diff/terminal base font size to the supported range (`9..=28` pt).
+#[must_use]
+pub const fn clamp_font_size(size: u16) -> u16 {
+    if size < 9 {
+        9
+    } else if size > 28 {
+        28
+    } else {
+        size
+    }
+}
+
+/// Clamps line-height multiplier to `1.1..=2.2`, rounded to one decimal place.
+/// Non-finite values fall back to `1.5`.
+#[must_use]
+pub fn clamp_line_height(lh: f32) -> f32 {
+    if !lh.is_finite() {
+        return 1.5;
+    }
+    (lh.clamp(1.1, 2.2) * 10.0).round() / 10.0
+}
+
+/// Clamps editor tab size to `1..=8`.
+#[must_use]
+pub const fn clamp_tab_size(size: usize) -> usize {
+    if size < 1 {
+        1
+    } else if size > 8 {
+        8
+    } else {
+        size
+    }
+}
+
+/// Clamps Markdown preview max width (`0` = full width, otherwise `480..=2400` px).
+#[must_use]
+pub const fn clamp_markdown_max_width(width: u16) -> u16 {
+    if width == 0 {
+        0
+    } else if width < 480 {
+        480
+    } else if width > 2400 {
+        2400
+    } else {
+        width
+    }
+}
+
+/// Validates and normalizes a self-hosted GitLab hostname (e.g. `https://git.company.internal/` -> `git.company.internal`).
+#[must_use]
+pub fn normalize_gitlab_host(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let without_scheme = trimmed
+        .strip_prefix("https://")
+        .or_else(|| trimmed.strip_prefix("http://"))
+        .unwrap_or(trimmed);
+    let host = without_scheme.trim_end_matches('/').to_ascii_lowercase();
+    if host.is_empty()
+        || host.contains('/')
+        || host.contains('@')
+        || host.contains('?')
+        || host.contains('#')
+        || host.chars().any(char::is_whitespace)
+    {
+        return None;
+    }
+    if !host
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b':'))
+    {
+        return None;
+    }
+    let host_part = host.split(':').next().unwrap_or(&host);
+    if host_part.is_empty()
+        || host_part.starts_with('.')
+        || host_part.ends_with('.')
+        || host_part.starts_with('-')
+        || host_part.ends_with('-')
+        || (!host_part.contains('.') && host_part != "localhost")
+    {
+        return None;
+    }
+    Some(host)
 }
 
 /// Events emitted by [`SettingsWatcher`] on disk changes.
@@ -409,5 +536,88 @@ mod tests {
             parsed.gitlab_hosts,
             vec![String::from("git.company.internal")]
         );
+    }
+
+    #[test]
+    fn save_to_path_creates_dirs_round_trips_and_overwrites() {
+        let dir = tempdir().expect("tempdir");
+        let path = dir.path().join("nested").join("dir").join("settings.json");
+
+        let mut settings = Settings {
+            theme: ThemeMode::QuarkLight,
+            accent: String::from("#0284C7"),
+            sidebar_position: SidebarPosition::Left,
+            font_family: String::from("JetBrainsMono Nerd Font"),
+            font_ligatures: false,
+            font_size: 16,
+            line_height: 1.7,
+            markdown_preview_max_width: 0,
+            gitlab_hosts: vec![String::from("git.company.internal")],
+            ..Settings::default()
+        };
+        settings.editor.tab_size = 2;
+        settings.editor.use_tabs = true;
+        settings.editor.word_wrap = true;
+        settings.editor.relative_line_numbers = true;
+        settings.editor.indent_guides = false;
+        settings.editor.inline_pr_comments = false;
+
+        settings.save_to_path(&path).expect("save settings");
+        let loaded = Settings::load_from_path(&path).expect("reload settings");
+        assert_eq!(loaded, settings);
+
+        let defaults = Settings::default();
+        defaults.save_to_path(&path).expect("overwrite defaults");
+        let reloaded = Settings::load_from_path(&path).expect("reload defaults");
+        assert_eq!(reloaded, defaults);
+    }
+
+    #[test]
+    fn normalization_and_clamping_helpers_handle_edge_cases() {
+        assert_eq!(
+            super::normalize_hex_accent(" #38bdf8 "),
+            Some(String::from("#38BDF8"))
+        );
+        assert_eq!(
+            super::normalize_hex_accent("0284c7"),
+            Some(String::from("#0284C7"))
+        );
+        assert_eq!(super::normalize_hex_accent("#38B"), None);
+        assert_eq!(super::normalize_hex_accent("not-hex"), None);
+        assert_eq!(super::normalize_hex_accent("#GGGGGG"), None);
+
+        assert_eq!(super::clamp_font_size(2), 9);
+        assert_eq!(super::clamp_font_size(14), 14);
+        assert_eq!(super::clamp_font_size(64), 28);
+
+        assert_eq!(super::clamp_line_height(f32::NAN), 1.5);
+        assert_eq!(super::clamp_line_height(f32::INFINITY), 1.5);
+        assert_eq!(super::clamp_line_height(0.8), 1.1);
+        assert_eq!(super::clamp_line_height(1.56), 1.6);
+        assert_eq!(super::clamp_line_height(3.0), 2.2);
+
+        assert_eq!(super::clamp_tab_size(0), 1);
+        assert_eq!(super::clamp_tab_size(4), 4);
+        assert_eq!(super::clamp_tab_size(12), 8);
+
+        assert_eq!(super::clamp_markdown_max_width(0), 0);
+        assert_eq!(super::clamp_markdown_max_width(200), 480);
+        assert_eq!(super::clamp_markdown_max_width(1000), 1000);
+        assert_eq!(super::clamp_markdown_max_width(5000), 2400);
+
+        assert_eq!(
+            super::normalize_gitlab_host("  https://GIT.Company.Internal/ "),
+            Some(String::from("git.company.internal"))
+        );
+        assert_eq!(
+            super::normalize_gitlab_host("http://localhost:8080/"),
+            Some(String::from("localhost:8080"))
+        );
+        assert_eq!(super::normalize_gitlab_host(""), None);
+        assert_eq!(super::normalize_gitlab_host("git.co/group"), None);
+        assert_eq!(super::normalize_gitlab_host("user@git.company.com"), None);
+        assert_eq!(super::normalize_gitlab_host("notahost"), None);
+        assert_eq!(super::normalize_gitlab_host("git company.com"), None);
+        assert_eq!(super::normalize_gitlab_host("git.company.com?foo=1"), None);
     }
 }

@@ -18,7 +18,7 @@ use crate::assets::{FileIcon, forge_logo_path, resolve_file_icon};
 use crate::chrome::{self, ButtonTone, CONTROL_RADIUS, SHELL_GUTTER};
 use crate::language::{PreviewKind, detect_language};
 use crate::theme::{color, rgba_color, with_alpha};
-use crate::{OpenProjectSearch, OpenSettings, SidebarView, ToggleSidebar};
+use crate::{OpenProjectSearch, SidebarView, ToggleSidebar};
 
 use super::overlays::OverlayKind;
 use super::{WorkspaceView, format_byte_size, status_color};
@@ -289,8 +289,8 @@ impl WorkspaceView {
                     )
                     .child(
                         chrome::icon_button("titlebar-settings", p, false)
-                            .on_click(cx.listener(|view, _, window, cx| {
-                                view.on_open_settings(&OpenSettings, window, cx);
+                            .on_click(cx.listener(|_view, _, _, cx| {
+                                crate::open_settings_window(cx);
                             }))
                             .child(Icon::new(IconName::Settings).size(px(15.))),
                     )

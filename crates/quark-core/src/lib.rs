@@ -28,12 +28,14 @@ pub use search::{
 };
 pub use settings::{
     EditorSettings, Settings, SettingsEvent, SettingsWatcher, SidebarPosition, ThemeMode,
-    default_config_dir,
+    clamp_font_size, clamp_line_height, clamp_markdown_max_width, clamp_tab_size,
+    default_config_dir, normalize_gitlab_host, normalize_hex_accent,
 };
 pub use state::{
-    MAX_RECENT_WORKSPACES, RecentWorkspaceEntry, RecentWorkspaceTarget, RecentWorkspacesStore,
-    ViewedFilesStore, WorkspaceState, default_data_dir, format_display_path,
-    remote_gitlab_state_dir, workspace_hash, workspace_state_dir,
+    DisplayWindowBounds, MAX_RECENT_WORKSPACES, RecentWorkspaceEntry, RecentWorkspaceTarget,
+    RecentWorkspacesStore, SavedWindowBounds, ViewedFilesStore, WindowGeometryStore, WindowKind,
+    WindowMode, WorkspaceState, clamp_window_bounds_to_display, default_data_dir,
+    format_display_path, remote_gitlab_state_dir, workspace_hash, workspace_state_dir,
 };
 pub use tree::{FileNode, FileTree, resolve_safe_repo_path};
 pub use watcher::{WorkspaceEvent, WorkspaceWatcher};
