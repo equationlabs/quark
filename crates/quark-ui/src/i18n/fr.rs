@@ -122,6 +122,8 @@ pub(super) const STRINGS: Strings = Strings {
         hint_sidebar: "Barre latérale",
         hint_terminal: "Terminal",
         hint_settings: "Réglages",
+        lsp_outside_repo: "La définition est hors du dépôt",
+        lsp_no_diagnostics: "Aucun diagnostic dans ce fichier",
     },
     changes: ChangesStrings {
         commit_placeholder: "Message de commit...",

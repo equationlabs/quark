@@ -30,6 +30,7 @@ use quark_core::{
 use quark_forge::GitlabProjectSlug;
 use quark_github::{GhCommandOutput, GhCommandRunner, GithubError, ProcessGhRunner};
 use quark_gitlab::{GitlabError, GlabCommandOutput, GlabCommandRunner, ProcessGlabRunner};
+use quark_lsp::{LspConnection, LspError, LspServerLauncher, LspServerSpec, ProcessLspLauncher};
 
 use crate::settings::SettingsView;
 use crate::welcome::WelcomeView;
@@ -65,7 +66,10 @@ gpui_kit::actions!(
         ZoomIn,
         ZoomOut,
         ZoomReset,
-        DismissOverlay
+        DismissOverlay,
+        NavigateBack,
+        NextDiagnostic,
+        PrevDiagnostic
     ]
 );
 
@@ -203,6 +207,33 @@ impl GlabCommandRunner for MissingGlabStub {
     }
 }
 
+/// Shared, thread-safe LSP server launcher adapter (production [`ProcessLspLauncher`] by default).
+#[derive(Clone)]
+pub struct SharedLspLauncher(Arc<dyn LspServerLauncher>);
+
+impl SharedLspLauncher {
+    /// Creates a launcher that spawns locally installed language server binaries.
+    #[must_use]
+    pub fn process() -> Self {
+        Self(Arc::new(ProcessLspLauncher))
+    }
+
+    /// Creates a launcher backed by a custom [`LspServerLauncher`] (used for deterministic tests).
+    #[must_use]
+    pub fn custom<L>(launcher: L) -> Self
+    where
+        L: LspServerLauncher + 'static,
+    {
+        Self(Arc::new(launcher))
+    }
+}
+
+impl LspServerLauncher for SharedLspLauncher {
+    fn spawn(&self, spec: &LspServerSpec, root_dir: &Path) -> Result<LspConnection, LspError> {
+        self.0.spawn(spec, root_dir)
+    }
+}
+
 /// Optional runtime environment overrides stored as a GPUI [`Global`].
 ///
 /// Production builds use native OS storage and [`ProcessGhRunner`] / [`ProcessGlabRunner`];
@@ -214,6 +245,7 @@ pub struct QuarkEnv {
     pub settings_path: Option<PathBuf>,
     pub gh_runner: SharedGhRunner,
     pub glab_runner: SharedGlabRunner,
+    pub lsp_launcher: Option<SharedLspLauncher>,
     pub system_locale: Option<Locale>,
 }
 
@@ -230,8 +262,16 @@ impl QuarkEnv {
             settings_path: Some(settings_path),
             gh_runner,
             glab_runner: SharedGlabRunner::custom(MissingGlabStub),
+            lsp_launcher: None,
             system_locale: Some(Locale::En),
         }
+    }
+
+    /// Overrides the LSP server launcher on this isolated environment.
+    #[must_use]
+    pub fn with_lsp_launcher(mut self, lsp_launcher: SharedLspLauncher) -> Self {
+        self.lsp_launcher = Some(lsp_launcher);
+        self
     }
 
     /// Overrides the `glab` runner on this isolated environment.
@@ -285,6 +325,13 @@ pub(crate) fn resolve_gh_runner(cx: &App) -> SharedGhRunner {
 pub(crate) fn resolve_glab_runner(cx: &App) -> SharedGlabRunner {
     cx.try_global::<QuarkEnv>()
         .map_or_else(SharedGlabRunner::process, |env| env.glab_runner.clone())
+}
+
+pub(crate) fn resolve_lsp_launcher(cx: &App) -> Option<SharedLspLauncher> {
+    if let Some(env) = cx.try_global::<QuarkEnv>() {
+        return env.lsp_launcher.clone();
+    }
+    Some(SharedLspLauncher::process())
 }
 
 struct AppSettings(Entity<Settings>);
@@ -427,6 +474,14 @@ pub fn init_app(cx: &mut App) {
         KeyBinding::new("cmd-c", gpui_kit::component::input::Copy, Some("Terminal")),
         KeyBinding::new("cmd-v", gpui_kit::component::input::Paste, Some("Terminal")),
         KeyBinding::new("escape", DismissOverlay, None),
+        KeyBinding::new(
+            "f12",
+            gpui_kit::component::input::GoToDefinition,
+            Some("Input && mode == editor"),
+        ),
+        KeyBinding::new("ctrl--", NavigateBack, None),
+        KeyBinding::new("f8", NextDiagnostic, None),
+        KeyBinding::new("shift-f8", PrevDiagnostic, None),
     ]);
 }
 

@@ -32,6 +32,7 @@ Keep business logic decoupled from GPUI so core crates remain fast to compile an
 | `crates/quark-git` | Git status, branch detection, working-tree/staged & base-branch diffs (SHA-1 & SHA-256) | [docs/references/quark-git.md](docs/references/quark-git.md) |
 | `crates/quark-github` | `gh` CLI / GraphQL PR integration, remote PR review, `Viewed` state, bot detection | [docs/references/quark-github.md](docs/references/quark-github.md) |
 | `crates/quark-gitlab` | `glab` CLI / GraphQL MR integration, remote MR review, self-hosted & subgroup support | [docs/references/quark-gitlab.md](docs/references/quark-gitlab.md) |
+| `crates/quark-lsp` | Lightweight OS-agnostic LSP client, `Content-Length` codec, and built-in server registry | [docs/references/quark-lsp.md](docs/references/quark-lsp.md) |
 | `crates/quark-terminal` | OS-agnostic PTY terminal backend (`alacritty_terminal`) | [docs/references/quark-terminal.md](docs/references/quark-terminal.md) |
 | `crates/quark-ui` | GPUI / `gpui-kit` desktop window, themes, 3-view sidebar, Diff + Inline Threads, Markdown | [docs/references/quark-ui.md](docs/references/quark-ui.md) |
 | `crates/quark` | Desktop app entrypoint (`Quark.app` with optional single-path launcher `quark [path]`) | [docs/references/quark.md](docs/references/quark.md) |

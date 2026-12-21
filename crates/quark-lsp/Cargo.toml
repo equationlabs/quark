@@ -1,0 +1,22 @@
+[package]
+name = "quark-lsp"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+authors.workspace = true
+repository.workspace = true
+description = "Lightweight OS-agnostic LSP client and server registry for Quark (Milestone 32)."
+
+[dependencies]
+ignore.workspace = true
+lsp-types.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true
