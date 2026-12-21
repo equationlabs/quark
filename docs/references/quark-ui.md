@@ -5,7 +5,7 @@
 
 **Platform constraint:** Depends on macOS Apple Metal / CoreText / AppKit via `gpui-kit`, so it builds and tests on the macOS host (`make check-mac`, `make test-ui`).
 
-**Minimal Visibility Boundary:** Only the application launch surface (`SidebarView`, `LaunchConfig`, `LaunchTarget`, `SharedGhRunner`, `SharedGlabRunner`, `QuarkEnv`, `init_app`, `run`, `refresh_app_menus`, `open_welcome_window`, `open_settings_window`, `open_workspace_window`, `open_repository_picker`, `record_local_recent_and_refresh_menus`) is `pub`. Internal UI modules (`WelcomeView`, `SettingsView`, `WorkspaceView`) remain crate-private (`mod`) so `rustc` automatically detects dead code and integration E2E tests are enforced to be strictly black-box.
+**Minimal Visibility Boundary:** Only the application launch surface (`SidebarView`, `LaunchConfig`, `LaunchTarget`, `SharedGhRunner`, `SharedGlabRunner`, `SharedLspLauncher`, `QuarkEnv`, `init_app`, `run`, `refresh_app_menus`, `open_welcome_window`, `open_settings_window`, `open_workspace_window`, `open_repository_picker`, `record_local_recent_and_refresh_menus`) is `pub`. Internal UI modules (`WelcomeView`, `SettingsView`, `WorkspaceView`) remain crate-private (`mod`) so `rustc` automatically detects dead code and integration E2E tests are enforced to be strictly black-box.
 
 ---
 
@@ -33,6 +33,7 @@
 - `src/workspace/actions.rs` — Global workspace actions, zoom (`clamp_zoomed_font_size`), `persist_state`, and search/copy fallbacks.
 - `src/workspace/editor.rs` — `EditorWorkspaceState`, `OpenTab`, tab/file lifecycle, pure `format_byte_size` / `next_active_tab_after_close`, and `render_editor_area`.
 - `src/workspace/editor_pr_overlay.rs` — `PrThreadSpacerProvider`, pure spacer-row estimation, inline PR comment cards in the editor, and editor PR threads side panel.
+- `src/workspace/lsp.rs` — `LspWorkspaceState`, `DefinitionProvider` / `HoverProvider` adapters, deferred `ShowDocumentHandler` (strict repo-root boundary), debounced `didChange` sync, diagnostics counter & jump actions (`F12`, `Ctrl+-`, `F8`, `Shift+F8`), and graceful shutdown on drop.
 - `src/workspace/changes.rs` — `ChangesState`, `CommentDraft`, local review comments, Git staging/commit actions, diff find (`step_match_index`), and local `"Ask CLI to Review"` handoff.
   - `src/workspace/changes/sidebar.rs` — Changes sidebar, quick commit box, staged/unstaged file rows, and pending comments panel.
   - `src/workspace/changes/diff_view.rs` — Local inline/split diff viewer and local inline comment threads.

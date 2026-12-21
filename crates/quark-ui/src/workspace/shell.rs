@@ -835,6 +835,45 @@ impl WorkspaceView {
                     .items_center()
                     .gap_3()
                     .flex_shrink_0()
+                    .when(
+                        self.lsp.active_server_name.is_some()
+                            || self.lsp.error_count > 0
+                            || self.lsp.warning_count > 0,
+                        |el| {
+                            let diag_label =
+                                format!("✕ {}  ▲ {}", self.lsp.error_count, self.lsp.warning_count);
+                            let diag_color = if self.lsp.error_count > 0 {
+                                p.status_danger
+                            } else if self.lsp.warning_count > 0 {
+                                p.status_warning
+                            } else {
+                                p.text_muted
+                            };
+                            el.child(
+                                div()
+                                    .id("status-lsp-diagnostics")
+                                    .test_support()
+                                    .aria_label(SharedString::from(diag_label.clone()))
+                                    .cursor_pointer()
+                                    .text_color(color(diag_color))
+                                    .on_click(cx.listener(|view, _, window, cx| {
+                                        view.on_next_diagnostic(&crate::NextDiagnostic, window, cx);
+                                    }))
+                                    .child(diag_label),
+                            )
+                        },
+                    )
+                    .when_some(self.lsp.active_server_name.clone(), |el, server| {
+                        let server_label = format!("LSP: {server}");
+                        el.child(
+                            div()
+                                .id("status-lsp-server")
+                                .test_support()
+                                .aria_label(SharedString::from(server_label.clone()))
+                                .text_color(color(p.text_muted))
+                                .child(server_label),
+                        )
+                    })
                     .child(
                         div()
                             .id("status-bar-right")

@@ -5,6 +5,7 @@ mod changes;
 mod editor;
 mod editor_git_gutter;
 mod editor_pr_overlay;
+mod lsp;
 mod overlays;
 mod pull_requests;
 mod shell;
@@ -12,6 +13,7 @@ mod terminal;
 
 use changes::{ChangesState, status_color};
 use editor::{EditorWorkspaceState, format_byte_size};
+use lsp::LspWorkspaceState;
 use overlays::OverlayState;
 use pull_requests::{PrThreadFilter, PullRequestState};
 use shell::ShellState;
@@ -65,6 +67,7 @@ pub struct WorkspaceView {
     pull_requests: PullRequestState,
     overlays: OverlayState,
     terminal: TerminalDrawerState,
+    lsp: LspWorkspaceState,
     _workspace_watcher: Option<WorkspaceWatcher>,
 }
 
@@ -93,6 +96,7 @@ impl WorkspaceView {
 
         let gh_runner = crate::resolve_gh_runner(cx);
         let glab_runner = crate::resolve_glab_runner(cx);
+        let lsp_launcher = crate::resolve_lsp_launcher(cx);
         let settings = crate::current_settings(cx);
         let detected_forge = if remote_repo.is_some() {
             Some(ForgeKind::GitHub)
@@ -192,6 +196,7 @@ impl WorkspaceView {
         let terminal_focus = cx.focus_handle();
 
         let inline_pr_comments = settings.editor.inline_pr_comments;
+        let lsp = LspWorkspaceState::new(&repo_root, is_remote, lsp_launcher);
         let mut view = Self {
             repo_root,
             repo_name,
@@ -290,9 +295,11 @@ impl WorkspaceView {
                 cursor_visible: true,
                 cursor_last_toggle: Instant::now(),
             },
+            lsp,
             _workspace_watcher: workspace_watcher,
         };
 
+        view.attach_lsp_providers(cx);
         view.wire_input_subscriptions(window, cx);
         view.restore_persisted_tabs(persisted.open_files, persisted.active_file, window, cx);
         view.shell.focus.focus(window, cx);
@@ -319,6 +326,16 @@ impl WorkspaceView {
         cx.observe(&self.editor.editor_state, |_view, _editor, cx| {
             cx.notify();
         })
+        .detach();
+        cx.subscribe_in(
+            &self.editor.editor_state,
+            window,
+            |view, _state, event: &InputEvent, _window, cx| {
+                if matches!(event, InputEvent::Change) {
+                    view.lsp_schedule_did_change(cx);
+                }
+            },
+        )
         .detach();
 
         cx.subscribe_in(
@@ -514,6 +531,7 @@ impl WorkspaceView {
             self.terminal.cursor_last_toggle = Instant::now();
             cx.notify();
         }
+        self.poll_lsp(cx);
 
         let mut changed_paths = Vec::new();
         if let Some(watcher) = &self._workspace_watcher {
@@ -755,11 +773,20 @@ impl Render for WorkspaceView {
             .on_action(cx.listener(Self::on_search_fallback))
             .on_action(cx.listener(Self::on_copy_fallback))
             .on_action(cx.listener(Self::on_dismiss_overlay))
+            .on_action(cx.listener(Self::on_navigate_back))
+            .on_action(cx.listener(Self::on_next_diagnostic))
+            .on_action(cx.listener(Self::on_prev_diagnostic))
             .child(self.render_titlebar(cx))
             .child(body)
             .child(self.render_status_bar(cx))
             .when_some(self.overlays.active, |el, kind| {
                 el.child(self.render_overlay(kind, cx))
             })
+    }
+}
+
+impl Drop for WorkspaceView {
+    fn drop(&mut self) {
+        self.shutdown_lsp();
     }
 }

@@ -5,6 +5,18 @@ All notable changes to **Quark IDE** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.4.0] - 2026-12-21
+
+### Added
+- `crates/quark-lsp`: New OS-agnostic lightweight LSP client crate (`Content-Length` JSON-RPC 2.0 codec, built-in server registry for Rust/Go/TS/JS/Python/C/C++/PHP/Swift/Zig/Lua/Ruby, `file://` URI conversion, `LspServerLauncher` port with `ProcessLspLauncher` stdio adapter, lazy per-language `LspManager`, and diagnostics cache).
+- `crates/quark-lsp` (`symbol_fallback.rs`): Added zero-dependency lexical fallback (`find_symbol_definitions`, `extract_identifier_at`, `match_definition_in_line`, `related_extensions`) powered by `ignore::WalkBuilder` so *Go to Definition* works inside every local repository even when no host LSP server is installed.
+- `crates/quark-ui` (`workspace/lsp.rs`): Wired native `gpui-kit` `DefinitionProvider` (LSP-first with automatic lexical fallback), `HoverProvider` (when a host LSP server is present), deferred `ShowDocumentHandler` (enforcing the `repo_root` boundary), debounced `didChange` sync, `DiagnosticSet` updates, status bar server & clickable diagnostic indicators, and navigation actions (`F12`, `Cmd+Click`, `Ctrl+-`, `F8`, `Shift+F8`).
+- `crates/quark-ui/tests/e2e_lsp.rs`: Added 4 black-box E2E tests covering LSP diagnostics, *Go to Definition* + *Navigate Back*, outside-repository blocking, and zero-LSP fallback navigation.
+
+### Changed
+- `crates/quark-ui` (`lib.rs`, `i18n.rs`, `i18n/{en,es,it,de,fr}.rs`): Added `SharedLspLauncher` and `QuarkEnv::with_lsp_launcher` (defaulting isolated test environments to `None`), plus localized LSP status messages across all 5 languages.
+- `Makefile`, `AGENTS.md`, `ROADMAP.md`, & `docs/references/`: Added `quark-lsp` to `CORE_PKGS` and `audit-unsafe`, checked off `v1.4.0` (Milestone 32), added `docs/references/quark-lsp.md`, and updated `quark-ui.md`.
+
 ## [1.3.0] - 2026-12-20
 
 ### Added

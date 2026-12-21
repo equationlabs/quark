@@ -129,6 +129,8 @@ pub(crate) struct ShellStrings {
     pub hint_sidebar: &'static str,
     pub hint_terminal: &'static str,
     pub hint_settings: &'static str,
+    pub lsp_outside_repo: &'static str,
+    pub lsp_no_diagnostics: &'static str,
 }
 
 pub(crate) struct ChangesStrings {

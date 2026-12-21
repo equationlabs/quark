@@ -98,12 +98,16 @@ impl WorkspaceView {
                     tab.notice = None;
                 }
                 let lang = detect_language(path).map(|l| l.id);
+                let text_for_lsp = text.clone();
                 self.editor.editor_state.update(cx, |editor, cx| {
                     if let Some(lang_id) = lang {
                         editor.set_highlighter(lang_id, cx);
                     }
                     editor.set_value(text, window, cx);
                 });
+                if let Some(lang_id) = lang {
+                    self.lsp_did_open(path, lang_id, &text_for_lsp, window, cx);
+                }
                 self.shell.status_message = Some("Reloaded from disk".to_owned());
             }
             FileContent::Image { size_bytes } => {
@@ -203,10 +207,12 @@ impl WorkspaceView {
                     self.settings.editor.tab_size,
                 );
                 let lang = detect_language(&path).map_or("plain", |l| l.id);
+                let text_for_lsp = text.clone();
                 self.editor.editor_state.update(cx, |editor, cx| {
                     editor.set_highlighter(lang, cx);
                     editor.set_value(text, window, cx);
                 });
+                self.lsp_did_open(&path, lang, &text_for_lsp, window, cx);
             }
             FileContent::Image { size_bytes } => {
                 self.editor.tabs[idx].notice = None;
@@ -239,13 +245,15 @@ impl WorkspaceView {
         if idx >= self.editor.tabs.len() {
             return;
         }
-        self.editor.tabs.remove(idx);
+        let closed_path = self.editor.tabs.remove(idx).abs_path;
+        self.lsp_did_close(&closed_path, cx);
         match next_active_tab_after_close(self.editor.tabs.len(), idx) {
             None => {
                 self.editor.active_tab = None;
                 self.editor.editor_state.update(cx, |editor, cx| {
                     editor.set_value("", window, cx);
                 });
+                self.lsp_clear_active(cx);
                 self.sync_editor_pr_spacers(cx);
             }
             Some(next) => {
@@ -280,11 +288,12 @@ impl WorkspaceView {
             return;
         };
         let content = self.editor.editor_state.read(cx).value().to_string();
-        match fs::write(&safe_path, content) {
+        match fs::write(&safe_path, &content) {
             Ok(()) => {
                 if let Some(tab) = self.editor.tabs.get_mut(idx) {
                     tab.dirty = false;
                 }
+                self.lsp_did_save(&safe_path, &content, cx);
                 self.shell.status_message = Some(format!("Saved {saved_title}"));
             }
             Err(err) => {
