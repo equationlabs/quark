@@ -29,7 +29,8 @@
 `WorkspaceView` composes **6 cohesive domain sub-state structs** instead of flat fields and slices features vertically:
 
 - `src/workspace.rs` — Root `WorkspaceView`, decomposed `new()` (`wire_input_subscriptions`, `restore_persisted_tabs`, `trigger_initial_pr_refresh`), watcher polling (`WorkspaceWatcher` / `SettingsWatcher`), and top-level `Render::render`.
-- `src/workspace/shell.rs` — `ShellState`, titlebar with top Segmented Mode Switcher, collapsible file-tree sidebar, resize handle, status bar, and empty canvas.
+- `src/workspace/shell.rs` — `ShellState`, titlebar with top Segmented Mode Switcher, collapsible file-tree sidebar (with right-click context menu & drag-and-drop move wiring), resize handle, status bar, and empty canvas.
+- `src/workspace/file_ops.rs` — `FileOpsState`, `FileClipboardMode`/`FileClipboardEntry`, `DraggedTreeEntry`, pure helpers (`resolve_context_target_dir`, `default_create_parent_dir`, `resolve_delete_target`, `resolve_paste_target_dir`, `format_relative_posix_path`, `estimated_context_menu_height`, `tab_affected_by_delete`, `prune_expanded_dirs`, `clamp_context_menu_position`, `can_drop_entry`, `remap_moved_path`, `remap_expanded_dirs`), right-click context menu (New, Cut/Copy/Paste, Copy Relative Path, Reveal in Finder, Rename, Delete), modals, and safe move/copy/rename/delete orchestration with open-tab, highlighter & LSP path sync.
 - `src/workspace/actions.rs` — Global workspace actions, zoom (`clamp_zoomed_font_size`), `persist_state`, and search/copy fallbacks.
 - `src/workspace/editor.rs` — `EditorWorkspaceState`, `OpenTab`, tab/file lifecycle, pure `format_byte_size` / `next_active_tab_after_close`, and `render_editor_area`.
 - `src/workspace/editor_pr_overlay.rs` — `PrThreadSpacerProvider`, pure spacer-row estimation, inline PR comment cards in the editor, and editor PR threads side panel.
@@ -42,7 +43,7 @@
   - `src/workspace/pull_requests/review_panel.rs` — Expandable CI checks rollup panel and `Approve` / `Request Changes` / `Comment` review composer.
   - `src/workspace/pull_requests/diff_view.rs` — PR diff viewer, hunks, split cells, and inline new-comment composer.
   - `src/workspace/pull_requests/thread_card.rs` — PR thread filter bar (`All / Unresolved / Humans / Bots`) and native Markdown PR thread cards.
-- `src/workspace/overlays.rs` — `OverlayState`, `OverlayKind`, Fuzzy Finder (`Cmd+P`), and Project Search (`Cmd+Shift+F`).
+- `src/workspace/overlays.rs` — `OverlayState`, `OverlayKind` (including `CreateEntry`), Fuzzy Finder (`Cmd+P`), and Project Search (`Cmd+Shift+F`).
   - `src/workspace/overlays/branch_switcher.rs` — `SwitcherItem`, pure `filter_switcher_entries` / `build_switcher_items`, branch checkout, worktree switching, and switcher modal.
 - `src/workspace/terminal.rs` — `TerminalDrawerState`, pure `compute_terminal_cols`, PTY spawn/resize/restart, and terminal drawer rendering.
 

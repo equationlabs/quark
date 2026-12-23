@@ -132,3 +132,577 @@ fn files_view_rollback_restores_modified_file_on_disk(cx: &mut TestAppContext) {
     })
     .unwrap();
 }
+
+fn find_tree_node_index(window: &gpui_kit::Window, target_label: &str) -> usize {
+    for idx in 0..64 {
+        if let Some(node) = window.try_find(("tree-node", idx))
+            && node.label() == Some(target_label)
+        {
+            return idx;
+        }
+    }
+    panic!("tree node with label {target_label:?} not found");
+}
+
+#[gpui_kit::test]
+fn create_file_and_folder_via_shortcuts_and_auto_switch_to_files(cx: &mut TestAppContext) {
+    let env = IsolatedEnv::new();
+    let repo = TempGitRepo::new();
+    env.install(cx);
+
+    // Starts in default PullRequests view.
+    let handle = open_workspace(cx, LaunchConfig::local(repo.root()));
+
+    // Cmd+N automatically switches to Files mode and opens the New File modal.
+    cx.update_window(handle, |_, window, cx| {
+        window.press("cmd-n", cx);
+        let modal = window.find("create-entry-modal");
+        assert!(modal.visible());
+        assert!(
+            modal.bounds().size.height < gpui_kit::px(240.),
+            "create-entry modal should stay compact, got {:?}",
+            modal.bounds().size.height
+        );
+        window.input("notes.md", cx);
+        window.click("create-entry-confirm", cx);
+    })
+    .unwrap();
+    render_frame(cx, handle);
+
+    assert!(repo.root().join("notes.md").is_file());
+    cx.update_window(handle, |_, window, _| {
+        assert!(window.try_find("create-entry-modal").is_none());
+        assert_eq!(window.find(("tab", 0usize)).label(), Some("notes.md"));
+        let _ = find_tree_node_index(window, "notes.md");
+    })
+    .unwrap();
+
+    // Cmd+Alt+N creates a nested folder path directly from the modal.
+    cx.update_window(handle, |_, window, cx| {
+        window.press("cmd-alt-n", cx);
+        assert!(window.find("create-entry-modal").visible());
+        window.input("docs/guides", cx);
+        window.click("create-entry-confirm", cx);
+    })
+    .unwrap();
+    render_frame(cx, handle);
+
+    assert!(repo.root().join("docs/guides").is_dir());
+    cx.update_window(handle, |_, window, _| {
+        assert!(window.try_find("create-entry-modal").is_none());
+        let _ = find_tree_node_index(window, "docs");
+        let _ = find_tree_node_index(window, "docs/guides");
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn create_entries_via_right_click_context_menu_and_reject_overwrite(cx: &mut TestAppContext) {
+    let env = IsolatedEnv::new();
+    let repo = TempGitRepo::new();
+    let original_readme = repo.read_file("README.md");
+    env.install(cx);
+
+    let handle = open_workspace(cx, LaunchConfig::local(repo.root()));
+
+    cx.update_window(handle, |_, window, cx| {
+        window.click("mode-files", cx);
+    })
+    .unwrap();
+    render_frame(cx, handle);
+
+    // Right-click `src` folder -> New File... -> creates `src/helper.rs` and opens it in a tab.
+    cx.update_window(handle, |_, window, cx| {
+        let src_idx = find_tree_node_index(window, "src");
+        window.right_click(("tree-node", src_idx), cx);
+        assert!(window.find("file-context-menu").visible());
+        window.click("context-menu-new-file", cx);
+        assert!(window.find("create-entry-modal").visible());
+        window.input("helper.rs", cx);
+        window.click("create-entry-confirm", cx);
+    })
+    .unwrap();
+    render_frame(cx, handle);
+
+    assert!(repo.root().join("src/helper.rs").is_file());
+    cx.update_window(handle, |_, window, _| {
+        assert_eq!(window.find(("tab", 0usize)).label(), Some("helper.rs"));
+        let _ = find_tree_node_index(window, "src/helper.rs");
+    })
+    .unwrap();
+
+    // Right-click `src/helper.rs` file -> New Folder... -> creates sibling folder `src/sub`.
+    cx.update_window(handle, |_, window, cx| {
+        let helper_idx = find_tree_node_index(window, "src/helper.rs");
+        window.right_click(("tree-node", helper_idx), cx);
+        assert!(window.find("file-context-menu").visible());
+        window.click("context-menu-new-folder", cx);
+        assert!(window.find("create-entry-modal").visible());
+        window.input("sub", cx);
+        window.click("create-entry-confirm", cx);
+    })
+    .unwrap();
+    render_frame(cx, handle);
+
+    assert!(repo.root().join("src/sub").is_dir());
+
+    // Attempting to create an already-existing file (`README.md`) shows an error and never overwrites.
+    cx.update_window(handle, |_, window, cx| {
+        let readme_idx = find_tree_node_index(window, "README.md");
+        window.right_click(("tree-node", readme_idx), cx);
+        window.click("context-menu-new-file", cx);
+        window.input("README.md", cx);
+        window.click("create-entry-confirm", cx);
+        assert!(window.find("create-entry-error").visible());
+        window.click("create-entry-cancel", cx);
+        assert!(window.try_find("create-entry-modal").is_none());
+    })
+    .unwrap();
+
+    assert_eq!(repo.read_file("README.md"), original_readme);
+}
+
+#[gpui_kit::test]
+fn drag_and_drop_moves_file_folder_and_back_to_root(cx: &mut TestAppContext) {
+    let env = IsolatedEnv::new();
+    let repo = TempGitRepo::new();
+    repo.write_file("alpha/keep.txt", "keep");
+    repo.write_file("beta/placeholder.txt", "placeholder");
+    env.install(cx);
+
+    let handle = open_workspace(cx, LaunchConfig::local(repo.root()));
+
+    cx.update_window(handle, |_, window, cx| {
+        window.click("mode-files", cx);
+    })
+    .unwrap();
+    render_frame(cx, handle);
+
+    // Open README.md first so we can verify open-tab remapping after moving it.
+    cx.update_window(handle, |_, window, cx| {
+        let readme_idx = find_tree_node_index(window, "README.md");
+        window.click(("tree-node", readme_idx), cx);
+        assert_eq!(window.find(("tab", 0usize)).label(), Some("README.md"));
+    })
+    .unwrap();
+    render_frame(cx, handle);
+
+    // Drag README.md into `src`.
+    cx.update_window(handle, |_, window, cx| {
+        let readme_idx = find_tree_node_index(window, "README.md");
+        let src_idx = find_tree_node_index(window, "src");
+        window.drag_to(("tree-node", readme_idx), ("tree-node", src_idx), cx);
+    })
+    .unwrap();
+    render_frame(cx, handle);
+
+    assert!(!repo.root().join("README.md").exists());
+    assert!(repo.root().join("src/README.md").is_file());
+
+    // Saving the still-open tab should write to `src/README.md` (not recreate root `README.md`).
+    cx.update_window(handle, |_, window, cx| {
+        window.click("workspace-editor", cx);
+        window.press("cmd-s", cx);
+    })
+    .unwrap();
+    render_frame(cx, handle);
+    assert!(!repo.root().join("README.md").exists());
+    assert!(repo.root().join("src/README.md").is_file());
+
+    // Drag folder `alpha` into folder `beta`.
+    cx.update_window(handle, |_, window, cx| {
+        let alpha_idx = find_tree_node_index(window, "alpha");
+        let beta_idx = find_tree_node_index(window, "beta");
+        window.drag_to(("tree-node", alpha_idx), ("tree-node", beta_idx), cx);
+    })
+    .unwrap();
+    render_frame(cx, handle);
+
+    assert!(!repo.root().join("alpha").exists());
+    assert!(repo.root().join("beta/alpha/keep.txt").is_file());
+
+    // Drag `src/README.md` back onto empty space in `#file-tree-scroll` (repo root).
+    cx.update_window(handle, |_, window, cx| {
+        let moved_readme_idx = find_tree_node_index(window, "src/README.md");
+        let from = window
+            .find(("tree-node", moved_readme_idx))
+            .bounds()
+            .center();
+        let scroll_bounds = window.find("file-tree-scroll").bounds();
+        let empty_spot = gpui_kit::point(
+            scroll_bounds.center().x,
+            scroll_bounds.bottom() - gpui_kit::px(24.),
+        );
+        window.drag(from, empty_spot, cx);
+    })
+    .unwrap();
+    render_frame(cx, handle);
+
+    assert!(repo.root().join("README.md").is_file());
+    assert!(!repo.root().join("src/README.md").exists());
+}
+
+#[gpui_kit::test]
+fn file_creation_is_blocked_in_remote_workspace(cx: &mut TestAppContext) {
+    let env = IsolatedEnv::new();
+    env.install(cx);
+
+    let slug = quark_github::RepoSlug {
+        owner: "equationlabs".to_owned(),
+        name: "quark-demo".to_owned(),
+    };
+    let handle = open_workspace(cx, LaunchConfig::remote_github(slug, Some(42)));
+
+    cx.update_window(handle, |_, window, cx| {
+        window.press("cmd-n", cx);
+        assert!(window.try_find("create-entry-modal").is_none());
+        assert!(
+            window
+                .find("status-bar-note")
+                .label()
+                .is_some_and(|s| s.to_lowercase().contains("remote")),
+            "expected remote-disabled status message"
+        );
+        window.press("cmd-shift-backspace", cx);
+        assert!(window.try_find("delete-entry-modal").is_none());
+        assert!(
+            window
+                .find("status-bar-note")
+                .label()
+                .is_some_and(|s| s.to_lowercase().contains("remote")),
+            "expected remote-disabled status message on delete"
+        );
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn delete_file_and_folder_via_context_menu_and_shortcuts(cx: &mut TestAppContext) {
+    let env = IsolatedEnv::new();
+    let repo = TempGitRepo::new();
+    repo.write_file("tmp/sub/item.txt", "remove me");
+    env.install(cx);
+
+    let handle = open_workspace(cx, LaunchConfig::local(repo.root()));
+
+    cx.update_window(handle, |_, window, cx| {
+        window.click("mode-files", cx);
+    })
+    .unwrap();
+    render_frame(cx, handle);
+
+    // Right-clicking empty area of file tree must NOT show Delete.
+    cx.update_window(handle, |_, window, cx| {
+        let scroll_bounds = window.find("file-tree-scroll").bounds();
+        let offset = gpui_kit::point(
+            scroll_bounds.size.width / 2.0,
+            scroll_bounds.size.height - gpui_kit::px(24.),
+        );
+        window.click_with_options(
+            "file-tree-scroll",
+            gpui_kit::test::ClickOptions::new()
+                .with_button(gpui_kit::MouseButton::Right)
+                .with_offset(offset),
+            cx,
+        );
+        assert!(window.find("file-context-menu").visible());
+        assert!(window.try_find("context-menu-delete").is_none());
+        window.press("escape", cx);
+    })
+    .unwrap();
+
+    // Open README.md then delete it via right-click context menu.
+    cx.update_window(handle, |_, window, cx| {
+        let readme_idx = find_tree_node_index(window, "README.md");
+        window.click(("tree-node", readme_idx), cx);
+        assert_eq!(window.find(("tab", 0usize)).label(), Some("README.md"));
+        window.right_click(("tree-node", readme_idx), cx);
+        assert!(window.find("context-menu-delete").visible());
+        window.click("context-menu-delete", cx);
+        let modal = window.find("delete-entry-modal");
+        assert!(modal.visible());
+        assert!(
+            modal.bounds().size.height < gpui_kit::px(240.),
+            "delete-entry modal should stay compact, got {:?}",
+            modal.bounds().size.height
+        );
+        window.click("delete-entry-confirm", cx);
+    })
+    .unwrap();
+    render_frame(cx, handle);
+
+    assert!(!repo.root().join("README.md").exists());
+    cx.update_window(handle, |_, window, _| {
+        assert!(window.try_find(("tab", 0usize)).is_none());
+    })
+    .unwrap();
+
+    // Click folder `tmp` and press Cmd+Backspace to delete the folder and nested contents.
+    cx.update_window(handle, |_, window, cx| {
+        let tmp_idx = find_tree_node_index(window, "tmp");
+        window.click(("tree-node", tmp_idx), cx);
+        window.press("cmd-backspace", cx);
+        assert!(window.find("delete-entry-modal").visible());
+        window.click("delete-entry-confirm", cx);
+    })
+    .unwrap();
+    render_frame(cx, handle);
+
+    assert!(!repo.root().join("tmp").exists());
+
+    // Focus editor on `src/main.rs`: Cmd+Backspace must NOT trigger Delete modal;
+    // Cmd+Shift+Backspace MUST open the Delete modal.
+    cx.update_window(handle, |_, window, cx| {
+        let main_idx = find_tree_node_index(window, "src");
+        window.click(("tree-node", main_idx), cx);
+    })
+    .unwrap();
+    render_frame(cx, handle);
+    cx.update_window(handle, |_, window, cx| {
+        let main_idx = find_tree_node_index(window, "src/main.rs");
+        window.click(("tree-node", main_idx), cx);
+        window.click("workspace-editor", cx);
+        window.press("cmd-backspace", cx);
+        assert!(window.try_find("delete-entry-modal").is_none());
+        window.press("cmd-shift-backspace", cx);
+        assert!(window.find("delete-entry-modal").visible());
+        window.click("delete-entry-confirm", cx);
+    })
+    .unwrap();
+    render_frame(cx, handle);
+
+    assert!(!repo.root().join("src/main.rs").exists());
+}
+
+#[gpui_kit::test]
+fn rename_file_and_folder_via_context_menu_and_shortcut(cx: &mut TestAppContext) {
+    let env = IsolatedEnv::new();
+    let repo = TempGitRepo::new();
+    repo.write_file("other.txt", "keep");
+    let original_readme = repo.read_file("README.md");
+    env.install(cx);
+
+    let handle = open_workspace(cx, LaunchConfig::local(repo.root()));
+
+    cx.update_window(handle, |_, window, cx| {
+        window.click("mode-files", cx);
+    })
+    .unwrap();
+    render_frame(cx, handle);
+
+    // Right-clicking empty area must NOT show Rename.
+    cx.update_window(handle, |_, window, cx| {
+        let scroll_bounds = window.find("file-tree-scroll").bounds();
+        let offset = gpui_kit::point(
+            scroll_bounds.size.width / 2.0,
+            scroll_bounds.size.height - gpui_kit::px(24.),
+        );
+        window.click_with_options(
+            "file-tree-scroll",
+            gpui_kit::test::ClickOptions::new()
+                .with_button(gpui_kit::MouseButton::Right)
+                .with_offset(offset),
+            cx,
+        );
+        assert!(window.find("file-context-menu").visible());
+        assert!(window.try_find("context-menu-rename").is_none());
+        window.press("escape", cx);
+    })
+    .unwrap();
+
+    // Open README.md then rename to GUIDE.md via context menu.
+    cx.update_window(handle, |_, window, cx| {
+        let readme_idx = find_tree_node_index(window, "README.md");
+        window.click(("tree-node", readme_idx), cx);
+        assert_eq!(window.find(("tab", 0usize)).label(), Some("README.md"));
+        window.right_click(("tree-node", readme_idx), cx);
+        assert!(window.find("context-menu-rename").visible());
+        window.click("context-menu-rename", cx);
+        let modal = window.find("rename-entry-modal");
+        assert!(modal.visible());
+        assert!(
+            modal.bounds().size.height < gpui_kit::px(240.),
+            "rename-entry modal should stay compact, got {:?}",
+            modal.bounds().size.height
+        );
+        window.press("cmd-a", cx);
+        window.press("backspace", cx);
+        window.input("GUIDE.md", cx);
+        window.click("rename-entry-confirm", cx);
+    })
+    .unwrap();
+    render_frame(cx, handle);
+
+    assert!(!repo.root().join("README.md").exists());
+    assert!(repo.root().join("GUIDE.md").is_file());
+    assert_eq!(repo.read_file("GUIDE.md"), original_readme);
+    cx.update_window(handle, |_, window, cx| {
+        assert_eq!(window.find(("tab", 0usize)).label(), Some("GUIDE.md"));
+        window.click("workspace-editor", cx);
+        window.press("cmd-s", cx);
+    })
+    .unwrap();
+    render_frame(cx, handle);
+    assert!(!repo.root().join("README.md").exists());
+    assert!(repo.root().join("GUIDE.md").is_file());
+
+    // Attempting to rename GUIDE.md onto existing `other.txt` shows an error without overwriting.
+    cx.update_window(handle, |_, window, cx| {
+        let guide_idx = find_tree_node_index(window, "GUIDE.md");
+        window.right_click(("tree-node", guide_idx), cx);
+        window.click("context-menu-rename", cx);
+        window.press("cmd-a", cx);
+        window.press("backspace", cx);
+        window.input("other.txt", cx);
+        window.click("rename-entry-confirm", cx);
+        assert!(window.find("rename-entry-error").visible());
+        window.click("rename-entry-cancel", cx);
+    })
+    .unwrap();
+    assert_eq!(repo.read_file("other.txt"), "keep");
+    assert!(repo.root().join("GUIDE.md").is_file());
+
+    // Click folder `src` and press F2 to rename to `core_src`.
+    cx.update_window(handle, |_, window, cx| {
+        let src_idx = find_tree_node_index(window, "src");
+        window.click(("tree-node", src_idx), cx);
+        window.press("f2", cx);
+        assert!(window.find("rename-entry-modal").visible());
+        window.press("cmd-a", cx);
+        window.press("backspace", cx);
+        window.input("core_src", cx);
+        window.click("rename-entry-confirm", cx);
+    })
+    .unwrap();
+    render_frame(cx, handle);
+
+    assert!(!repo.root().join("src").exists());
+    assert!(repo.root().join("core_src/lib.rs").is_file());
+}
+
+#[gpui_kit::test]
+fn copy_cut_paste_copy_relative_path_and_reveal_in_finder(cx: &mut TestAppContext) {
+    let env = IsolatedEnv::new();
+    let repo = TempGitRepo::new();
+    let original_readme = repo.read_file("README.md");
+    env.install(cx);
+
+    let handle = open_workspace(cx, LaunchConfig::local(repo.root()));
+
+    cx.update_window(handle, |_, window, cx| {
+        window.click("mode-files", cx);
+    })
+    .unwrap();
+    render_frame(cx, handle);
+
+    // Copy + Paste README.md in the same root folder creates `README copy.md`.
+    cx.update_window(handle, |_, window, cx| {
+        let readme_idx = find_tree_node_index(window, "README.md");
+        window.click(("tree-node", readme_idx), cx);
+        window.press("cmd-c", cx);
+        window.press("cmd-v", cx);
+    })
+    .unwrap();
+    render_frame(cx, handle);
+    assert_eq!(repo.read_file("README.md"), original_readme);
+    assert_eq!(repo.read_file("README copy.md"), original_readme);
+
+    // Copy README.md via context menu and Paste into `src` folder.
+    cx.update_window(handle, |_, window, cx| {
+        let readme_idx = find_tree_node_index(window, "README.md");
+        window.right_click(("tree-node", readme_idx), cx);
+        window.click("context-menu-copy", cx);
+        let src_idx = find_tree_node_index(window, "src");
+        window.right_click(("tree-node", src_idx), cx);
+        assert!(window.find("context-menu-paste").visible());
+        window.click("context-menu-paste", cx);
+    })
+    .unwrap();
+    render_frame(cx, handle);
+    assert_eq!(repo.read_file("src/README.md"), original_readme);
+
+    // Copy folder `src` via context menu and paste into empty space -> `src copy/lib.rs`.
+    cx.update_window(handle, |_, window, cx| {
+        let src_idx = find_tree_node_index(window, "src");
+        window.right_click(("tree-node", src_idx), cx);
+        window.click("context-menu-copy", cx);
+        let scroll_bounds = window.find("file-tree-scroll").bounds();
+        let offset = gpui_kit::point(
+            scroll_bounds.size.width / 2.0,
+            scroll_bounds.size.height - gpui_kit::px(24.),
+        );
+        window.click_with_options(
+            "file-tree-scroll",
+            gpui_kit::test::ClickOptions::new()
+                .with_button(gpui_kit::MouseButton::Right)
+                .with_offset(offset),
+            cx,
+        );
+        window.click("context-menu-paste", cx);
+    })
+    .unwrap();
+    render_frame(cx, handle);
+    assert!(repo.root().join("src copy/lib.rs").is_file());
+
+    // Cut `README copy.md` and paste into `src` -> moved, original removed.
+    cx.update_window(handle, |_, window, cx| {
+        let copy_idx = find_tree_node_index(window, "README copy.md");
+        window.click(("tree-node", copy_idx), cx);
+        window.press("cmd-x", cx);
+        let src_idx = find_tree_node_index(window, "src");
+        window.click(("tree-node", src_idx), cx);
+        window.press("cmd-v", cx);
+    })
+    .unwrap();
+    render_frame(cx, handle);
+    assert!(!repo.root().join("README copy.md").exists());
+    assert!(repo.root().join("src/README copy.md").is_file());
+
+    // Copy Relative Path via context menu and via Cmd+Alt+C shortcut.
+    cx.update_window(handle, |_, window, cx| {
+        let lib_idx = find_tree_node_index(window, "src/lib.rs");
+        window.right_click(("tree-node", lib_idx), cx);
+        window.click("context-menu-copy-path", cx);
+    })
+    .unwrap();
+    assert_eq!(
+        cx.read_from_clipboard().and_then(|c| c.text()).as_deref(),
+        Some("src/lib.rs")
+    );
+
+    cx.update_window(handle, |_, window, cx| {
+        let lib_idx = find_tree_node_index(window, "src/lib.rs");
+        window.click(("tree-node", lib_idx), cx);
+        window.press("cmd-alt-c", cx);
+    })
+    .unwrap();
+    assert_eq!(
+        cx.read_from_clipboard().and_then(|c| c.text()).as_deref(),
+        Some("src/lib.rs")
+    );
+
+    // Reveal in Finder reports status cleanly without launching an OS window in isolated tests.
+    cx.update_window(handle, |_, window, cx| {
+        let lib_idx = find_tree_node_index(window, "src/lib.rs");
+        window.right_click(("tree-node", lib_idx), cx);
+        window.click("context-menu-reveal", cx);
+        assert!(
+            window
+                .find("status-bar-note")
+                .label()
+                .is_some_and(|s| s.contains("Finder")),
+            "expected Finder status message"
+        );
+    })
+    .unwrap();
+
+    // Focusing the editor must protect Cmd+C / Cmd+X / Cmd+V from duplicating files.
+    cx.update_window(handle, |_, window, cx| {
+        window.click("workspace-editor", cx);
+        window.press("cmd-c", cx);
+        window.press("cmd-v", cx);
+    })
+    .unwrap();
+    render_frame(cx, handle);
+    assert!(!repo.root().join("src/lib copy.rs").exists());
+}

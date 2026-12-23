@@ -127,6 +127,30 @@ impl WorkspaceView {
             cx.write_to_clipboard(ClipboardItem::new_string(patch));
             self.shell.status_message = Some(format!("Copied diff for {}", diff.path.display()));
             cx.notify();
+        } else if self.shell.active_view == SidebarView::Files {
+            self.copy_selected_tree_entry(cx);
+        }
+    }
+
+    pub(super) fn on_cut_fallback(
+        &mut self,
+        _: &gpui_kit::component::input::Cut,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.shell.active_view == SidebarView::Files {
+            self.cut_selected_tree_entry(cx);
+        }
+    }
+
+    pub(super) fn on_paste_fallback(
+        &mut self,
+        _: &gpui_kit::component::input::Paste,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.shell.active_view == SidebarView::Files {
+            self.paste_into_selected_tree_target(window, cx);
         }
     }
 }

@@ -1,5 +1,7 @@
 //! Error types for `quark-core`.
 
+use std::path::PathBuf;
+
 use thiserror::Error;
 
 /// Errors returned by core workspace, settings, tree, and watcher operations.
@@ -28,4 +30,20 @@ pub enum CoreError {
     /// Invalid search query or pattern.
     #[error("search error: {0}")]
     Search(String),
+
+    /// Invalid entry path for a workspace filesystem operation.
+    #[error("invalid path: {0}")]
+    InvalidEntryPath(String),
+
+    /// Resolved path escapes the repository root.
+    #[error("path escapes repository root")]
+    PathEscapesRepo,
+
+    /// Target path already exists.
+    #[error("path already exists: {}", .0.display())]
+    EntryAlreadyExists(PathBuf),
+
+    /// Attempted to move a directory into itself or one of its descendants.
+    #[error("cannot move a folder into itself or a subfolder")]
+    CannotMoveIntoSelf,
 }

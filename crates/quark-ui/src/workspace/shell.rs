@@ -1,14 +1,14 @@
 //! Workspace shell layout: titlebar, collapsible sidebar chrome, resize handle, status bar, and empty canvas.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
-    Context, InteractiveElement, IntoElement, MouseButton, MouseDownEvent, ParentElement,
-    SharedString, StatefulInteractiveElement, Styled, TestSupportExt as _, div, px,
+    AppContext as _, Context, InteractiveElement, IntoElement, MouseButton, MouseDownEvent,
+    ParentElement, SharedString, StatefulInteractiveElement, Styled, TestSupportExt as _, div, px,
 };
 use quark_core::{FileNode, ReviewComment, SidebarPosition};
 use quark_git::FileGitStatus;
@@ -20,6 +20,9 @@ use crate::language::{PreviewKind, detect_language};
 use crate::theme::{color, rgba_color, with_alpha};
 use crate::{OpenProjectSearch, SidebarView, ToggleSidebar};
 
+use super::file_ops::{
+    DraggedTreeEntry, can_drop_entry, drag_ghost_for, resolve_context_target_dir,
+};
 use super::overlays::OverlayKind;
 use super::{WorkspaceView, format_byte_size, status_color};
 
@@ -194,6 +197,7 @@ impl WorkspaceView {
                         let active = self.shell.active_view == view_kind;
                         chrome::segment_item(id, p, active)
                             .on_click(cx.listener(move |view, _, window, cx| {
+                                view.file_ops.context_menu = None;
                                 if view.shell.active_view == view_kind {
                                     view.shell.sidebar_visible = !view.shell.sidebar_visible;
                                 } else {
@@ -463,20 +467,57 @@ impl WorkspaceView {
                         .collect()
                 };
 
+                let drop_to_root_hint = crate::i18n::strings(self.settings.locale)
+                    .file_ops
+                    .drop_to_root_hint;
                 div()
                     .id("file-tree-scroll")
+                    .test_support()
+                    .aria_label(SharedString::from(drop_to_root_hint))
                     .flex_1()
                     .overflow_y_scroll()
                     .py_1()
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(|view, ev: &MouseDownEvent, _, cx| {
+                            view.open_file_context_menu(PathBuf::new(), None, ev.position, cx);
+                        }),
+                    )
+                    .drag_over::<DraggedTreeEntry>(move |style, dragged, _, _| {
+                        if can_drop_entry(&dragged.rel_path, Path::new("")) {
+                            style
+                                .bg(rgba_color(with_alpha(p.accent_brand, 0x0C)))
+                                .border_1()
+                                .border_color(rgba_color(p.accent_border))
+                        } else {
+                            style
+                        }
+                    })
+                    .on_drop(cx.listener(|view, dragged: &DraggedTreeEntry, window, cx| {
+                        view.move_tree_entry(&dragged.rel_path, Path::new(""), window, cx);
+                    }))
                     .children(visible_nodes.into_iter().enumerate().map(|(idx, node)| {
                         let indent = px((node.depth as f32) * 14.0 + 10.0);
                         let rel_path = node.path.clone();
                         let abs_path = self.repo_root.join(&node.path);
+                        let node_for_ctx = node.clone();
+                        let drag_payload = DraggedTreeEntry {
+                            rel_path: node.path.clone(),
+                            name: node.name.clone(),
+                            is_dir: node.is_dir,
+                        };
+                        let is_dir_node = node.is_dir;
+                        let drop_target_hover = node.path.clone();
+                        let drop_target = node.path.clone();
                         let is_active = self
                             .editor
                             .active_tab
                             .and_then(|i| self.editor.tabs.get(i))
                             .is_some_and(|t| t.abs_path == abs_path);
+                        let is_cut = self.file_ops.clipboard.as_ref().is_some_and(|clip| {
+                            clip.mode == super::file_ops::FileClipboardMode::Cut
+                                && clip.rel_path == node.path
+                        });
                         let badge = node.git_status.map(|s| (s.badge(), status_color(p, s)));
                         let dir_badge_color = if node.is_dir {
                             dir_statuses.get(&node.path).map(|s| status_color(p, *s))
@@ -527,6 +568,7 @@ impl WorkspaceView {
                                 }
                             })
                             .text_xs()
+                            .when(is_cut, |el| el.opacity(0.5))
                             .text_color(if let Some((_, badge_color)) = badge {
                                 color(badge_color)
                             } else if let Some(dir_color) = dir_badge_color {
@@ -540,7 +582,53 @@ impl WorkspaceView {
                             } else {
                                 color(p.text_primary)
                             })
+                            .on_mouse_down(
+                                MouseButton::Right,
+                                cx.listener(move |view, ev: &MouseDownEvent, _, cx| {
+                                    cx.stop_propagation();
+                                    let entry = (node_for_ctx.path.clone(), node_for_ctx.is_dir);
+                                    view.file_ops.selected_entry = Some(entry.clone());
+                                    let target = resolve_context_target_dir(Some(&node_for_ctx));
+                                    view.open_file_context_menu(
+                                        target,
+                                        Some(entry),
+                                        ev.position,
+                                        cx,
+                                    );
+                                }),
+                            )
+                            .when(!self.is_remote(), |el| {
+                                el.on_drag(drag_payload, move |dragged, _offset, _window, cx| {
+                                    let ghost = drag_ghost_for(dragged, p);
+                                    cx.new(move |_| ghost)
+                                })
+                            })
+                            .when(is_dir_node && !self.is_remote(), |el| {
+                                el.drag_over::<DraggedTreeEntry>(move |style, dragged, _, _| {
+                                    if can_drop_entry(&dragged.rel_path, &drop_target_hover) {
+                                        style
+                                            .bg(rgba_color(p.accent_tint))
+                                            .border_1()
+                                            .border_color(rgba_color(p.accent_border))
+                                    } else {
+                                        style
+                                    }
+                                })
+                                .on_drop(cx.listener(
+                                    move |view, dragged: &DraggedTreeEntry, window, cx| {
+                                        cx.stop_propagation();
+                                        view.move_tree_entry(
+                                            &dragged.rel_path,
+                                            &drop_target,
+                                            window,
+                                            cx,
+                                        );
+                                    },
+                                ))
+                            })
                             .on_click(cx.listener(move |view, _, window, cx| {
+                                view.file_ops.selected_entry =
+                                    Some((rel_path.clone(), node.is_dir));
                                 if node.is_dir {
                                     if !view.shell.expanded_dirs.remove(&rel_path) {
                                         view.shell.expanded_dirs.insert(rel_path.clone());
@@ -548,9 +636,11 @@ impl WorkspaceView {
                                             view.refresh_file_tree();
                                         }
                                     }
+                                    view.shell.focus.focus(window, cx);
                                     cx.notify();
                                 } else {
                                     view.open_file_path(&abs_path, window, cx);
+                                    view.shell.focus.focus(window, cx);
                                 }
                             }))
                             .child(

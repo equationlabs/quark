@@ -5,6 +5,20 @@ All notable changes to **Quark IDE** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.5.0] - 2026-12-23
+
+### Added
+- `crates/quark-core` (`fs_ops.rs`, `error.rs`): Added OS-agnostic, workspace-bounded filesystem operations (`CreateEntryKind`, `MoveOutcome`, `validate_relative_entry_path`, `create_workspace_entry`, `validate_move_entry`, `move_workspace_entry`, `validate_rename_entry`, `rename_workspace_entry`, `format_copy_name`, `copy_workspace_entry`, `validate_delete_entry`, `delete_workspace_entry`) with semantic `CoreError` variants, atomic `create_new(true)` creation, APFS case-only rename support, Finder-style copy suffixes, recursive directory copy skipping `.git` and symlinks, anti-overwrite collision guards, and symlink-escape blocking.
+- `crates/quark-ui` (`workspace/file_ops.rs`, `workspace/shell.rs`, `workspace/overlays.rs`, `workspace/actions.rs`, `lib.rs`): Added full **Files** view file & folder management — right-click Floating-Island context menu with macOS shortcut hints, application **File** menu actions and shortcuts (**New File...** `Cmd+N`, **New Folder...** `Cmd+Alt+N`, **Rename...** `F2`, **Delete...** `Cmd+Backspace` / `Cmd+Shift+Backspace`, **Cut / Copy / Paste** `Cmd+X` / `Cmd+C` / `Cmd+V`, **Copy Relative Path** `Cmd+Alt+C`, **Reveal in Finder** `Cmd+Alt+R`), drag-and-drop moves (file → folder, folder → folder, item → repo root), compact creation/rename/delete confirmation modals, and full open-tab, Tree-sitter highlighter & LSP (`didClose` / `didOpen`) path synchronization.
+- `crates/quark-ui` (`i18n.rs`, `i18n/{en,es,it,de,fr}.rs`): Added complete 5-locale translations (`FileOpsStrings` and `MenuStrings`) for all file management menus, modals, errors, and status bar feedback.
+- `crates/quark-ui/tests/e2e_files_and_editor.rs`: Added 7 black-box E2E regression tests covering shortcuts + auto-switch to *Files*, right-click context menu creation & overwrite rejection, drag-and-drop moves with open-tab save sync, rename, delete confirmation & editor shortcut protection, Cut/Copy/Paste + Copy Relative Path + Reveal in Finder, and remote workspace guards.
+
+### Fixed
+- `crates/quark-ui` (`workspace/overlays.rs`): Added `.items_start()` to `#workspace-overlay-backdrop` so compact modals size to their content instead of stretching vertically to the bottom of the window.
+
+### Changed
+- `ROADMAP.md` & `docs/references/`: Inserted `v1.5.0` (Milestone 33), shifted subsequent milestones to `v1.6.0`–`v1.10.0`, checked off `v1.5.0`, and updated `quark-core.md` and `quark-ui.md` references.
+
 ## [1.4.0] - 2026-12-21
 
 ### Added
