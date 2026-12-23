@@ -21,6 +21,13 @@
   - `format_review_request_for_agent()`, `ReviewRequestContext`, `ReviewRequestFile`, `ReviewRequestCheck` — serializes a PR or local branch diff into a structured `"Ask My CLI to Review"` prompt.
 - `src/tree.rs`:
   - `FileTree`, `FileNode` — `.gitignore`-aware directory scanner backed by `ignore::WalkBuilder`, supporting **"Modified Files Only"** filtering.
+- `src/fs_ops.rs`:
+  - `CreateEntryKind` (`File`, `Directory`), `MoveOutcome` — safe workspace-bounded file/folder creation and move primitives.
+  - `validate_relative_entry_path()`, `create_workspace_entry()` — rejects traversal, absolute paths, `.git`, NUL/backslashes, symlink escapes, and overwrites (`OpenOptions::create_new(true)`).
+  - `validate_move_entry()`, `move_workspace_entry()` — blocks moving a folder into itself/descendants, rejects symlinks and `.git`, detects same-parent no-ops, and refuses to overwrite existing destinations.
+  - `validate_rename_entry()`, `rename_workspace_entry()` — single-segment rename within the current directory, supporting case-only renames on APFS while refusing collisions, traversal, `.git`, and symlinks.
+  - `format_copy_name()`, `copy_workspace_entry()` — safe recursive copy with Finder-style copy suffixes, skipping `.git` and symlinks and blocking self-copies.
+  - `validate_delete_entry()`, `delete_workspace_entry()` — rejects repository root, traversal, `.git`, and symlinks, deleting files or directories safely within `repo_root`.
 - `src/watcher.rs`:
   - `WorkspaceWatcher`, `WorkspaceEvent` — debounced filesystem watcher for auto-reloading clean buffers and refreshing Git status.
 - `src/search.rs`:

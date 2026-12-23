@@ -13,6 +13,12 @@ pub(crate) struct MenuStrings {
     pub install_cli_launcher: &'static str,
     pub quit_quark: &'static str,
     pub file_menu: &'static str,
+    pub new_file: &'static str,
+    pub new_folder: &'static str,
+    pub rename_entry: &'static str,
+    pub delete_entry: &'static str,
+    pub copy_relative_path: &'static str,
+    pub reveal_in_finder: &'static str,
     pub welcome_window: &'static str,
     pub open_repository: &'static str,
     pub open_remote: &'static str,
@@ -159,6 +165,53 @@ pub(crate) struct TerminalStrings {
     pub restart: &'static str,
 }
 
+pub(crate) struct FileOpsStrings {
+    pub new_file: &'static str,
+    pub new_folder: &'static str,
+    pub create_file_title: &'static str,
+    pub create_folder_title: &'static str,
+    pub file_name_placeholder: &'static str,
+    pub folder_name_placeholder: &'static str,
+    pub target_location_label: &'static str,
+    pub repo_root_label: &'static str,
+    pub create_btn: &'static str,
+    pub cancel_btn: &'static str,
+    pub remote_disabled: &'static str,
+    pub err_invalid_path: &'static str,
+    pub err_already_exists: &'static str,
+    pub err_escapes_repo: &'static str,
+    pub err_cannot_move_into_self: &'static str,
+    pub status_created_file: &'static str,
+    pub status_created_folder: &'static str,
+    pub status_moved: &'static str,
+    pub drop_to_root_hint: &'static str,
+    pub delete_entry: &'static str,
+    pub delete_file_title: &'static str,
+    pub delete_folder_title: &'static str,
+    pub delete_file_warning: &'static str,
+    pub delete_folder_warning: &'static str,
+    pub delete_btn: &'static str,
+    pub status_deleted: &'static str,
+    pub no_entry_selected_to_delete: &'static str,
+    pub rename_entry: &'static str,
+    pub rename_file_title: &'static str,
+    pub rename_folder_title: &'static str,
+    pub rename_btn: &'static str,
+    pub status_renamed: &'static str,
+    pub no_entry_selected_to_rename: &'static str,
+    pub cut_entry: &'static str,
+    pub copy_entry: &'static str,
+    pub paste_entry: &'static str,
+    pub copy_relative_path: &'static str,
+    pub reveal_in_finder: &'static str,
+    pub status_copied_to_clipboard: &'static str,
+    pub status_cut_to_clipboard: &'static str,
+    pub status_pasted_copy: &'static str,
+    pub status_copied_path: &'static str,
+    pub status_revealed_in_finder: &'static str,
+    pub err_reveal_failed: &'static str,
+}
+
 pub(crate) struct Strings {
     pub menu: MenuStrings,
     pub welcome: WelcomeStrings,
@@ -168,6 +221,7 @@ pub(crate) struct Strings {
     pub pr: PrStrings,
     pub overlays: OverlayStrings,
     pub terminal: TerminalStrings,
+    pub file_ops: FileOpsStrings,
 }
 
 /// Returns the static translation catalog for `locale`.
@@ -211,6 +265,12 @@ mod tests {
         for locale in Locale::ALL {
             let s = strings(locale);
             assert!(!s.menu.app_settings.is_empty());
+            assert!(!s.menu.new_file.is_empty());
+            assert!(!s.menu.new_folder.is_empty());
+            assert!(!s.menu.rename_entry.is_empty());
+            assert!(!s.menu.delete_entry.is_empty());
+            assert!(!s.menu.copy_relative_path.is_empty());
+            assert!(!s.menu.reveal_in_finder.is_empty());
             assert!(!s.welcome.tagline.is_empty());
             assert!(!s.settings.window_title.is_empty());
             assert!(!s.settings.cat_appearance.is_empty());
@@ -221,6 +281,50 @@ mod tests {
             assert!(!s.pr.refresh.is_empty());
             assert!(!s.overlays.fuzzy_placeholder.is_empty());
             assert!(!s.terminal.title.is_empty());
+            assert!(!s.file_ops.new_file.is_empty());
+            assert!(!s.file_ops.new_folder.is_empty());
+            assert!(!s.file_ops.create_file_title.is_empty());
+            assert!(!s.file_ops.create_folder_title.is_empty());
+            assert!(!s.file_ops.file_name_placeholder.is_empty());
+            assert!(!s.file_ops.folder_name_placeholder.is_empty());
+            assert!(!s.file_ops.target_location_label.is_empty());
+            assert!(!s.file_ops.repo_root_label.is_empty());
+            assert!(!s.file_ops.create_btn.is_empty());
+            assert!(!s.file_ops.cancel_btn.is_empty());
+            assert!(!s.file_ops.remote_disabled.is_empty());
+            assert!(!s.file_ops.err_invalid_path.is_empty());
+            assert!(!s.file_ops.err_already_exists.is_empty());
+            assert!(!s.file_ops.err_escapes_repo.is_empty());
+            assert!(!s.file_ops.err_cannot_move_into_self.is_empty());
+            assert!(!s.file_ops.status_created_file.is_empty());
+            assert!(!s.file_ops.status_created_folder.is_empty());
+            assert!(!s.file_ops.status_moved.is_empty());
+            assert!(!s.file_ops.drop_to_root_hint.is_empty());
+            assert!(!s.file_ops.delete_entry.is_empty());
+            assert!(!s.file_ops.delete_file_title.is_empty());
+            assert!(!s.file_ops.delete_folder_title.is_empty());
+            assert!(!s.file_ops.delete_file_warning.is_empty());
+            assert!(!s.file_ops.delete_folder_warning.is_empty());
+            assert!(!s.file_ops.delete_btn.is_empty());
+            assert!(!s.file_ops.status_deleted.is_empty());
+            assert!(!s.file_ops.no_entry_selected_to_delete.is_empty());
+            assert!(!s.file_ops.rename_entry.is_empty());
+            assert!(!s.file_ops.rename_file_title.is_empty());
+            assert!(!s.file_ops.rename_folder_title.is_empty());
+            assert!(!s.file_ops.rename_btn.is_empty());
+            assert!(!s.file_ops.status_renamed.is_empty());
+            assert!(!s.file_ops.no_entry_selected_to_rename.is_empty());
+            assert!(!s.file_ops.cut_entry.is_empty());
+            assert!(!s.file_ops.copy_entry.is_empty());
+            assert!(!s.file_ops.paste_entry.is_empty());
+            assert!(!s.file_ops.copy_relative_path.is_empty());
+            assert!(!s.file_ops.reveal_in_finder.is_empty());
+            assert!(!s.file_ops.status_copied_to_clipboard.is_empty());
+            assert!(!s.file_ops.status_cut_to_clipboard.is_empty());
+            assert!(!s.file_ops.status_pasted_copy.is_empty());
+            assert!(!s.file_ops.status_copied_path.is_empty());
+            assert!(!s.file_ops.status_revealed_in_finder.is_empty());
+            assert!(!s.file_ops.err_reveal_failed.is_empty());
             assert!(copy_for_agent_count(locale, 3).contains("(3)"));
             assert!(reviewed_progress(locale, 2, 5).contains("2/5"));
         }

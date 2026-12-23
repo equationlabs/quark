@@ -5,6 +5,7 @@ mod changes;
 mod editor;
 mod editor_git_gutter;
 mod editor_pr_overlay;
+mod file_ops;
 mod lsp;
 mod overlays;
 mod pull_requests;
@@ -13,6 +14,7 @@ mod terminal;
 
 use changes::{ChangesState, status_color};
 use editor::{EditorWorkspaceState, format_byte_size};
+use file_ops::FileOpsState;
 use lsp::LspWorkspaceState;
 use overlays::OverlayState;
 use pull_requests::{PrThreadFilter, PullRequestState};
@@ -66,6 +68,7 @@ pub struct WorkspaceView {
     changes: ChangesState,
     pull_requests: PullRequestState,
     overlays: OverlayState,
+    file_ops: FileOpsState,
     terminal: TerminalDrawerState,
     lsp: LspWorkspaceState,
     _workspace_watcher: Option<WorkspaceWatcher>,
@@ -192,7 +195,11 @@ impl WorkspaceView {
         });
         let commit_message_input =
             cx.new(|cx| TextareaState::new(window, cx).placeholder("Commit message..."));
+        let create_input = cx
+            .new(|cx| InputState::new(window, cx).placeholder("e.g. helper.rs or utils/helper.rs"));
+        let rename_input = cx.new(|cx| InputState::new(window, cx));
         let workspace_focus = cx.focus_handle();
+        let delete_confirm_focus = cx.focus_handle();
         let terminal_focus = cx.focus_handle();
 
         let inline_pr_comments = settings.editor.inline_pr_comments;
@@ -286,6 +293,17 @@ impl WorkspaceView {
                 search_results: SearchResults::default(),
                 search_selected: 0,
                 search_error: None,
+            },
+            file_ops: FileOpsState {
+                context_menu: None,
+                selected_entry: None,
+                clipboard: None,
+                create_draft: None,
+                create_input,
+                rename_draft: None,
+                rename_input,
+                delete_draft: None,
+                delete_confirm_focus,
             },
             terminal: TerminalDrawerState {
                 visible: false,
@@ -427,6 +445,44 @@ impl WorkspaceView {
                 }
                 InputEvent::PressEnter { secondary, shift } => {
                     view.step_diff_find_match(!(*secondary || *shift), cx);
+                }
+                _ => {}
+            },
+        )
+        .detach();
+
+        cx.subscribe_in(
+            &self.file_ops.create_input,
+            window,
+            |view, _state, event: &InputEvent, window, cx| match event {
+                InputEvent::Change => {
+                    if let Some(draft) = &mut view.file_ops.create_draft
+                        && draft.error.take().is_some()
+                    {
+                        cx.notify();
+                    }
+                }
+                InputEvent::PressEnter { .. } => {
+                    view.confirm_create_entry(window, cx);
+                }
+                _ => {}
+            },
+        )
+        .detach();
+
+        cx.subscribe_in(
+            &self.file_ops.rename_input,
+            window,
+            |view, _state, event: &InputEvent, window, cx| match event {
+                InputEvent::Change => {
+                    if let Some(draft) = &mut view.file_ops.rename_draft
+                        && draft.error.take().is_some()
+                    {
+                        cx.notify();
+                    }
+                }
+                InputEvent::PressEnter { .. } => {
+                    view.confirm_rename_entry(window, cx);
                 }
                 _ => {}
             },
@@ -718,6 +774,7 @@ impl Render for WorkspaceView {
         }
 
         div()
+            .key_context("Workspace")
             .track_focus(&self.shell.focus)
             .relative()
             .size_full()
@@ -761,6 +818,12 @@ impl Render for WorkspaceView {
                 }),
             )
             .on_action(cx.listener(Self::on_toggle_sidebar))
+            .on_action(cx.listener(Self::on_new_file))
+            .on_action(cx.listener(Self::on_new_folder))
+            .on_action(cx.listener(Self::on_rename_entry))
+            .on_action(cx.listener(Self::on_delete_entry))
+            .on_action(cx.listener(Self::on_copy_relative_path))
+            .on_action(cx.listener(Self::on_reveal_in_finder))
             .on_action(cx.listener(Self::on_save_active_file))
             .on_action(cx.listener(Self::on_close_active_tab))
             .on_action(cx.listener(Self::on_close_window))
@@ -772,6 +835,8 @@ impl Render for WorkspaceView {
             .on_action(cx.listener(Self::on_zoom_reset))
             .on_action(cx.listener(Self::on_search_fallback))
             .on_action(cx.listener(Self::on_copy_fallback))
+            .on_action(cx.listener(Self::on_cut_fallback))
+            .on_action(cx.listener(Self::on_paste_fallback))
             .on_action(cx.listener(Self::on_dismiss_overlay))
             .on_action(cx.listener(Self::on_navigate_back))
             .on_action(cx.listener(Self::on_next_diagnostic))
@@ -781,6 +846,9 @@ impl Render for WorkspaceView {
             .child(self.render_status_bar(cx))
             .when_some(self.overlays.active, |el, kind| {
                 el.child(self.render_overlay(kind, cx))
+            })
+            .when(self.file_ops.context_menu.is_some(), |el| {
+                el.child(self.render_file_context_menu(window, cx))
             })
     }
 }

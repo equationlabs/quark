@@ -317,7 +317,7 @@ mod tests {
     fn sha1_repo_reports_branch_and_all_status_variants() {
         let dir = tempdir().expect("tempdir");
         let mut opts = RepositoryInitOptions::new();
-        opts.initial_head("main");
+        opts.initial_head("main").expect("initial_head");
         let repo = Repository::init_opts(dir.path(), &opts).expect("init sha1 repo");
 
         fs::write(dir.path().join("mod.rs"), "v1\n").expect("write mod.rs");
@@ -365,7 +365,7 @@ mod tests {
     fn sha256_repo_is_supported() {
         let dir = tempdir().expect("tempdir");
         let mut opts = RepositoryInitOptions::new();
-        opts.initial_head("main");
+        opts.initial_head("main").expect("initial_head");
         opts.object_format(ObjectFormat::Sha256);
         let repo = Repository::init_opts(dir.path(), &opts).expect("init sha256 repo");
 

@@ -25,6 +25,9 @@ pub(super) enum OverlayKind {
     FuzzyFinder,
     ProjectSearch,
     BranchSwitcher,
+    CreateEntry,
+    RenameEntry,
+    ConfirmDelete,
 }
 
 /// Modal navigation overlays: fuzzy finder, branch/worktree switcher, and project search.
@@ -83,11 +86,24 @@ impl WorkspaceView {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.overlays.active.is_some() {
+        if self.file_ops.context_menu.take().is_some() {
+            cx.notify();
+        } else if self.overlays.active.is_some() {
             self.overlays.active = None;
+            self.file_ops.create_draft = None;
+            self.file_ops.rename_draft = None;
+            self.file_ops.delete_draft = None;
             cx.notify();
         } else if self.changes.diff_find_open {
             self.changes.diff_find_open = false;
+            cx.notify();
+        } else if self
+            .file_ops
+            .clipboard
+            .as_ref()
+            .is_some_and(|c| c.mode == super::file_ops::FileClipboardMode::Cut)
+        {
+            self.file_ops.clipboard = None;
             cx.notify();
         }
     }
@@ -116,6 +132,9 @@ impl WorkspaceView {
             OverlayKind::FuzzyFinder => self.render_fuzzy_finder(cx),
             OverlayKind::ProjectSearch => self.render_project_search(cx),
             OverlayKind::BranchSwitcher => self.render_branch_switcher(cx),
+            OverlayKind::CreateEntry => self.render_create_entry_modal(cx),
+            OverlayKind::RenameEntry => self.render_rename_entry_modal(cx),
+            OverlayKind::ConfirmDelete => self.render_delete_confirm_modal(cx),
         };
 
         div()
@@ -124,10 +143,14 @@ impl WorkspaceView {
             .inset_0()
             .bg(rgba_color(p.overlay_scrim))
             .flex()
+            .items_start()
             .justify_center()
             .pt(px(64.))
             .on_click(cx.listener(|view, _, _, cx| {
                 view.overlays.active = None;
+                view.file_ops.create_draft = None;
+                view.file_ops.rename_draft = None;
+                view.file_ops.delete_draft = None;
                 cx.notify();
             }))
             .child(modal)
