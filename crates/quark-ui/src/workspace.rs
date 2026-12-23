@@ -231,6 +231,10 @@ impl WorkspaceView {
                 tabs: Vec::new(),
                 active_tab: None,
                 editor_state,
+                markdown_preview_state: cx
+                    .new(|cx| gpui_kit::component::text::TextViewState::markdown("", cx)),
+                markdown_preview_scroll: gpui_kit::ScrollHandle::new(),
+                pending_markdown_anchor: None,
                 zoom_offset: 0,
                 pr_threads_visible: false,
                 inline_pr_cards_enabled: inline_pr_comments,
@@ -343,6 +347,12 @@ impl WorkspaceView {
         .detach();
         cx.observe(&self.editor.editor_state, |_view, _editor, cx| {
             cx.notify();
+        })
+        .detach();
+        cx.observe(&self.editor.markdown_preview_state, |view, _state, cx| {
+            if view.editor.pending_markdown_anchor.is_some() {
+                view.try_apply_pending_markdown_anchor(cx);
+            }
         })
         .detach();
         cx.subscribe_in(
@@ -830,6 +840,8 @@ impl Render for WorkspaceView {
             .on_action(cx.listener(Self::on_open_fuzzy_finder))
             .on_action(cx.listener(Self::on_open_project_search))
             .on_action(cx.listener(Self::on_toggle_terminal))
+            .on_action(cx.listener(Self::on_move_tab_left))
+            .on_action(cx.listener(Self::on_move_tab_right))
             .on_action(cx.listener(Self::on_zoom_in))
             .on_action(cx.listener(Self::on_zoom_out))
             .on_action(cx.listener(Self::on_zoom_reset))

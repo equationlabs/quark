@@ -706,3 +706,375 @@ fn copy_cut_paste_copy_relative_path_and_reveal_in_finder(cx: &mut TestAppContex
     render_frame(cx, handle);
     assert!(!repo.root().join("src/lib copy.rs").exists());
 }
+
+#[gpui_kit::test]
+fn markdown_preview_internal_links_open_repo_documents_and_block_unsafe_targets(
+    cx: &mut TestAppContext,
+) {
+    let env = IsolatedEnv::new();
+    let repo = TempGitRepo::new();
+    repo.write_file("README.md", "[Guide](./docs/guide.md)\n");
+    repo.write_file("docs/guide.md", "[Main](../src/main.rs#L2)\n");
+    repo.write_file("src/main.rs", "fn a() {}\nfn b() {}\nfn c() {}\n");
+    repo.write_file("broken.md", "[Missing](./does-not-exist.md)\n");
+    repo.write_file("escape.md", "[Escape](../../etc/hosts)\n");
+    env.install(cx);
+
+    let handle = open_workspace(cx, LaunchConfig::local(repo.root()));
+
+    cx.update_window(handle, |_, window, cx| {
+        window.click("mode-files", cx);
+    })
+    .unwrap();
+    render_frame(cx, handle);
+
+    // Open README.md and toggle Preview.
+    cx.update_window(handle, |_, window, cx| {
+        let idx = find_tree_node_index(window, "README.md");
+        window.click(("tree-node", idx), cx);
+        window.click("editor-toggle-preview", cx);
+        assert!(window.find("editor-markdown-preview").visible());
+    })
+    .unwrap();
+    render_frame(cx, handle);
+
+    // Click `[Guide](./docs/guide.md)` -> opens guide.md as tab 1 in Markdown Preview mode.
+    cx.update_window(handle, |_, window, cx| {
+        window.click_at(
+            "editor-markdown-preview-body",
+            gpui_kit::point(gpui_kit::px(20.), gpui_kit::px(10.)),
+            cx,
+        );
+    })
+    .unwrap();
+    render_frame(cx, handle);
+
+    cx.update_window(handle, |_, window, _| {
+        assert_eq!(window.find(("tab", 1usize)).label(), Some("guide.md"));
+        assert!(window.find("editor-markdown-preview").visible());
+        assert!(
+            window
+                .find("status-bar-right")
+                .label()
+                .is_some_and(|s| s.contains("Markdown") && s.contains("Preview")),
+            "expected Markdown · Preview in status bar for linked guide.md"
+        );
+    })
+    .unwrap();
+
+    // Click `[Main](../src/main.rs#L2)` -> opens src/main.rs as tab 2 in Source mode at line 2.
+    cx.update_window(handle, |_, window, cx| {
+        window.click_at(
+            "editor-markdown-preview-body",
+            gpui_kit::point(gpui_kit::px(20.), gpui_kit::px(10.)),
+            cx,
+        );
+    })
+    .unwrap();
+    render_frame(cx, handle);
+
+    cx.update_window(handle, |_, window, _| {
+        assert_eq!(window.find(("tab", 2usize)).label(), Some("main.rs"));
+        assert!(window.try_find("editor-markdown-preview").is_none());
+        assert!(window.find("workspace-editor").visible());
+        assert!(
+            window
+                .find("status-bar-right")
+                .label()
+                .is_some_and(|s| s.contains("Ln 2")),
+            "expected status bar cursor on Ln 2, got {:?}",
+            window.find("status-bar-right").label()
+        );
+    })
+    .unwrap();
+
+    // Open broken.md, toggle Preview, click link -> status bar reports missing file.
+    cx.update_window(handle, |_, window, cx| {
+        let idx = find_tree_node_index(window, "broken.md");
+        window.click(("tree-node", idx), cx);
+        window.click("editor-toggle-preview", cx);
+    })
+    .unwrap();
+    render_frame(cx, handle);
+
+    cx.update_window(handle, |_, window, cx| {
+        window.click_at(
+            "editor-markdown-preview-body",
+            gpui_kit::point(gpui_kit::px(20.), gpui_kit::px(10.)),
+            cx,
+        );
+    })
+    .unwrap();
+    render_frame(cx, handle);
+
+    cx.update_window(handle, |_, window, _| {
+        assert!(window.try_find(("tab", 4usize)).is_none());
+        assert!(
+            window
+                .find("status-bar-note")
+                .label()
+                .is_some_and(|s| s.contains("Linked file not found")),
+            "expected not found message, got {:?}",
+            window.find("status-bar-note").label()
+        );
+    })
+    .unwrap();
+
+    // Open escape.md, toggle Preview, click link -> status bar blocks link outside repo.
+    cx.update_window(handle, |_, window, cx| {
+        let idx = find_tree_node_index(window, "escape.md");
+        window.click(("tree-node", idx), cx);
+        window.click("editor-toggle-preview", cx);
+    })
+    .unwrap();
+    render_frame(cx, handle);
+
+    cx.update_window(handle, |_, window, cx| {
+        window.click_at(
+            "editor-markdown-preview-body",
+            gpui_kit::point(gpui_kit::px(20.), gpui_kit::px(10.)),
+            cx,
+        );
+    })
+    .unwrap();
+    render_frame(cx, handle);
+
+    cx.update_window(handle, |_, window, _| {
+        assert!(window.try_find(("tab", 5usize)).is_none());
+        assert!(
+            window
+                .find("status-bar-note")
+                .label()
+                .is_some_and(|s| s.contains("Blocked link outside repository")),
+            "expected blocked message, got {:?}",
+            window.find("status-bar-note").label()
+        );
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn editor_tabs_reorder_by_drag_drop_keyboard_and_persist(cx: &mut TestAppContext) {
+    let env = IsolatedEnv::new();
+    let repo = TempGitRepo::new();
+    repo.write_file("alpha.rs", "pub fn alpha() {}\n");
+    repo.write_file("beta.rs", "pub fn beta() {}\n");
+    env.install(cx);
+
+    let handle = open_workspace(cx, LaunchConfig::local(repo.root()));
+
+    cx.update_window(handle, |_, window, cx| {
+        window.click("mode-files", cx);
+    })
+    .unwrap();
+    render_frame(cx, handle);
+
+    // Open 3 tabs in order: README.md, alpha.rs, beta.rs.
+    cx.update_window(handle, |_, window, cx| {
+        let r = find_tree_node_index(window, "README.md");
+        window.click(("tree-node", r), cx);
+        let a = find_tree_node_index(window, "alpha.rs");
+        window.click(("tree-node", a), cx);
+        let b = find_tree_node_index(window, "beta.rs");
+        window.click(("tree-node", b), cx);
+    })
+    .unwrap();
+    render_frame(cx, handle);
+
+    let tab_labels = |window: &gpui_kit::Window| -> Vec<String> {
+        (0usize..3)
+            .filter_map(|i| {
+                window
+                    .try_find(("tab", i))
+                    .and_then(|s| s.label().map(str::to_owned))
+            })
+            .collect()
+    };
+
+    cx.update_window(handle, |_, window, _| {
+        assert_eq!(tab_labels(window), vec!["README.md", "alpha.rs", "beta.rs"]);
+    })
+    .unwrap();
+
+    // Drag tab 2 (beta.rs) onto tab 0 (README.md).
+    cx.update_window(handle, |_, window, cx| {
+        window.drag_to(("tab", 2usize), ("tab", 0usize), cx);
+    })
+    .unwrap();
+    render_frame(cx, handle);
+
+    let state_dir = workspace_state_dir(&env.data_path(), &repo.root());
+    cx.update_window(handle, |_, window, _| {
+        assert_eq!(tab_labels(window), vec!["beta.rs", "README.md", "alpha.rs"]);
+    })
+    .unwrap();
+    let persisted = WorkspaceState::load(&state_dir).expect("load persisted workspace state");
+    assert_eq!(
+        persisted
+            .open_files
+            .iter()
+            .map(|p| p.to_string_lossy().into_owned())
+            .collect::<Vec<_>>(),
+        vec!["beta.rs", "README.md", "alpha.rs"]
+    );
+
+    // Drag tab 0 (beta.rs) to the trailing empty area of #tab-bar-strip.
+    cx.update_window(handle, |_, window, cx| {
+        let from = window.find(("tab", 0usize)).bounds().center();
+        let strip_bounds = window.find("tab-bar-strip").bounds();
+        let trailing = gpui_kit::point(
+            strip_bounds.right() - gpui_kit::px(16.),
+            strip_bounds.center().y,
+        );
+        window.drag(from, trailing, cx);
+    })
+    .unwrap();
+    render_frame(cx, handle);
+
+    cx.update_window(handle, |_, window, _| {
+        assert_eq!(tab_labels(window), vec!["README.md", "alpha.rs", "beta.rs"]);
+    })
+    .unwrap();
+
+    // Keyboard shortcuts: Cmd+Ctrl+Left and Cmd+Ctrl+Right move the active tab (beta.rs).
+    cx.update_window(handle, |_, window, cx| {
+        window.click("workspace-editor", cx);
+        window.press("cmd-ctrl-left", cx);
+    })
+    .unwrap();
+    render_frame(cx, handle);
+    cx.update_window(handle, |_, window, _| {
+        assert_eq!(tab_labels(window), vec!["README.md", "beta.rs", "alpha.rs"]);
+    })
+    .unwrap();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.press("cmd-ctrl-right", cx);
+    })
+    .unwrap();
+    render_frame(cx, handle);
+    cx.update_window(handle, |_, window, _| {
+        assert_eq!(tab_labels(window), vec!["README.md", "alpha.rs", "beta.rs"]);
+    })
+    .unwrap();
+
+    // Move left once more and verify persistence on reopen.
+    cx.update_window(handle, |_, window, cx| {
+        window.press("cmd-ctrl-left", cx);
+    })
+    .unwrap();
+    render_frame(cx, handle);
+
+    let reopened = open_workspace(cx, LaunchConfig::local(repo.root()));
+    cx.update_window(reopened, |_, window, cx| {
+        window.click("mode-files", cx);
+    })
+    .unwrap();
+    render_frame(cx, reopened);
+
+    cx.update_window(reopened, |_, window, _| {
+        assert_eq!(tab_labels(window), vec!["README.md", "beta.rs", "alpha.rs"]);
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn markdown_preview_toc_anchors_scroll_within_same_document_and_report_missing(
+    cx: &mut TestAppContext,
+) {
+    let env = IsolatedEnv::new();
+    let repo = TempGitRepo::new();
+    let mut long_doc = String::from("[Jump to Target](#target-section)\n\n");
+    for i in 0..60 {
+        long_doc.push_str(&format!("Filler paragraph number {i} for scrolling.\n\n"));
+    }
+    long_doc.push_str("## Target Section\n\nReached target.\n");
+    repo.write_file("README.md", &long_doc);
+    repo.write_file("missing_anchor.md", "[Nowhere](#does-not-exist)\n");
+    env.install(cx);
+
+    let handle = open_workspace(cx, LaunchConfig::local(repo.root()));
+
+    cx.update_window(handle, |_, window, cx| {
+        window.click("mode-files", cx);
+    })
+    .unwrap();
+    render_frame(cx, handle);
+
+    // Open README.md and toggle Preview.
+    cx.update_window(handle, |_, window, cx| {
+        let idx = find_tree_node_index(window, "README.md");
+        window.click(("tree-node", idx), cx);
+        window.click("editor-toggle-preview", cx);
+        assert!(window.find("editor-markdown-preview").visible());
+    })
+    .unwrap();
+    render_frame(cx, handle);
+
+    let y0 = cx
+        .update_window(handle, |_, window, _| {
+            window
+                .find("editor-markdown-preview-body")
+                .bounds()
+                .origin
+                .y
+        })
+        .unwrap();
+
+    // Click `[Jump to Target](#target-section)` -> scrolls in place without opening a new tab.
+    cx.update_window(handle, |_, window, cx| {
+        window.click_at(
+            "editor-markdown-preview-body",
+            gpui_kit::point(gpui_kit::px(20.), gpui_kit::px(10.)),
+            cx,
+        );
+    })
+    .unwrap();
+    render_frame(cx, handle);
+    render_frame(cx, handle);
+
+    cx.update_window(handle, |_, window, _| {
+        assert!(window.try_find(("tab", 1usize)).is_none());
+        let y1 = window
+            .find("editor-markdown-preview-body")
+            .bounds()
+            .origin
+            .y;
+        assert!(
+            y1 < y0 - gpui_kit::px(100.),
+            "expected preview body to scroll up past 100px: y0={y0:?}, y1={y1:?}"
+        );
+    })
+    .unwrap();
+
+    // Open missing_anchor.md, toggle Preview, click missing anchor -> status bar reports it.
+    cx.update_window(handle, |_, window, cx| {
+        let idx = find_tree_node_index(window, "missing_anchor.md");
+        window.click(("tree-node", idx), cx);
+        window.click("editor-toggle-preview", cx);
+    })
+    .unwrap();
+    render_frame(cx, handle);
+
+    cx.update_window(handle, |_, window, cx| {
+        window.click_at(
+            "editor-markdown-preview-body",
+            gpui_kit::point(gpui_kit::px(20.), gpui_kit::px(10.)),
+            cx,
+        );
+    })
+    .unwrap();
+    render_frame(cx, handle);
+
+    cx.update_window(handle, |_, window, _| {
+        assert!(
+            window
+                .find("status-bar-note")
+                .label()
+                .is_some_and(|s| s.contains("Section not found")),
+            "expected Section not found status message, got {:?}",
+            window.find("status-bar-note").label()
+        );
+    })
+    .unwrap();
+}

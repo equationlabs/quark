@@ -20,7 +20,7 @@
 - `src/chrome.rs` — Reusable Floating Islands UI primitives (`island`, `button`, `icon_button`, `segmented_track`, `segment_item`, `pill_badge`, `accent_card`, `overlay_card`).
 - `src/assets.rs` — Embedded SVG brand logos, GitHub/GitLab forge logos (`forge_logo_path`), Lucide icons, and language/file icon resolver (`QuarkAssets`, `resolve_file_icon`).
 - `src/language.rs` — Tree-sitter language detection, indentation detection, preview kind detection (`Markdown`, `Svg`, `RasterImage`), and safe file reader.
-- `src/markdown.rs` — Markdown normalization for native `TextView` preview and local/remote image URI resolution.
+- `src/markdown.rs` — Markdown normalization for native `TextView` preview, local/remote image URI resolution, and safe internal repository link resolution (`resolve_markdown_link_target`).
 - `src/diff_view.rs` — Shared pure diff helpers (`DiffMode`, `build_split_rows`, `extract_hunk_context`, `collect_diff_match_lines`, `format_diff_patch`).
 - `src/terminal_view.rs` — Pure PTY keystroke encoder (`keystroke_to_pty_bytes`), palette resolver, and clipboard snapshot formatter.
 - `src/http_client.rs` — `QuarkHttpClient` (`gpui_kit::http_client::HttpClient` adapter for remote images inside Markdown previews).
@@ -32,7 +32,7 @@
 - `src/workspace/shell.rs` — `ShellState`, titlebar with top Segmented Mode Switcher, collapsible file-tree sidebar (with right-click context menu & drag-and-drop move wiring), resize handle, status bar, and empty canvas.
 - `src/workspace/file_ops.rs` — `FileOpsState`, `FileClipboardMode`/`FileClipboardEntry`, `DraggedTreeEntry`, pure helpers (`resolve_context_target_dir`, `default_create_parent_dir`, `resolve_delete_target`, `resolve_paste_target_dir`, `format_relative_posix_path`, `estimated_context_menu_height`, `tab_affected_by_delete`, `prune_expanded_dirs`, `clamp_context_menu_position`, `can_drop_entry`, `remap_moved_path`, `remap_expanded_dirs`), right-click context menu (New, Cut/Copy/Paste, Copy Relative Path, Reveal in Finder, Rename, Delete), modals, and safe move/copy/rename/delete orchestration with open-tab, highlighter & LSP path sync.
 - `src/workspace/actions.rs` — Global workspace actions, zoom (`clamp_zoomed_font_size`), `persist_state`, and search/copy fallbacks.
-- `src/workspace/editor.rs` — `EditorWorkspaceState`, `OpenTab`, tab/file lifecycle, pure `format_byte_size` / `next_active_tab_after_close`, and `render_editor_area`.
+- `src/workspace/editor.rs` — `EditorWorkspaceState`, `OpenTab`, `DraggedEditorTab`, tab/file lifecycle, pure `format_byte_size` / `next_active_tab_after_close` / `reorder_tabs` / `should_activate_markdown_link`, keyboard/menu tab reordering (`MoveTabLeft` / `MoveTabRight`), internal Markdown link navigation (`open_markdown_link`), `render_tab_bar`, and `render_editor_area`.
 - `src/workspace/editor_pr_overlay.rs` — `PrThreadSpacerProvider`, pure spacer-row estimation, inline PR comment cards in the editor, and editor PR threads side panel.
 - `src/workspace/lsp.rs` — `LspWorkspaceState`, `DefinitionProvider` / `HoverProvider` adapters, deferred `ShowDocumentHandler` (strict repo-root boundary), debounced `didChange` sync, diagnostics counter & jump actions (`F12`, `Ctrl+-`, `F8`, `Shift+F8`), and graceful shutdown on drop.
 - `src/workspace/changes.rs` — `ChangesState`, `CommentDraft`, local review comments, Git staging/commit actions, diff find (`step_match_index`), and local `"Ask CLI to Review"` handoff.

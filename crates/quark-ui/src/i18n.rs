@@ -41,6 +41,8 @@ pub(crate) struct MenuStrings {
     pub view_menu: &'static str,
     pub toggle_sidebar: &'static str,
     pub toggle_terminal: &'static str,
+    pub move_tab_left: &'static str,
+    pub move_tab_right: &'static str,
     pub zoom_in: &'static str,
     pub zoom_out: &'static str,
     pub zoom_reset: &'static str,
@@ -137,6 +139,10 @@ pub(crate) struct ShellStrings {
     pub hint_settings: &'static str,
     pub lsp_outside_repo: &'static str,
     pub lsp_no_diagnostics: &'static str,
+    pub md_link_outside_repo: &'static str,
+    pub md_link_not_found: &'static str,
+    pub md_link_unsupported_scheme: &'static str,
+    pub md_anchor_not_found: &'static str,
 }
 
 pub(crate) struct ChangesStrings {
@@ -271,12 +277,18 @@ mod tests {
             assert!(!s.menu.delete_entry.is_empty());
             assert!(!s.menu.copy_relative_path.is_empty());
             assert!(!s.menu.reveal_in_finder.is_empty());
+            assert!(!s.menu.move_tab_left.is_empty());
+            assert!(!s.menu.move_tab_right.is_empty());
             assert!(!s.welcome.tagline.is_empty());
             assert!(!s.settings.window_title.is_empty());
             assert!(!s.settings.cat_appearance.is_empty());
             assert!(!s.settings.cat_typography.is_empty());
             assert!(!s.settings.cat_editor.is_empty());
             assert!(!s.shell.files.is_empty());
+            assert!(!s.shell.md_link_outside_repo.is_empty());
+            assert!(!s.shell.md_link_not_found.is_empty());
+            assert!(!s.shell.md_link_unsupported_scheme.is_empty());
+            assert!(!s.shell.md_anchor_not_found.is_empty());
             assert!(!s.changes.commit_placeholder.is_empty());
             assert!(!s.pr.refresh.is_empty());
             assert!(!s.overlays.fuzzy_placeholder.is_empty());
