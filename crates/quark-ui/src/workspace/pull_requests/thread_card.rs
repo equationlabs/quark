@@ -297,13 +297,34 @@ impl WorkspaceView {
                             .on_mouse_down(gpui_kit::MouseButton::Left, |_, _, cx| {
                                 cx.stop_propagation();
                             })
-                            .child(
+                            .child({
+                                let repo_root = self.repo_root.clone();
+                                let weak_view = cx.entity().downgrade();
                                 TextView::markdown(
                                     SharedString::from(format!("{id_prefix}-pr-md-{}", c.id)),
                                     c.body.clone(),
                                 )
-                                .selectable(true),
-                            ),
+                                .selectable(true)
+                                .on_link_click(
+                                    move |url, event, window, cx| {
+                                        if !crate::workspace::editor::should_activate_markdown_link(
+                                            event,
+                                        ) {
+                                            return;
+                                        }
+                                        let url_str = url.to_string();
+                                        let dir = repo_root.clone();
+                                        let weak = weak_view.clone();
+                                        window.defer(cx, move |window, cx| {
+                                            let _ = weak.update(cx, |view, cx| {
+                                                view.open_markdown_link(
+                                                    &dir, &url_str, true, window, cx,
+                                                );
+                                            });
+                                        });
+                                    },
+                                )
+                            }),
                     )
             }))
             .when(is_replying, |el| {

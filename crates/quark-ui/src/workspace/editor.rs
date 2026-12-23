@@ -5,27 +5,34 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use gpui_kit::component::input::{Editor, EditorState, Position};
-use gpui_kit::component::text::{TextView, TextViewStyle};
+use gpui_kit::component::text::{TextView, TextViewState, TextViewStyle};
 use gpui_kit::component::theme::ActiveTheme;
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
-    Context, Entity, HighlightStyle, InteractiveElement, IntoElement, ParentElement, SharedString,
-    StatefulInteractiveElement, StyleRefinement, Styled, TestSupportExt as _, Window, div, img, px,
-    rems,
+    AppContext as _, ClickEvent, Context, Entity, HighlightStyle, InteractiveElement, IntoElement,
+    MouseButton, ParentElement, Render, ScrollHandle, SharedString, StatefulInteractiveElement,
+    StyleRefinement, Styled, TestSupportExt as _, Window, div, img, point, px, rems,
 };
 use quark_github::PrReviewThread;
 
 use crate::chrome::{self, ButtonTone, CONTROL_RADIUS};
+use crate::i18n;
 use crate::language::{
     FileContent, IndentationInfo, PreviewKind, detect_indentation, detect_language,
     detect_preview_kind, read_file_for_editor,
 };
-use crate::markdown::{normalize_markdown_for_preview, resolve_markdown_image_source};
-use crate::theme::{color, hsla_color, rgba_color};
-use crate::{CloseActiveTab, SaveActiveFile, SidebarView};
+use crate::markdown::{
+    MarkdownLinkRejection, MarkdownLinkTarget, find_markdown_anchor_source_range,
+    normalize_markdown_for_preview, resolve_markdown_image_source, resolve_markdown_link_target,
+};
+use crate::theme::{QuarkPalette, color, hsla_color, rgba_color};
+use crate::{CloseActiveTab, MoveTabLeft, MoveTabRight, SaveActiveFile, SidebarView};
 
 use super::WorkspaceView;
 use super::actions::clamp_zoomed_font_size;
+use super::lsp::NavigationLocation;
+
+const MAX_NAV_BACK_STACK_LEN: usize = 50;
 
 /// An open file tab in the editor.
 #[derive(Debug, Clone)]
@@ -53,6 +60,9 @@ pub(super) struct EditorWorkspaceState {
     pub(super) tabs: Vec<OpenTab>,
     pub(super) active_tab: Option<usize>,
     pub(super) editor_state: Entity<EditorState>,
+    pub(super) markdown_preview_state: Entity<TextViewState>,
+    pub(super) markdown_preview_scroll: ScrollHandle,
+    pub(super) pending_markdown_anchor: Option<String>,
     pub(super) zoom_offset: i16,
     pub(super) pr_threads_visible: bool,
     pub(super) inline_pr_cards_enabled: bool,
@@ -79,6 +89,87 @@ pub(super) fn next_active_tab_after_close(
         None
     } else {
         Some(closed_idx.min(remaining_len - 1))
+    }
+}
+
+/// Payload carried while dragging an open editor tab to reorder it.
+#[derive(Clone, Debug)]
+struct DraggedEditorTab {
+    from_idx: usize,
+    title: String,
+    dirty: bool,
+}
+
+struct TabDragGhostView {
+    title: String,
+    dirty: bool,
+    palette: QuarkPalette,
+}
+
+impl Render for TabDragGhostView {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        let p = self.palette;
+        div()
+            .px_2p5()
+            .py_1()
+            .rounded(px(CONTROL_RADIUS))
+            .bg(color(p.bg_elevated))
+            .border_1()
+            .border_color(rgba_color(p.accent_border))
+            .shadow_md()
+            .flex()
+            .items_center()
+            .gap_1p5()
+            .text_xs()
+            .font_weight(gpui_kit::FontWeight::MEDIUM)
+            .text_color(color(p.text_primary))
+            .when(self.dirty, |el| {
+                el.child(
+                    div()
+                        .w(px(6.))
+                        .h(px(6.))
+                        .rounded_full()
+                        .bg(color(p.status_warning)),
+                )
+            })
+            .child(self.title.clone())
+    }
+}
+
+/// Moves the tab at `from_idx` to `to_idx` and returns the remapped `(active_tab, changed)`.
+pub(super) fn reorder_tabs<T>(
+    tabs: &mut Vec<T>,
+    active_tab: Option<usize>,
+    from_idx: usize,
+    to_idx: usize,
+) -> (Option<usize>, bool) {
+    if from_idx >= tabs.len() || to_idx >= tabs.len() || from_idx == to_idx {
+        return (active_tab, false);
+    }
+    let moved = tabs.remove(from_idx);
+    tabs.insert(to_idx, moved);
+    let next_active = active_tab.map(|active| {
+        if active == from_idx {
+            to_idx
+        } else if from_idx < to_idx && active > from_idx && active <= to_idx {
+            active - 1
+        } else if to_idx < from_idx && active >= to_idx && active < from_idx {
+            active + 1
+        } else {
+            active
+        }
+    });
+    (next_active, true)
+}
+
+/// Returns whether a click event should activate a link inside a Markdown preview.
+pub(super) fn should_activate_markdown_link(event: &ClickEvent) -> bool {
+    match event {
+        ClickEvent::Mouse(click) => {
+            matches!(click.up.button, MouseButton::Left | MouseButton::Middle)
+        }
+        ClickEvent::Keyboard(_) => true,
+        ClickEvent::Touch(click) => !click.long_press,
     }
 }
 
@@ -195,7 +286,14 @@ impl WorkspaceView {
         if idx >= self.editor.tabs.len() {
             return;
         }
+        let changed_tab = self.editor.active_tab != Some(idx);
         self.editor.active_tab = Some(idx);
+        if changed_tab {
+            self.editor
+                .markdown_preview_scroll
+                .set_offset(point(px(0.), px(0.)));
+            self.editor.pending_markdown_anchor = None;
+        }
         let path = self.editor.tabs[idx].abs_path.clone();
         match read_file_for_editor(&path) {
             FileContent::Text(text) => {
@@ -343,42 +441,233 @@ impl WorkspaceView {
         });
     }
 
-    pub(super) fn render_editor_area(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let p = self.palette;
-        let active_tab_ref = self
-            .editor
-            .active_tab
-            .and_then(|idx| self.editor.tabs.get(idx));
-        let active_notice = active_tab_ref.and_then(|t| t.notice.clone());
-        let active_preview_toggle = active_tab_ref.and_then(|t| match t.preview_kind {
-            Some(PreviewKind::Markdown | PreviewKind::Svg) => Some(t.preview_mode),
-            _ => None,
-        });
+    pub(super) fn move_tab(&mut self, from_idx: usize, to_idx: usize, cx: &mut Context<Self>) {
+        let (next_active, changed) = reorder_tabs(
+            &mut self.editor.tabs,
+            self.editor.active_tab,
+            from_idx,
+            to_idx,
+        );
+        if !changed {
+            return;
+        }
+        self.editor.active_tab = next_active;
+        self.persist_state();
+        cx.notify();
+    }
 
-        let active_rel_path = self
+    pub(super) fn on_move_tab_left(
+        &mut self,
+        _: &MoveTabLeft,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(idx) = self.editor.active_tab
+            && idx > 0
+        {
+            self.move_tab(idx, idx - 1, cx);
+        }
+    }
+
+    pub(super) fn on_move_tab_right(
+        &mut self,
+        _: &MoveTabRight,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(idx) = self.editor.active_tab
+            && idx + 1 < self.editor.tabs.len()
+        {
+            self.move_tab(idx, idx + 1, cx);
+        }
+    }
+
+    fn scroll_to_markdown_anchor(&mut self, anchor: &str, cx: &mut Context<Self>) {
+        self.editor.pending_markdown_anchor = Some(anchor.to_owned());
+        self.try_apply_pending_markdown_anchor(cx);
+    }
+
+    pub(super) fn try_apply_pending_markdown_anchor(&mut self, cx: &mut Context<Self>) {
+        let Some(anchor) = self.editor.pending_markdown_anchor.clone() else {
+            return;
+        };
+        let is_md_preview = self
             .editor
             .active_tab
             .and_then(|idx| self.editor.tabs.get(idx))
-            .and_then(|t| t.abs_path.strip_prefix(&self.repo_root).ok())
-            .map(Path::to_path_buf);
+            .is_some_and(|tab| {
+                tab.preview_mode && matches!(tab.preview_kind, Some(PreviewKind::Markdown))
+            });
+        if !is_md_preview {
+            self.editor.pending_markdown_anchor = None;
+            return;
+        }
 
-        let file_pr_threads: Vec<PrReviewThread> =
-            match (&self.pull_requests.selected, &active_rel_path) {
-                (Some(detail), Some(rel)) => detail
-                    .threads
-                    .iter()
-                    .filter(|t| &t.path == rel)
-                    .cloned()
-                    .collect(),
-                _ => Vec::new(),
-            };
-        let pr_number_for_tab = self
-            .pull_requests
-            .selected
-            .as_ref()
-            .map(|d| d.summary.number);
+        let md_text = self.editor.editor_state.read(cx).value().to_string();
+        let is_dark = matches!(self.settings.theme, quark_core::ThemeMode::QuarkDark);
+        let normalized_md = normalize_markdown_for_preview(&md_text, is_dark);
+        self.editor
+            .markdown_preview_state
+            .update(cx, |state, cx| state.set_text(&normalized_md, cx));
 
-        let tab_bar = div()
+        let Some(source_range) = find_markdown_anchor_source_range(&normalized_md, &anchor) else {
+            self.editor.pending_markdown_anchor = None;
+            let label = i18n::strings(self.settings.locale)
+                .shell
+                .md_anchor_not_found;
+            self.shell.status_message = Some(format!("{label}: #{anchor}"));
+            cx.notify();
+            return;
+        };
+
+        let revealed = self.editor.markdown_preview_state.update(cx, |state, cx| {
+            let rendered_range = state.rendered_text().range_for_source(source_range)?;
+            state
+                .reveal_range(rendered_range.start..rendered_range.start, cx)
+                .ok()
+        });
+        if revealed.is_some() {
+            self.editor.pending_markdown_anchor = None;
+            cx.notify();
+        }
+    }
+
+    pub(super) fn open_markdown_link(
+        &mut self,
+        base_dir: &Path,
+        uri: &str,
+        prefer_preview: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let target = resolve_markdown_link_target(base_dir, &self.repo_root, uri);
+        if self.is_remote() {
+            match target {
+                MarkdownLinkTarget::External(url) => cx.open_url(&url),
+                MarkdownLinkTarget::Anchor(_) => {}
+                MarkdownLinkTarget::Rejected(MarkdownLinkRejection::UnsupportedScheme) => {
+                    self.shell.status_message = Some(
+                        i18n::strings(self.settings.locale)
+                            .shell
+                            .md_link_unsupported_scheme
+                            .to_owned(),
+                    );
+                    cx.notify();
+                }
+                _ => {
+                    self.shell.status_message = Some(
+                        i18n::strings(self.settings.locale)
+                            .shell
+                            .md_link_outside_repo
+                            .to_owned(),
+                    );
+                    cx.notify();
+                }
+            }
+            return;
+        }
+
+        match target {
+            MarkdownLinkTarget::External(url) => {
+                cx.open_url(&url);
+            }
+            MarkdownLinkTarget::Anchor(anchor) => {
+                self.scroll_to_markdown_anchor(&anchor, cx);
+            }
+            MarkdownLinkTarget::LocalFile { path, line, anchor } => {
+                let current_path = self
+                    .editor
+                    .active_tab
+                    .and_then(|idx| self.editor.tabs.get(idx))
+                    .map(|tab| tab.abs_path.clone());
+                if let Some(current_path) = &current_path {
+                    let cursor = self.editor.editor_state.read(cx).cursor_position();
+                    self.lsp.back_stack.push(NavigationLocation {
+                        path: current_path.clone(),
+                        line: cursor.line,
+                        character: cursor.character,
+                    });
+                    if self.lsp.back_stack.len() > MAX_NAV_BACK_STACK_LEN {
+                        self.lsp.back_stack.remove(0);
+                    }
+                }
+                self.shell.active_view = SidebarView::Files;
+                self.open_file_path(&path, window, cx);
+                if current_path.as_deref() != Some(path.as_path()) {
+                    self.editor
+                        .markdown_preview_scroll
+                        .set_offset(point(px(0.), px(0.)));
+                }
+                if let Some(line_num) = line {
+                    if let Some(idx) = self.editor.active_tab
+                        && let Some(tab) = self.editor.tabs.get_mut(idx)
+                    {
+                        tab.preview_mode = false;
+                    }
+                    let pos = Position::new(line_num.saturating_sub(1), 0);
+                    self.editor.editor_state.update(cx, |state, cx| {
+                        state.set_cursor_position(pos, window, cx);
+                    });
+                    self.sync_editor_pr_spacers(cx);
+                } else {
+                    if prefer_preview
+                        && let Some(idx) = self.editor.active_tab
+                        && let Some(tab) = self.editor.tabs.get_mut(idx)
+                        && matches!(
+                            tab.preview_kind,
+                            Some(PreviewKind::Markdown | PreviewKind::Svg)
+                        )
+                    {
+                        tab.preview_mode = true;
+                        self.sync_editor_pr_spacers(cx);
+                    }
+                    if let Some(anchor_id) = anchor {
+                        self.scroll_to_markdown_anchor(&anchor_id, cx);
+                    }
+                }
+                cx.notify();
+            }
+            MarkdownLinkTarget::LocalDirectory(dir) => {
+                if let Ok(rel) = dir.strip_prefix(&self.repo_root) {
+                    let rel_buf = rel.to_path_buf();
+                    let mut cursor = rel_buf.as_path();
+                    while !cursor.as_os_str().is_empty() {
+                        self.shell.expanded_dirs.insert(cursor.to_path_buf());
+                        match cursor.parent() {
+                            Some(parent) => cursor = parent,
+                            None => break,
+                        }
+                    }
+                    self.file_ops.selected_entry = Some((rel_buf, true));
+                    self.shell.active_view = SidebarView::Files;
+                    self.shell.sidebar_visible = true;
+                    cx.notify();
+                }
+            }
+            MarkdownLinkTarget::Rejected(reason) => {
+                let t = &i18n::strings(self.settings.locale).shell;
+                self.shell.status_message = Some(match reason {
+                    MarkdownLinkRejection::OutsideRepo => t.md_link_outside_repo.to_owned(),
+                    MarkdownLinkRejection::NotFound => format!("{}: {uri}", t.md_link_not_found),
+                    MarkdownLinkRejection::UnsupportedScheme => {
+                        t.md_link_unsupported_scheme.to_owned()
+                    }
+                });
+                cx.notify();
+            }
+        }
+    }
+
+    fn render_tab_bar(
+        &self,
+        active_preview_toggle: Option<bool>,
+        file_pr_threads: &[PrReviewThread],
+        pr_number_for_tab: Option<u64>,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let p = self.palette;
+
+        div()
             .h(px(36.))
             .w_full()
             .px_2()
@@ -392,22 +681,36 @@ impl WorkspaceView {
             .overflow_x_hidden()
             .child(
                 div()
+                    .id("tab-bar-strip")
+                    .test_support()
                     .h_full()
                     .flex_1()
                     .min_w_0()
                     .flex()
                     .items_center()
                     .gap_1()
-                    .overflow_x_hidden()
+                    .overflow_x_scroll()
+                    .on_drop(
+                        cx.listener(|view, dragged: &DraggedEditorTab, _window, cx| {
+                            let last_idx = view.editor.tabs.len().saturating_sub(1);
+                            view.move_tab(dragged.from_idx, last_idx, cx);
+                        }),
+                    )
                     .children(self.editor.tabs.iter().enumerate().map(|(idx, tab)| {
                         let is_active = self.editor.active_tab == Some(idx);
                         let is_dirty = tab.dirty;
                         let title = tab.title.clone();
+                        let drag_payload = DraggedEditorTab {
+                            from_idx: idx,
+                            title: title.clone(),
+                            dirty: is_dirty,
+                        };
 
                         div()
                             .id(("tab", idx))
                             .test_support()
                             .aria_label(SharedString::from(title.clone()))
+                            .flex_shrink_0()
                             .h(px(26.))
                             .px_2p5()
                             .rounded(px(CONTROL_RADIUS))
@@ -444,6 +747,30 @@ impl WorkspaceView {
                             } else {
                                 color(p.text_muted)
                             })
+                            .on_drag(drag_payload, move |dragged, _offset, _window, cx| {
+                                let ghost = TabDragGhostView {
+                                    title: dragged.title.clone(),
+                                    dirty: dragged.dirty,
+                                    palette: p,
+                                };
+                                cx.new(move |_| ghost)
+                            })
+                            .drag_over::<DraggedEditorTab>(move |style, dragged, _, _| {
+                                if dragged.from_idx == idx {
+                                    return style;
+                                }
+                                if dragged.from_idx < idx {
+                                    style.border_r_2().border_color(color(p.accent_brand))
+                                } else {
+                                    style.border_l_2().border_color(color(p.accent_brand))
+                                }
+                            })
+                            .on_drop(cx.listener(
+                                move |view, dragged: &DraggedEditorTab, _window, cx| {
+                                    cx.stop_propagation();
+                                    view.move_tab(dragged.from_idx, idx, cx);
+                                },
+                            ))
                             .on_click(cx.listener(move |view, _, window, cx| {
                                 view.select_tab(idx, window, cx);
                             }))
@@ -553,7 +880,50 @@ impl WorkspaceView {
                             )),
                         ),
                 )
-            });
+            })
+    }
+
+    pub(super) fn render_editor_area(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = self.palette;
+        let active_tab_ref = self
+            .editor
+            .active_tab
+            .and_then(|idx| self.editor.tabs.get(idx));
+        let active_notice = active_tab_ref.and_then(|t| t.notice.clone());
+        let active_preview_toggle = active_tab_ref.and_then(|t| match t.preview_kind {
+            Some(PreviewKind::Markdown | PreviewKind::Svg) => Some(t.preview_mode),
+            _ => None,
+        });
+
+        let active_rel_path = self
+            .editor
+            .active_tab
+            .and_then(|idx| self.editor.tabs.get(idx))
+            .and_then(|t| t.abs_path.strip_prefix(&self.repo_root).ok())
+            .map(Path::to_path_buf);
+
+        let file_pr_threads: Vec<PrReviewThread> =
+            match (&self.pull_requests.selected, &active_rel_path) {
+                (Some(detail), Some(rel)) => detail
+                    .threads
+                    .iter()
+                    .filter(|t| &t.path == rel)
+                    .cloned()
+                    .collect(),
+                _ => Vec::new(),
+            };
+        let pr_number_for_tab = self
+            .pull_requests
+            .selected
+            .as_ref()
+            .map(|d| d.summary.number);
+
+        let tab_bar = self.render_tab_bar(
+            active_preview_toggle,
+            &file_pr_threads,
+            pr_number_for_tab,
+            cx,
+        );
 
         let body = if self.editor.active_tab.is_none() {
             self.render_empty_canvas(None)
@@ -579,13 +949,18 @@ impl WorkspaceView {
                     let md_text = self.editor.editor_state.read(cx).value().to_string();
                     let is_dark = matches!(self.settings.theme, quark_core::ThemeMode::QuarkDark);
                     let normalized_md = normalize_markdown_for_preview(&md_text, is_dark);
-                    let tab_idx = self.editor.active_tab.unwrap_or(0);
+                    self.editor
+                        .markdown_preview_state
+                        .update(cx, |state, cx| state.set_text(&normalized_md, cx));
                     let base_dir = tab
                         .abs_path
                         .parent()
                         .map(Path::to_path_buf)
                         .unwrap_or_else(|| self.repo_root.clone());
+                    let link_base_dir = base_dir.clone();
+                    let weak_view = cx.entity().downgrade();
                     let base_font_size = f32::from(self.effective_font_size());
+                    let preview_scroll = self.editor.markdown_preview_scroll.clone();
 
                     let code_block = StyleRefinement::default()
                         .bg(color(p.bg_surface))
@@ -620,6 +995,7 @@ impl WorkspaceView {
                         .min_h_0()
                         .size_full()
                         .overflow_y_scroll()
+                        .track_scroll(&self.editor.markdown_preview_scroll)
                         .bg(color(p.bg_canvas))
                         .child(
                             div()
@@ -638,22 +1014,52 @@ impl WorkspaceView {
                                 .text_color(color(p.text_primary))
                                 .text_left()
                                 .child(
-                                    TextView::markdown(
-                                        SharedString::from(format!("editor-md-preview-{tab_idx}")),
-                                        normalized_md,
-                                    )
-                                    .selectable(true)
-                                    .style(md_style)
-                                    .image_source({
-                                        let repo_root = self.repo_root.clone();
-                                        move |uri| {
-                                            resolve_markdown_image_source(
-                                                &base_dir,
-                                                &repo_root,
-                                                uri.as_ref(),
-                                            )
-                                        }
-                                    }),
+                                    div()
+                                        .id("editor-markdown-preview-body")
+                                        .test_support()
+                                        .w_full()
+                                        .child(
+                                            TextView::new(&self.editor.markdown_preview_state)
+                                                .selectable(true)
+                                                .style(md_style)
+                                                .on_reveal(move |line, window, _cx| {
+                                                    let viewport = preview_scroll.bounds();
+                                                    let mut offset = preview_scroll.offset();
+                                                    let desired_top = viewport.top() + px(24.);
+                                                    let next_y =
+                                                        offset.y + (desired_top - line.top());
+                                                    let min_y =
+                                                        -preview_scroll.max_offset().y.abs();
+                                                    offset.y = next_y.clamp(min_y, px(0.));
+                                                    preview_scroll.set_offset(offset);
+                                                    window.refresh();
+                                                })
+                                                .on_link_click(move |url, event, window, cx| {
+                                                    if !should_activate_markdown_link(event) {
+                                                        return;
+                                                    }
+                                                    let url_str = url.to_string();
+                                                    let dir = link_base_dir.clone();
+                                                    let weak = weak_view.clone();
+                                                    window.defer(cx, move |window, cx| {
+                                                        let _ = weak.update(cx, |view, cx| {
+                                                            view.open_markdown_link(
+                                                                &dir, &url_str, true, window, cx,
+                                                            );
+                                                        });
+                                                    });
+                                                })
+                                                .image_source({
+                                                    let repo_root = self.repo_root.clone();
+                                                    move |uri| {
+                                                        resolve_markdown_image_source(
+                                                            &base_dir,
+                                                            &repo_root,
+                                                            uri.as_ref(),
+                                                        )
+                                                    }
+                                                }),
+                                        ),
                                 ),
                         )
                         .into_any_element()
@@ -763,7 +1169,7 @@ impl WorkspaceView {
 
 #[cfg(test)]
 mod tests {
-    use super::{format_byte_size, next_active_tab_after_close};
+    use super::{format_byte_size, next_active_tab_after_close, reorder_tabs};
 
     #[test]
     fn formats_byte_sizes_across_units() {
@@ -778,5 +1184,38 @@ mod tests {
         assert_eq!(next_active_tab_after_close(2, 0), Some(0));
         assert_eq!(next_active_tab_after_close(2, 1), Some(1));
         assert_eq!(next_active_tab_after_close(2, 2), Some(1));
+    }
+
+    #[test]
+    fn reorders_tabs_and_remaps_active_index() {
+        let mut tabs = vec!["a", "b", "c", "d"];
+        // Move active tab right (1 -> 3).
+        let (active, changed) = reorder_tabs(&mut tabs, Some(1), 1, 3);
+        assert!(changed);
+        assert_eq!(tabs, vec!["a", "c", "d", "b"]);
+        assert_eq!(active, Some(3));
+
+        // Move active tab left (3 -> 0).
+        let (active, changed) = reorder_tabs(&mut tabs, active, 3, 0);
+        assert!(changed);
+        assert_eq!(tabs, vec!["b", "a", "c", "d"]);
+        assert_eq!(active, Some(0));
+
+        // Move inactive tab right across active tab.
+        let (active, changed) = reorder_tabs(&mut tabs, Some(1), 0, 2);
+        assert!(changed);
+        assert_eq!(tabs, vec!["a", "c", "b", "d"]);
+        assert_eq!(active, Some(0));
+
+        // Move inactive tab left across active tab.
+        let (active, changed) = reorder_tabs(&mut tabs, Some(1), 3, 0);
+        assert!(changed);
+        assert_eq!(tabs, vec!["d", "a", "c", "b"]);
+        assert_eq!(active, Some(2));
+
+        // No-op and out-of-bounds leave state unchanged.
+        assert_eq!(reorder_tabs(&mut tabs, active, 2, 2), (Some(2), false));
+        assert_eq!(reorder_tabs(&mut tabs, active, 0, 9), (Some(2), false));
+        assert_eq!(reorder_tabs(&mut tabs, active, 9, 0), (Some(2), false));
     }
 }

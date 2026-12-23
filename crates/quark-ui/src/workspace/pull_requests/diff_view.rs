@@ -162,10 +162,25 @@ impl WorkspaceView {
                                 .child("No description provided.")
                                 .into_any_element()
                         } else {
+                            let repo_root = self.repo_root.clone();
+                            let weak_view = cx.entity().downgrade();
                             TextView::markdown(
                                 SharedString::from(format!("pr-body-md-{}", detail.summary.number)),
                                 detail.body.clone(),
                             )
+                            .on_link_click(move |url, event, window, cx| {
+                                if !crate::workspace::editor::should_activate_markdown_link(event) {
+                                    return;
+                                }
+                                let url_str = url.to_string();
+                                let dir = repo_root.clone();
+                                let weak = weak_view.clone();
+                                window.defer(cx, move |window, cx| {
+                                    let _ = weak.update(cx, |view, cx| {
+                                        view.open_markdown_link(&dir, &url_str, true, window, cx);
+                                    });
+                                });
+                            })
                             .into_any_element()
                         }),
                 )

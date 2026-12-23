@@ -5,6 +5,17 @@ All notable changes to **Quark IDE** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.6.0] - 2026-12-23
+
+### Added
+- `crates/quark-ui` (`markdown.rs`, `workspace/editor.rs`, `workspace.rs`, `workspace/pull_requests/{diff_view,thread_card}.rs`): Added safe internal repository Markdown link resolution (`resolve_markdown_link_target`, `slugify_markdown_heading`, `find_markdown_anchor_source_range`) supporting relative, parent (`../`), repo-root (`/...`), percent-encoded, `#L<line>`, and directory links (opening `README.md` or expanding the directory in *Files*), plus in-document Table of Contents (`#anchor`) and cross-document (`file.md#anchor`) smooth scrolling via `TextViewState::reveal_range` + `ScrollHandle`, automatic preview continuation for linked Markdown/SVG documents, `Ctrl+-` back navigation, and strict repo-root containment blocking traversal, escaping symlinks, out-of-repo `file://` URLs, and unsafe schemes.
+- `crates/quark-ui` (`workspace/editor.rs`, `lib.rs`, `workspace.rs`): Added user-reorderable open editor tabs via drag-and-drop (`DraggedEditorTab`, directional insertion border highlight, trailing tab-strip drop-to-end, horizontal scrolling) and keyboard/View-menu actions (`MoveTabLeft` `Cmd+Ctrl+Left` / `Ctrl+Shift+PageUp`, `MoveTabRight` `Cmd+Ctrl+Right` / `Ctrl+Shift+PageDown`), preserving active buffer state and persisting custom tab order in `WorkspaceState`.
+- `crates/quark-ui` (`i18n.rs`, `i18n/{en,es,it,de,fr}.rs`): Added 5-locale translations for `Move Tab Left` / `Move Tab Right` menu items and Markdown link/anchor status messages (`md_link_outside_repo`, `md_link_not_found`, `md_link_unsupported_scheme`, `md_anchor_not_found`).
+- `crates/quark-ui/tests/e2e_files_and_editor.rs`: Added 3 black-box E2E regression tests covering internal Markdown document links & security guards, same-document ToC `#anchor` scrolling & missing-anchor feedback, and drag-and-drop/keyboard tab reordering with restart persistence.
+
+### Changed
+- `ROADMAP.md` & `docs/references/quark-ui.md`: Inserted `v1.6.0` (Milestone 34), shifted subsequent milestones to `v1.7.0`–`v1.11.0`, checked off `v1.6.0`, and updated `quark-ui.md`.
+
 ## [1.5.0] - 2026-12-23
 
 ### Added
