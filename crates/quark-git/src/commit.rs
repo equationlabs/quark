@@ -190,7 +190,8 @@ pub fn discard_file_changes(root: &Path, rel_path: &Path) -> Result<(), GitError
         repo.reset_default(Some(&target), [rel_path])
             .map_err(GitError::StageError)?;
         let mut checkout = git2::build::CheckoutBuilder::new();
-        checkout.force().path(rel_path);
+        checkout.force();
+        checkout.path(rel_path).map_err(GitError::CheckoutError)?;
         repo.checkout_index(None, Some(&mut checkout))
             .map_err(GitError::CheckoutError)?;
         return Ok(());
@@ -286,7 +287,9 @@ mod tests {
     fn run_stage_unstage_commit_flow(object_format: ObjectFormat) {
         let dir = tempdir().expect("tempdir");
         let mut opts = RepositoryInitOptions::new();
-        opts.initial_head("main").object_format(object_format);
+        opts.initial_head("main")
+            .expect("initial_head")
+            .object_format(object_format);
         let repo = Repository::init_opts(dir.path(), &opts).expect("init repo");
         configure_test_identity(&repo);
 
@@ -378,7 +381,7 @@ mod tests {
     fn discard_file_changes_restores_tracked_and_removes_untracked_and_unborn() {
         let dir = tempdir().expect("tempdir");
         let mut opts = RepositoryInitOptions::new();
-        opts.initial_head("main");
+        opts.initial_head("main").expect("initial_head");
         let repo = Repository::init_opts(dir.path(), &opts).expect("init repo");
         configure_test_identity(&repo);
 

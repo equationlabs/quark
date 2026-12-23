@@ -289,7 +289,7 @@ mod tests {
     fn working_tree_diff_includes_modified_staged_and_untracked_files() {
         let dir = tempdir().expect("tempdir");
         let mut opts = RepositoryInitOptions::new();
-        opts.initial_head("main");
+        opts.initial_head("main").expect("initial_head");
         let repo = Repository::init_opts(dir.path(), &opts).expect("init repo");
 
         fs::write(dir.path().join("lib.rs"), "fn a() {}\n").expect("write lib.rs");
@@ -321,7 +321,7 @@ mod tests {
     fn base_branch_diff_uses_merge_base_against_main() {
         let dir = tempdir().expect("tempdir");
         let mut opts = RepositoryInitOptions::new();
-        opts.initial_head("main");
+        opts.initial_head("main").expect("initial_head");
         let repo = Repository::init_opts(dir.path(), &opts).expect("init repo");
 
         fs::write(dir.path().join("app.rs"), "v1\n").expect("write app.rs");
@@ -353,7 +353,7 @@ mod tests {
     fn binary_file_is_flagged_without_hunks() {
         let dir = tempdir().expect("tempdir");
         let mut opts = RepositoryInitOptions::new();
-        opts.initial_head("main");
+        opts.initial_head("main").expect("initial_head");
         let repo = Repository::init_opts(dir.path(), &opts).expect("init repo");
 
         fs::write(dir.path().join("img.bin"), [0x00, 0x01, 0x02]).expect("write bin");
@@ -371,7 +371,7 @@ mod tests {
     fn sha256_repo_diff_is_supported() {
         let dir = tempdir().expect("tempdir");
         let mut opts = RepositoryInitOptions::new();
-        opts.initial_head("main");
+        opts.initial_head("main").expect("initial_head");
         opts.object_format(ObjectFormat::Sha256);
         let repo = Repository::init_opts(dir.path(), &opts).expect("init sha256");
 

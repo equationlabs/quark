@@ -32,7 +32,7 @@ impl TempGitRepo {
     pub fn new() -> Self {
         let dir = TempDir::new().expect("create temp git repo dir");
         let mut opts = RepositoryInitOptions::new();
-        opts.initial_head("main");
+        opts.initial_head("main").expect("initial_head");
         let repo = Repository::init_opts(dir.path(), &opts).expect("init git repo");
 
         {

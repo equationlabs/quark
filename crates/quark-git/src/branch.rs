@@ -48,13 +48,7 @@ pub fn list_local_branches(root: &Path) -> Result<Vec<BranchEntry>, GitError> {
     let mut entries = Vec::new();
     for item in branches {
         let (branch, _) = item.map_err(GitError::BranchQuery)?;
-        let Some(name) = branch
-            .name()
-            .map_err(GitError::BranchQuery)?
-            .map(str::to_owned)
-        else {
-            continue;
-        };
+        let name = branch.name().map_err(GitError::BranchQuery)?.to_owned();
         let is_head = branch.is_head();
         let last_commit_short = branch
             .get()
@@ -136,9 +130,7 @@ pub fn list_worktrees(root: &Path) -> Result<Vec<WorktreeEntry>, GitError> {
         .unwrap_or_else(|_| main_repo.commondir().to_path_buf());
     let worktrees = main_repo.worktrees().map_err(GitError::WorktreeQuery)?;
     for wt_name in worktrees.iter() {
-        let Some(wt_name) = wt_name.map_err(GitError::WorktreeQuery)? else {
-            continue;
-        };
+        let wt_name = wt_name.map_err(GitError::WorktreeQuery)?;
         let Ok(wt) = main_repo.find_worktree(wt_name) else {
             continue;
         };
