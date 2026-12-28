@@ -5,6 +5,11 @@ All notable changes to **Quark IDE** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.6.1] - 2026-12-28
+
+### Security
+- `Cargo.lock`: Updated transitive `zbus` dependencies (`5.19.0` → `5.19.1` and `6.6.0` → `6.9.0`, along with `zbus_macros`, `zocket 0.2.2`, and `zruntime` `0.2.4` → `0.2.5`) to resolve [RUSTSEC-2026-0724](https://rustsec.org/advisories/RUSTSEC-2026-0724) reported by `cargo-deny`.
+
 ## [1.6.0] - 2026-12-23
 
 ### Added
